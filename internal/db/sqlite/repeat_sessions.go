@@ -106,7 +106,11 @@ func (s *Sqlite) GetRepeatSessions(ctx context.Context, opts db.RepeatSessionOpt
 		items = append(items, *overview.LongestSession)
 	}
 	if len(items) > 0 {
-		if err := loadRepeatMetadata(ctx, tx, items); err != nil {
+		tracks := make([]*models.SimpleTrack, len(items))
+		for i := range items {
+			tracks[i] = &items[i].Track
+		}
+		if err := loadListeningTrackMetadata(ctx, tx, tracks); err != nil {
 			return nil, err
 		}
 		result.Items = items[:len(result.Items)]
@@ -255,15 +259,15 @@ func makeRepeatSessionPage(runs []repeatRun, page int) *db.RepeatSessionPage {
 	return result
 }
 
-func loadRepeatMetadata(ctx context.Context, tx *sql.Tx, page []db.RepeatSession) error {
+func loadListeningTrackMetadata(ctx context.Context, tx *sql.Tx, page []*models.SimpleTrack) error {
 	tracks := map[int32]*models.SimpleTrack{}
 	args := []any{}
 	for _, item := range page {
-		if tracks[item.Track.ID] == nil {
-			tracks[item.Track.ID] = &models.SimpleTrack{
-				ID: item.Track.ID, Title: "Unknown track", Artists: []models.SimpleArtist{},
+		if tracks[item.ID] == nil {
+			tracks[item.ID] = &models.SimpleTrack{
+				ID: item.ID, Title: "Unknown track", Artists: []models.SimpleArtist{},
 			}
-			args = append(args, item.Track.ID)
+			args = append(args, item.ID)
 		}
 	}
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
@@ -299,8 +303,8 @@ func loadRepeatMetadata(ctx context.Context, tx *sql.Tx, page []db.RepeatSession
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	for i := range page {
-		page[i].Track = *tracks[page[i].Track.ID]
+	for _, item := range page {
+		*item = *tracks[item.ID]
 	}
 	return nil
 }

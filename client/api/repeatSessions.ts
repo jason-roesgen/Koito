@@ -23,3 +23,14 @@ export type RepeatSessionPage = PaginatedResponse<RepeatSession> & {
     longest_session: RepeatSession | null;
   };
 };
+
+export type DailyLoop = {
+  track: RepeatSession["track"];
+  date: string;
+  play_count: number;
+};
+
+export type DailyLoopPage = PaginatedResponse<DailyLoop> & {
+  minimum_plays: number;
+  timezone: string;
+};

@@ -113,6 +113,7 @@ type ExportStore interface {
 type DB interface {
 	HallOfFameStore
 	RepeatSessionStore
+	DailyLoopStore
 	CertificationStore
 	HourlyListeningStore
 	ArtistStore

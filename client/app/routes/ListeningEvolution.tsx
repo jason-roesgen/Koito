@@ -1,5 +1,5 @@
-import type { RepeatSession, RepeatSessionPage } from "api/repeatSessions";
-import { useId, useState } from "react";
+import type { DailyLoopPage, RepeatSession, RepeatSessionPage } from "api/repeatSessions";
+import { useId, useState, type ReactNode } from "react";
 import { CalendarDays, ChevronRight, Headphones, ListFilter, Repeat2, Search, Trophy } from "lucide-react";
 import { Form, Link, useLoaderData, useSearchParams, type LoaderFunctionArgs } from "react-router";
 import Image from "~/components/primitives/Image";
@@ -7,6 +7,14 @@ import { repeatSessionDateBounds } from "~/utils/chartCalendar";
 
 export async function clientLoader({ request }: LoaderFunctionArgs) {
   const params = new URL(request.url).searchParams;
+  if (params.get("view") === "daily-loops") {
+    const query = new URLSearchParams({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    const page = params.get("page");
+    if (page) query.set("page", page);
+    const response = await fetch(`/apis/web/v1/daily-loops?${query}`, { signal: request.signal });
+    if (!response.ok) throw new Response("Failed to load Daily Loops", { status: response.status });
+    return { view: "daily-loops", data: (await response.json()) as DailyLoopPage } as const;
+  }
   let dates: ReturnType<typeof repeatSessionDateBounds>;
   try {
     dates = repeatSessionDateBounds(params.get("from") ?? "", params.get("to") ?? "");
@@ -19,7 +27,7 @@ export async function clientLoader({ request }: LoaderFunctionArgs) {
   }
   const response = await fetch(`/apis/web/v1/repeat-sessions?${params}`, { signal: request.signal });
   if (!response.ok) throw new Response("Failed to load Repeat Sessions", { status: response.status });
-  return (await response.json()) as RepeatSessionPage;
+  return { view: "repeat-sessions", data: (await response.json()) as RepeatSessionPage } as const;
 }
 
 function durationLabel(seconds: number, exact = false) {
@@ -106,18 +114,18 @@ function SessionFilters({ params }: { params: URLSearchParams }) {
   );
 }
 
-function SessionTrack({ session, featured = false }: { session: RepeatSession; featured?: boolean }) {
+function ListeningTrack({ track, date, featured = false }: { track: RepeatSession["track"]; date: ReactNode; featured?: boolean }) {
   return (
     <div className="min-w-0 [overflow-wrap:anywhere]">
-      <Link to={`/track/${session.track.id}`} className={`font-semibold hover:underline ${featured ? "text-xl sm:text-2xl" : "text-sm sm:text-base"}`}>
-        {session.track.title}
+      <Link to={`/track/${track.id}`} className={`font-semibold hover:underline ${featured ? "text-xl sm:text-2xl" : "text-sm sm:text-base"}`}>
+        {track.title}
       </Link>
-      {session.track.artists.length > 0 && <p className={`${muted} mt-0.5 ${featured ? "text-sm sm:text-base" : "text-xs sm:text-sm"}`}>
-        {session.track.artists.map((artist, index) => (
+      {track.artists.length > 0 && <p className={`${muted} mt-0.5 ${featured ? "text-sm sm:text-base" : "text-xs sm:text-sm"}`}>
+        {track.artists.map((artist, index) => (
           <span key={artist.id}>{index > 0 && ", "}<Link to={`/artist/${artist.id}`} className="hover:underline">{artist.name}</Link></span>
         ))}
       </p>}
-      <p className={`${muted} mt-0.5 ${featured ? "text-sm" : "text-xs"}`}><ListenDate value={session.started_at} compact /></p>
+      <p className={`${muted} mt-0.5 ${featured ? "text-sm" : "text-xs"}`}>{date}</p>
     </div>
   );
 }
@@ -156,7 +164,7 @@ function FeaturedSession({ session }: { session: RepeatSession }) {
       </h3>
       <div className="my-4 flex items-center gap-3 sm:gap-4">
         <Image src={session.track.image.medium} size={100} alt="" className="shrink-0 !rounded-xl max-sm:!size-[74px]" />
-        <SessionTrack session={session} featured />
+        <ListeningTrack track={session.track} date={<ListenDate value={session.started_at} compact />} featured />
       </div>
       <dl className="grid grid-cols-2 gap-3">
         <div className="flex min-w-0 flex-col">
@@ -186,7 +194,7 @@ function SessionCard({ session, position, longest }: { session: RepeatSession; p
       <div className="grid grid-cols-[auto_auto_minmax(0,1fr)_auto] items-center gap-2 sm:gap-3">
         <span className={`text-xs tabular-nums ${muted}`}>#{position.toLocaleString()}</span>
         <Image src={session.track.image.small} size={46} alt="" lazy className="shrink-0 !rounded-lg max-sm:!size-9" />
-        <SessionTrack session={session} />
+        <ListeningTrack track={session.track} date={<ListenDate value={session.started_at} compact />} />
         <button type="button" className="flex min-h-11 cursor-pointer items-center gap-1.5 text-right sm:gap-2"
           aria-label={`${expanded ? "Hide" : "Show"} session details for ${session.track.title}`}
           aria-controls={detailsId} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -212,8 +220,7 @@ function SessionCard({ session, position, longest }: { session: RepeatSession; p
   );
 }
 
-export default function ListeningEvolution() {
-  const data = useLoaderData<typeof clientLoader>();
+function EvolutionPagination({ data }: { data: DailyLoopPage | RepeatSessionPage }) {
   const [params] = useSearchParams();
   const pages = Math.max(1, Math.ceil(data.total_record_count / data.items_per_page));
   const pageLink = (page: number) => {
@@ -221,13 +228,72 @@ export default function ListeningEvolution() {
     next.set("page", String(page));
     return `?${next}`;
   };
-  const longest = data.overview.longest_session;
+  if (pages <= 1) return null;
+  return (
+    <nav aria-label="Result pages" className="mt-5 flex flex-wrap items-center justify-center gap-4 text-sm">
+      {data.current_page > 1 && <Link className="underline" to={pageLink(data.current_page - 1)}>Previous page</Link>}
+      <span>Page {data.current_page} of {pages}</span>
+      {data.has_next_page && <Link className="underline" to={pageLink(data.current_page + 1)}>Next page</Link>}
+    </nav>
+  );
+}
+
+function DailyLoops({ data }: { data: DailyLoopPage }) {
+  return (
+    <section aria-label="Daily Loops">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className={`text-sm ${muted}`}>
+          Songs played at least {data.minimum_plays} times in one calendar day. Dates use {data.timezone}.
+        </p>
+        <p role="status" className={`text-sm ${muted}`}>
+          {data.total_record_count.toLocaleString()} {data.total_record_count === 1 ? "daily loop" : "daily loops"}
+        </p>
+      </div>
+      {data.items.length ? (
+        <ul className="mt-4 grid gap-2.5">
+          {data.items.map((loop, index) => (
+            <li key={`${loop.track.id}-${loop.date}-${index}`} className="card grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-xl! p-3 sm:p-3.5">
+              <Image src={loop.track.image.small} size={46} alt="" lazy className="!rounded-lg max-sm:!size-9" />
+              <ListeningTrack track={loop.track} date={
+                <time dateTime={loop.date}>{new Date(`${loop.date}T00:00:00Z`).toLocaleDateString(undefined, {
+                  year: "numeric", month: "short", day: "numeric", timeZone: "UTC",
+                })}</time>
+              } />
+              <p className={`text-right text-xs ${muted}`}>
+                <strong className={`block text-lg font-semibold tabular-nums sm:text-xl ${accentText}`}>{loop.play_count.toLocaleString()}</strong>
+                plays
+              </p>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="card mt-4 rounded-xl p-5">No song has reached {data.minimum_plays} plays in a day yet.</p>}
+      <EvolutionPagination data={data} />
+    </section>
+  );
+}
+
+export default function ListeningEvolution() {
+  const result = useLoaderData<typeof clientLoader>();
   return (
     <main className="mx-auto my-4 w-[calc(100%-1rem)] max-w-[960px] min-w-0 rounded-2xl border border-(--color-bg-tertiary) p-3 sm:my-8 sm:w-11/12 sm:p-5">
       <h1 className="text-2xl! leading-tight! font-semibold! sm:text-3xl!">Listening Evolution</h1>
       <p className={`mt-1 text-sm ${muted}`}>Discover the patterns behind your music history.</p>
-      <section aria-labelledby="repeat-sessions" className="mt-4">
-        <h2 id="repeat-sessions" className="mb-4 w-fit border-b-2 border-(--color-primary) pb-2 text-base! font-semibold!">Repeat Sessions</h2>
+      <nav aria-label="Listening Evolution views" className="my-4 flex flex-wrap gap-4">
+        {[["repeat-sessions", "Repeat Sessions", "/listening-evolution"], ["daily-loops", "Daily Loops", "?view=daily-loops"]].map(([view, label, to]) => (
+          <Link key={view} to={to} aria-current={result.view === view ? "page" : undefined}
+            className={`border-b-2 pb-2 font-semibold ${result.view === view ? "border-(--color-primary)" : `border-transparent ${muted}`}`}>{label}</Link>
+        ))}
+      </nav>
+      {result.view === "daily-loops" ? <DailyLoops data={result.data} /> : <RepeatSessions data={result.data} />}
+    </main>
+  );
+}
+
+function RepeatSessions({ data }: { data: RepeatSessionPage }) {
+  const [params] = useSearchParams();
+  const longest = data.overview.longest_session;
+  return (
+      <section aria-label="Repeat Sessions">
         <Overview overview={data.overview} />
         {longest && <FeaturedSession session={longest} />}
         <section aria-labelledby="session-history" className="mt-5">
@@ -244,18 +310,11 @@ export default function ListeningEvolution() {
                 position={(data.current_page - 1) * data.items_per_page + index + 1} longest={longest?.play_count ?? session.play_count} />)}
             </ul>
           ) : <p className="card mt-4 rounded-xl p-5">No repeat sessions match these filters.</p>}
-          {pages > 1 && (
-            <nav aria-label="Result pages" className="mt-5 flex flex-wrap items-center justify-center gap-4 text-sm">
-              {data.current_page > 1 && <Link className="underline" to={pageLink(data.current_page - 1)}>Previous page</Link>}
-              <span>Page {data.current_page} of {pages}</span>
-              {data.has_next_page && <Link className="underline" to={pageLink(data.current_page + 1)}>Next page</Link>}
-            </nav>
-          )}
+          <EvolutionPagination data={data} />
         </section>
         <p className={`mt-5 text-xs ${muted}`}>
           Repeat sessions contain {data.minimum_plays} or more consecutive recorded plays. Listening time uses stored track duration. Elapsed span is the time between the first and last recorded plays.
         </p>
       </section>
-    </main>
   );
 }
