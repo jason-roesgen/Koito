@@ -82,7 +82,7 @@ func (s *Sqlite) GetRepeatSessions(ctx context.Context, opts db.RepeatSessionOpt
 
 	var matches map[int32]bool
 	if query := strings.ToLower(strings.TrimSpace(opts.Query)); query != "" {
-		matches, err = matchRepeatTracks(ctx, tx, query)
+		matches, err = matchListeningTracks(ctx, tx, query)
 		if err != nil {
 			return nil, err
 		}
@@ -185,7 +185,7 @@ func scanRepeatRuns(ctx context.Context, tx *sql.Tx, opts db.RepeatSessionOpts, 
 	return runs, overview, nil
 }
 
-func matchRepeatTracks(ctx context.Context, tx *sql.Tx, query string) (map[int32]bool, error) {
+func matchListeningTracks(ctx context.Context, tx *sql.Tx, query string) (map[int32]bool, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT track_id, alias FROM track_aliases
 		UNION ALL

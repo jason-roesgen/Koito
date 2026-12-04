@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/gabehf/koito/internal/db"
@@ -14,37 +15,80 @@ import (
 type dailyLoopCount struct {
 	trackID, userID int32
 	date            string
-	plays           int64
+	dailyLoopActivity
 }
 
-func (s *Sqlite) GetDailyLoops(ctx context.Context, loc *time.Location, page int) (*db.DailyLoopPage, error) {
+type dailyLoopActivity struct {
+	plays, first, last int64
+	hours              [24]int64
+}
+
+func (count dailyLoopCount) result(loc *time.Location) db.DailyLoop {
+	return db.DailyLoop{
+		Track: models.SimpleTrack{ID: count.trackID}, Date: count.date, PlayCount: count.plays,
+		FirstPlay: time.Unix(count.first, 0).In(loc), LastPlay: time.Unix(count.last, 0).In(loc), Hours: count.hours,
+	}
+}
+
+func (s *Sqlite) GetDailyLoops(ctx context.Context, opts db.DailyLoopOpts) (*db.DailyLoopPage, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 
+	loc := opts.Timezone
+	if loc == nil {
+		loc = time.UTC
+	}
+	var matches map[int32]bool
+	if query := strings.ToLower(strings.TrimSpace(opts.Query)); query != "" {
+		matches, err = matchListeningTracks(ctx, tx, query)
+		if err != nil {
+			return nil, err
+		}
+	}
 	counts, err := scanDailyLoops(ctx, tx, loc)
 	if err != nil {
 		return nil, err
 	}
+	overview := db.DailyLoopOverview{TotalLoops: int64(len(counts))}
+	songs := map[int32]struct{}{}
+	var record dailyLoopCount
+	filtered := counts[:0]
+	for _, count := range counts {
+		songs[count.trackID] = struct{}{}
+		if compareDailyLoops(count, record, "", "") < 0 {
+			record = count
+		}
+		if (matches == nil || matches[count.trackID]) &&
+			(opts.From == "" || count.date >= opts.From) && (opts.To == "" || count.date <= opts.To) {
+			filtered = append(filtered, count)
+		}
+	}
+	overview.UniqueSongs = len(songs)
+	counts = filtered
 	slices.SortFunc(counts, func(a, b dailyLoopCount) int {
-		return cmp.Or(cmp.Compare(b.plays, a.plays), cmp.Compare(b.date, a.date),
-			cmp.Compare(a.trackID, b.trackID), cmp.Compare(a.userID, b.userID))
+		return compareDailyLoops(a, b, opts.Sort, opts.Order)
 	})
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
 	last := max(1, (len(counts)+defaultItemsPerPage-1)/defaultItemsPerPage)
-	page = min(max(page, 1), last)
+	page := min(max(opts.Page, 1), last)
 	start := (page - 1) * defaultItemsPerPage
 	selected := counts[start:min(start+defaultItemsPerPage, len(counts))]
 	items := make([]db.DailyLoop, len(selected))
-	tracks := make([]*models.SimpleTrack, len(selected))
+	tracks := make([]*models.SimpleTrack, 0, len(selected)+1)
 	for i, count := range selected {
-		items[i] = db.DailyLoop{Track: models.SimpleTrack{ID: count.trackID}, Date: count.date, PlayCount: count.plays}
-		tracks[i] = &items[i].Track
+		items[i] = count.result(loc)
+		tracks = append(tracks, &items[i].Track)
+	}
+	if record.plays > 0 {
+		loop := record.result(loc)
+		overview.Record = &loop
+		tracks = append(tracks, &loop.Track)
 	}
 	if len(tracks) > 0 {
 		if err := loadListeningTrackMetadata(ctx, tx, tracks); err != nil {
@@ -59,8 +103,20 @@ func (s *Sqlite) GetDailyLoops(ctx context.Context, loc *time.Location, page int
 			Items: items, TotalCount: int64(len(counts)), ItemsPerPage: defaultItemsPerPage,
 			CurrentPage: int32(page), HasNextPage: page < last,
 		},
-		MinimumPlays: db.DailyLoopMinimumPlays, Timezone: loc.String(),
+		MinimumPlays: db.DailyLoopMinimumPlays, Timezone: loc.String(), Overview: overview,
 	}, nil
+}
+
+func compareDailyLoops(a, b dailyLoopCount, sort, order string) int {
+	primary := cmp.Compare(b.plays, a.plays)
+	if sort == "date" {
+		primary = cmp.Compare(b.date, a.date)
+	}
+	if order == "asc" {
+		primary = -primary
+	}
+	return cmp.Or(primary, cmp.Compare(b.date, a.date), cmp.Compare(b.plays, a.plays),
+		cmp.Compare(a.trackID, b.trackID), cmp.Compare(a.userID, b.userID))
 }
 
 func scanDailyLoops(ctx context.Context, tx *sql.Tx, loc *time.Location) ([]dailyLoopCount, error) {
@@ -80,13 +136,13 @@ func scanDailyLoops(ctx context.Context, tx *sql.Tx, loc *time.Location) ([]dail
 		month     time.Month
 	}
 	var results []dailyLoopCount
-	days := map[listenerDay]int64{}
+	days := map[listenerDay]dailyLoopActivity{}
 	var track int32
 	flush := func() {
-		for key, plays := range days {
-			if plays >= db.DailyLoopMinimumPlays {
+		for key, activity := range days {
+			if activity.plays >= db.DailyLoopMinimumPlays {
 				date := time.Date(key.year, key.month, key.day, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
-				results = append(results, dailyLoopCount{trackID: track, userID: key.userID, date: date, plays: plays})
+				results = append(results, dailyLoopCount{trackID: track, userID: key.userID, date: date, dailyLoopActivity: activity})
 			}
 		}
 		clear(days)
@@ -101,8 +157,18 @@ func scanDailyLoops(ctx context.Context, tx *sql.Tx, loc *time.Location) ([]dail
 			flush()
 			track = trackID
 		}
-		year, month, day := time.Unix(timestamp, 0).In(loc).Date()
-		days[listenerDay{userID: userID, year: year, month: month, day: day}]++
+		local := time.Unix(timestamp, 0).In(loc)
+		year, month, day := local.Date()
+		key := listenerDay{userID: userID, year: year, month: month, day: day}
+		activity := days[key]
+		if activity.plays == 0 {
+			activity.first, activity.last = timestamp, timestamp
+		}
+		activity.first = min(activity.first, timestamp)
+		activity.last = max(activity.last, timestamp)
+		activity.plays++
+		activity.hours[local.Hour()]++
+		days[key] = activity
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

@@ -22,6 +22,10 @@ func TestDailyLoopsAPILoginGate(t *testing.T) {
 		{name: "anonymous", status: http.StatusUnauthorized},
 		{name: "page", query: "?tz=Europe/Berlin", authenticated: true, status: http.StatusOK},
 		{name: "invalid page", query: "?page=0", authenticated: true, status: http.StatusBadRequest},
+		{name: "invalid date", query: "?from=2024-02-30", authenticated: true, status: http.StatusBadRequest},
+		{name: "reversed dates", query: "?from=2024-03-02&to=2024-03-01", authenticated: true, status: http.StatusBadRequest},
+		{name: "invalid sort", query: "?sort=time", authenticated: true, status: http.StatusBadRequest},
+		{name: "invalid order", query: "?order=up", authenticated: true, status: http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req, err := http.NewRequest(http.MethodGet, host()+"/apis/web/v1/daily-loops"+tc.query, nil)

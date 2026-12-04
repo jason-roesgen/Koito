@@ -1,17 +1,16 @@
-import type { DailyLoopPage, RepeatSession, RepeatSessionPage } from "api/repeatSessions";
+import type { DailyLoop, DailyLoopPage, RepeatSession, RepeatSessionPage } from "api/repeatSessions";
 import { useId, useState, type ReactNode } from "react";
-import { CalendarDays, ChevronRight, Headphones, ListFilter, Repeat2, Search, Trophy } from "lucide-react";
+import { CalendarDays, ChevronRight, Headphones, ListFilter, Music2, Repeat2, Search, Trophy, type LucideIcon } from "lucide-react";
 import { Form, Link, useLoaderData, useSearchParams, type LoaderFunctionArgs } from "react-router";
+import HourlyListeningChart, { hourLabel } from "~/components/HourlyListeningChart";
 import Image from "~/components/primitives/Image";
 import { repeatSessionDateBounds } from "~/utils/chartCalendar";
 
 export async function clientLoader({ request }: LoaderFunctionArgs) {
   const params = new URL(request.url).searchParams;
   if (params.get("view") === "daily-loops") {
-    const query = new URLSearchParams({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
-    const page = params.get("page");
-    if (page) query.set("page", page);
-    const response = await fetch(`/apis/web/v1/daily-loops?${query}`, { signal: request.signal });
+    params.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const response = await fetch(`/apis/web/v1/daily-loops?${params}`, { signal: request.signal });
     if (!response.ok) throw new Response("Failed to load Daily Loops", { status: response.status });
     return { view: "daily-loops", data: (await response.json()) as DailyLoopPage } as const;
   }
@@ -54,7 +53,7 @@ const control = "rounded-lg border border-(--color-bg-tertiary) bg-(--color-bg) 
 const trigger = `${control} flex min-h-10 cursor-pointer list-none items-center gap-2 px-3 [&::-webkit-details-marker]:hidden`;
 const sortLabels = { plays: "Plays", date: "Date", time: "Listening time" };
 
-function SessionFilters({ params }: { params: URLSearchParams }) {
+function ListeningFilters({ params, daily = false }: { params: URLSearchParams; daily?: boolean }) {
   const [dateError, setDateError] = useState("");
   const hasDates = !!(params.get("from") || params.get("to"));
   const sort = params.get("sort") || "plays";
@@ -63,13 +62,20 @@ function SessionFilters({ params }: { params: URLSearchParams }) {
     <Form method="get" className="mt-4" onSubmit={event => {
       const fields = new FormData(event.currentTarget);
       try {
-        repeatSessionDateBounds(String(fields.get("from")), String(fields.get("to")));
+        const from = String(fields.get("from"));
+        const to = String(fields.get("to"));
+        if (daily) {
+          if (from && to && from > to) throw new RangeError();
+        } else {
+          repeatSessionDateBounds(from, to);
+        }
         setDateError("");
       } catch {
         event.preventDefault();
         setDateError("Choose a valid date range. The end date must be on or after the start date.");
       }
     }}>
+      {daily && <input type="hidden" name="view" value="daily-loops" />}
       <div className="flex flex-wrap items-start gap-2">
         <label className={`${control} flex min-h-10 min-w-0 basis-full items-center gap-2 px-3 sm:basis-52 sm:flex-1`}>
           <Search size={16} aria-hidden="true" className={`shrink-0 ${muted}`} />
@@ -80,7 +86,7 @@ function SessionFilters({ params }: { params: URLSearchParams }) {
         <details name="session-filters" className="relative">
           <summary className={trigger}><CalendarDays size={15} aria-hidden="true" />{hasDates ? "Date range" : "All time"}</summary>
           <div className="card mt-2 grid max-w-full gap-3 p-3 sm:absolute sm:right-0 sm:z-10 sm:w-56 sm:max-w-none">
-            <label className="grid gap-1 text-sm">Started from
+            <label className="grid gap-1 text-sm">{daily ? "From" : "Started from"}
               <input type="date" name="from" defaultValue={params.get("from") ?? ""} className={`${control} w-full min-w-0 p-2`} />
             </label>
             <label className="grid gap-1 text-sm">Through
@@ -94,8 +100,8 @@ function SessionFilters({ params }: { params: URLSearchParams }) {
             <label className="grid gap-1 text-sm">Sort by
               <select name="sort" defaultValue={sort} className={`${control} w-full min-w-0 p-2`}>
                 <option value="plays">Recorded plays</option>
-                <option value="date">Start date</option>
-                <option value="time">Estimated listening time</option>
+                <option value="date">{daily ? "Calendar date" : "Start date"}</option>
+                {!daily && <option value="time">Estimated listening time</option>}
               </select>
             </label>
             <label className="grid gap-1 text-sm">Order
@@ -107,7 +113,8 @@ function SessionFilters({ params }: { params: URLSearchParams }) {
           </div>
         </details>
         <button className={`${control} min-h-10 px-3 hover:bg-(--color-bg-secondary)`} type="submit">Apply</button>
-        {params.size > 0 && <Link to="/listening-evolution" className={`self-center px-1 text-sm underline ${muted}`}>Reset</Link>}
+        {[...params.keys()].some(key => key !== "view") &&
+          <Link to={daily ? "?view=daily-loops" : "/listening-evolution"} className={`self-center px-1 text-sm underline ${muted}`}>Reset</Link>}
       </div>
       {dateError && <p role="alert" className="mt-2 text-sm">{dateError}</p>}
     </Form>
@@ -138,34 +145,50 @@ function Overview({ overview }: { overview: RepeatSessionPage["overview"] }) {
   ];
   return (
     <>
-      <dl aria-label="All-time repeat session statistics" className="grid grid-cols-3 gap-2 sm:gap-3">
-        {stats.map(({ icon: Icon, label, value }) => (
-          <div className="card flex min-w-0 flex-col rounded-xl! p-2.5 sm:p-3.5" key={label}>
-            <dt className={`order-last mt-0.5 text-xs ${muted}`}>{label}</dt>
-            <dd className="text-xl font-semibold tabular-nums [overflow-wrap:anywhere] sm:text-2xl">
-              <Icon size={17} className={`mb-1.5 ${accentText}`} aria-hidden="true" />
-              {value}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <OverviewCards label="All-time repeat session statistics" stats={stats} />
       {overview.session_count > overview.sessions_with_estimates &&
         <p className={`mt-2 text-xs ${muted}`}>Estimated listening excludes sessions with unknown track duration.</p>}
     </>
   );
 }
 
-function FeaturedSession({ session }: { session: RepeatSession }) {
-  const bars = Math.min(session.play_count, 58);
+function OverviewCards({ label, stats }: { label: string; stats: { icon: LucideIcon; label: string; value: string }[] }) {
+  return (
+    <dl aria-label={label} className="grid grid-cols-3 gap-2 sm:gap-3">
+      {stats.map(({ icon: Icon, label, value }) => (
+        <div className="card flex min-w-0 flex-col rounded-xl! p-2.5 sm:p-3.5" key={label}>
+          <dt className={`order-last mt-0.5 text-xs ${muted}`}>{label}</dt>
+          <dd className="text-xl font-semibold tabular-nums [overflow-wrap:anywhere] sm:text-2xl">
+            <Icon size={17} className={`mb-1.5 ${accentText}`} aria-hidden="true" />
+            {value}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function FeaturedListening({ title, track, date, children }: {
+  title: string; track: RepeatSession["track"]; date: ReactNode; children: ReactNode;
+}) {
   return (
     <article className="my-4 rounded-2xl border border-(--color-bg-tertiary) bg-[color-mix(in_srgb,var(--color-bg-secondary)_88%,var(--color-primary))] p-4 sm:p-5">
       <h3 className={`flex items-center gap-2 text-xs! font-semibold! uppercase tracking-wider sm:text-sm! ${accentText}`}>
-        <Trophy size={16} aria-hidden="true" /> All-time longest session
+        <Trophy size={16} aria-hidden="true" /> {title}
       </h3>
       <div className="my-4 flex items-center gap-3 sm:gap-4">
-        <Image src={session.track.image.medium} size={100} alt="" className="shrink-0 !rounded-xl max-sm:!size-[74px]" />
-        <ListeningTrack track={session.track} date={<ListenDate value={session.started_at} compact />} featured />
+        <Image src={track.image.medium} size={100} alt="" className="shrink-0 !rounded-xl max-sm:!size-[74px]" />
+        <ListeningTrack track={track} date={date} featured />
       </div>
+      {children}
+    </article>
+  );
+}
+
+function FeaturedSession({ session }: { session: RepeatSession }) {
+  const bars = Math.min(session.play_count, 58);
+  return (
+    <FeaturedListening title="All-time longest session" track={session.track} date={<ListenDate value={session.started_at} compact />}>
       <dl className="grid grid-cols-2 gap-3">
         <div className="flex min-w-0 flex-col">
           <dt className={`order-last mt-1 text-xs sm:text-sm ${muted}`}>Consecutive plays</dt>
@@ -182,7 +205,7 @@ function FeaturedSession({ session }: { session: RepeatSession }) {
         {Array.from({ length: bars }, (_, index) => <span key={index} className="w-full min-w-0 rounded-full bg-current"
           style={{ height: `${[92, 72, 55, 76, 59][index % 5]}%`, opacity: 0.48 + (index / bars) * 0.4 }} />)}
       </div>
-    </article>
+    </FeaturedListening>
   );
 }
 
@@ -238,36 +261,98 @@ function EvolutionPagination({ data }: { data: DailyLoopPage | RepeatSessionPage
   );
 }
 
+function CalendarDate({ date }: { date: string }) {
+  return (
+    <time dateTime={date}>{new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, {
+      year: "numeric", month: "short", day: "numeric", timeZone: "UTC",
+    })}</time>
+  );
+}
+
+function DailyPlayTime({ value, timezone }: { value: string; timezone: string }) {
+  let label = value.slice(11, 19);
+  try {
+    label = new Date(value).toLocaleTimeString(undefined, { timeZone: timezone, timeZoneName: "short" });
+  } catch {
+    // The server may report the special Go timezone name "Local".
+  }
+  return <time dateTime={value}>{label}</time>;
+}
+
+function DailyLoopCard({ loop, timezone, recordCount }: { loop: DailyLoop; timezone: string; recordCount: number }) {
+  const detailsId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const peak = Math.max(...loop.hours);
+  const peakHour = loop.hours.indexOf(peak);
+  return (
+    <li className="card min-w-0 rounded-xl! p-3 sm:p-3.5">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
+        <Image src={loop.track.image.small} size={46} alt="" lazy className="!rounded-lg max-sm:!size-9" />
+        <ListeningTrack track={loop.track} date={<CalendarDate date={loop.date} />} />
+        <button type="button" className="flex min-h-11 cursor-pointer items-center gap-1.5 text-right sm:gap-2"
+          aria-label={`${expanded ? "Hide" : "Show"} daily loop details for ${loop.track.title}`}
+          aria-controls={detailsId} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          <span className={`grid text-xs ${muted}`}>
+            <strong className={`text-lg font-semibold tabular-nums sm:text-xl ${accentText}`}>{loop.play_count.toLocaleString()}</strong>
+            plays
+          </span>
+          <ChevronRight size={15} aria-hidden="true" className={`${muted} ${expanded ? "rotate-90" : ""}`} />
+        </button>
+      </div>
+      <div aria-hidden="true" className="mt-2.5 h-[3px] overflow-hidden rounded-full bg-(--color-bg-tertiary)">
+        <div className="h-full rounded-full bg-(--color-primary) opacity-75" style={{ width: `${loop.play_count / recordCount * 100}%` }} />
+      </div>
+      <div id={detailsId} hidden={!expanded}>
+        {expanded && <>
+          <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-(--color-bg-tertiary) pt-3 text-xs sm:grid-cols-3 sm:text-sm">
+            <div><dt className={muted}>First play</dt><dd><DailyPlayTime value={loop.first_play} timezone={timezone} /></dd></div>
+            <div><dt className={muted}>Last play</dt><dd><DailyPlayTime value={loop.last_play} timezone={timezone} /></dd></div>
+            <div><dt className={muted}>Peak listening hour</dt><dd>{hourLabel(peakHour)} · {peak.toLocaleString()} {peak === 1 ? "play" : "plays"}</dd></div>
+          </dl>
+          <figure className="mt-4">
+            <figcaption className={`text-sm ${muted}`}>Recorded plays by local hour</figcaption>
+            <HourlyListeningChart hours={loop.hours.map((value, hour) => ({ hour, value }))} unit="plays" />
+          </figure>
+        </>}
+      </div>
+    </li>
+  );
+}
+
 function DailyLoops({ data }: { data: DailyLoopPage }) {
+  const [params] = useSearchParams();
+  const { overview } = data;
+  const record = overview.record;
   return (
     <section aria-label="Daily Loops">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <p className={`text-sm ${muted}`}>
-          Songs played at least {data.minimum_plays} times in one calendar day. Dates use {data.timezone}.
-        </p>
-        <p role="status" className={`text-sm ${muted}`}>
-          {data.total_record_count.toLocaleString()} {data.total_record_count === 1 ? "daily loop" : "daily loops"}
-        </p>
-      </div>
-      {data.items.length ? (
-        <ul className="mt-4 grid gap-2.5">
-          {data.items.map((loop, index) => (
-            <li key={`${loop.track.id}-${loop.date}-${index}`} className="card grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-xl! p-3 sm:p-3.5">
-              <Image src={loop.track.image.small} size={46} alt="" lazy className="!rounded-lg max-sm:!size-9" />
-              <ListeningTrack track={loop.track} date={
-                <time dateTime={loop.date}>{new Date(`${loop.date}T00:00:00Z`).toLocaleDateString(undefined, {
-                  year: "numeric", month: "short", day: "numeric", timeZone: "UTC",
-                })}</time>
-              } />
-              <p className={`text-right text-xs ${muted}`}>
-                <strong className={`block text-lg font-semibold tabular-nums sm:text-xl ${accentText}`}>{loop.play_count.toLocaleString()}</strong>
-                plays
-              </p>
-            </li>
-          ))}
-        </ul>
-      ) : <p className="card mt-4 rounded-xl p-5">No song has reached {data.minimum_plays} plays in a day yet.</p>}
-      <EvolutionPagination data={data} />
+      <OverviewCards label="All-time daily loop statistics" stats={[
+        { icon: Repeat2, label: "Total daily loops", value: overview.total_loops.toLocaleString() },
+        { icon: Trophy, label: "Highest daily play count", value: record?.play_count.toLocaleString() ?? "—" },
+        { icon: Music2, label: "Unique qualifying songs", value: overview.unique_songs.toLocaleString() },
+      ]} />
+      {record && (
+        <FeaturedListening title="All-time daily loop record" track={record.track} date={<CalendarDate date={record.date} />}>
+          <p className={`text-3xl font-semibold tabular-nums sm:text-5xl ${accentText}`}>{record.play_count.toLocaleString()}</p>
+          <p className={`mt-1 text-sm ${muted}`}>Recorded plays in one day</p>
+        </FeaturedListening>
+      )}
+      <section aria-labelledby="daily-loop-history" className="mt-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 id="daily-loop-history" className="text-lg! font-semibold! normal-case!">Daily loop history</h3>
+          <p role="status" className={`text-sm ${muted}`}>
+            {data.total_record_count.toLocaleString()} {data.total_record_count === 1 ? "daily loop" : "daily loops"}
+          </p>
+        </div>
+        <p className={`mt-1 text-sm ${muted}`}>At least {data.minimum_plays} plays of one song in one day · {data.timezone}</p>
+        <ListeningFilters key={params.toString()} params={params} daily />
+        {data.items.length ? (
+          <ul className="mt-4 grid gap-2.5">
+            {data.items.map(loop => <DailyLoopCard key={`${loop.track.id}-${loop.first_play}`}
+              loop={loop} timezone={data.timezone} recordCount={record?.play_count ?? loop.play_count} />)}
+          </ul>
+        ) : <p className="card mt-4 rounded-xl p-5">{record ? "No daily loops match these filters." : `No song has reached ${data.minimum_plays} plays in a day yet.`}</p>}
+        <EvolutionPagination data={data} />
+      </section>
     </section>
   );
 }
@@ -303,7 +388,7 @@ function RepeatSessions({ data }: { data: RepeatSessionPage }) {
               {data.total_record_count.toLocaleString()} {data.total_record_count === 1 ? "session" : "sessions"}
             </p>
           </div>
-          <SessionFilters key={params.toString()} params={params} />
+          <ListeningFilters key={params.toString()} params={params} />
           {data.items.length ? (
             <ul className="mt-4 grid gap-2.5">
               {data.items.map((session, index) => <SessionCard key={`${session.track.id}-${session.started_at}`} session={session}

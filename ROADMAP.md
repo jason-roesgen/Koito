@@ -19,12 +19,22 @@ Use this file alongside the code when researching or brainstorming. **Merged** m
 | Feature | Status | What it does |
 |---|---|---|
 | Repeat Sessions | **Merged** in PR #16 | Finds consecutive replays in one run. Comes with an all-time overview, a featured longest run, and searchable, sortable session history. |
-| Daily Loops | **Implemented**, ready for PR review | Finds 50 or more plays of one track by one listener in one calendar day. Playing it 20 times in the morning and 30 in the evening qualifies. Uses the browser timezone or Koito’s forced timezone and includes imported history. |
-| Repeat Sessions minimum-play filter | **Planned** | Let listeners choose a higher minimum play count for the session history while keeping 3 consecutive plays as the default. |
+| Daily Loops | **Implemented**, ready for PR review | Finds 50 or more plays of one track by one listener in one calendar day, including imported history. Includes an all-time overview and record, searchable and sortable calendar history, and expandable first play, last play, and hourly activity. |
 
-Daily Loops is the current development focus. Repeat Sessions uses a minimum of 3 consecutive plays. [Listening Evolution](client/LISTENING_EVOLUTION.md)
+Daily Loops uses the browser timezone or Koito’s forced timezone. Repeat Sessions uses a minimum of 3 consecutive plays. [Listening Evolution](client/LISTENING_EVOLUTION.md)
+
+### Follow-up — Listening Evolution settings
+
+**Planned.** Add a Listening Evolution section with independent minimum play counts and a Restore defaults action. The defaults are 50 plays per calendar day and 3 consecutive plays. Existing dashboard preferences live in the browser. Shared settings that survive container restarts need durable server storage and a write API.
+
+- Store both values in a small, instance-level SQLite settings record on the existing persistent volume. Read defaults when there is no override.
+- Require an authenticated account with permission to change instance settings. Use the same session-cookie authentication as account settings. Validate both fields server-side as integers within documented bounds and save or reset them atomically.
+- Read the relevant value once per analytics request. Apply it after forming complete days or consecutive runs, against all recorded history. Use the same qualifying set for the overview, record, filtered counts, pagination, and details. Preserve the recorded listens.
+- Reload the Listening Evolution results after a successful save or reset. Test restart persistence, independent changes, invalid input, unauthorized writes, restoring defaults, and recalculation of historical results.
 
 ## v0.5.0 — Hall of Fame extensions and Koito Wrapped
+
+Koito Wrapped is the next major development focus after v0.4.0. Its feature catalogue and design will be reviewed in a separate specification.
 
 | Feature | Status | Inspiration and dependencies |
 |---|---|---|

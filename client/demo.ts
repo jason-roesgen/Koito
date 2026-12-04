@@ -84,6 +84,16 @@ export function demoDataPlugin(): Plugin {
   seedDailyPlays(tracks[21], "2024-02-02T07:00:00Z", 49);
   seedDailyPlays(tracks[22], "2024-02-03T22:34:00Z", 25);
   seedDailyPlays(tracks[22], "2024-02-03T23:00:00Z", 25);
+  seedDailyPlays(tracks[20], "2024-10-27T00:00:00Z", 27);
+  seedDailyPlays(tracks[20], "2024-10-27T01:00:00Z", 29);
+  // Enough qualifying days to try pagination, with varied peaks and repeated songs.
+  for (let index = 0; index < 21; index++) {
+    const track = tracks[20 + index % 10];
+    const date = `2024-03-${String(index + 1).padStart(2, "0")}`;
+    seedDailyPlays(track, `${date}T06:35:00Z`, 10 + index % 9);
+    seedDailyPlays(track, `${date}T12:15:00Z`, 16 + index % 4);
+    seedDailyPlays(track, `${date}T17:40:00Z`, 24 + index);
+  }
   history.sort((a, b) => b.time.localeCompare(a.time) || a.track.id - b.track.id);
   type Listen = typeof history[number];
   const matches = (l: Listen, p: URLSearchParams) =>
@@ -196,20 +206,46 @@ export function demoDataPlugin(): Plugin {
           } catch {
             format = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: "UTC" });
           }
+          const timezone = format.resolvedOptions().timeZone;
+          const hourFormat = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", hourCycle: "h23" });
           const counts = new Map<string, DailyLoop>();
           for (const { track, time } of history) {
-            const date = format.format(new Date(time));
+            const at = new Date(time);
+            const date = format.format(at);
             const key = `${track.id}:${date}`;
-            const loop = counts.get(key);
-            if (loop) loop.play_count++;
-            else counts.set(key, { track, date, play_count: 1 });
+            let loop = counts.get(key);
+            if (!loop) {
+              loop = { track, date, play_count: 0, first_play: time, last_play: time, hours: Array<number>(24).fill(0) };
+              counts.set(key, loop);
+            }
+            loop.play_count++;
+            loop.hours[Number(hourFormat.format(at))]++;
+            // History is in descending timestamp order.
+            loop.first_play = time;
           }
-          const loops = [...counts.values()].filter(loop => loop.play_count >= minimum)
+          const all = [...counts.values()].filter(loop => loop.play_count >= minimum)
             .sort((a, b) => b.play_count - a.play_count || b.date.localeCompare(a.date) || a.track.id - b.track.id);
-          const requested = Number(p.get("page") ?? 1);
+          const overview = { total_loops: all.length, unique_songs: new Set(all.map(loop => loop.track.id)).size, record: all[0] ?? null };
+          const query = p.get("q")?.trim().toLowerCase() || "";
+          const from = p.get("from") || "", to = p.get("to") || "";
+          const sort = p.get("sort") || "plays", order = p.get("order") || "desc";
+          if (!["plays", "date"].includes(sort) || !["asc", "desc"].includes(order) || [...query].length > 200) {
+            return send({ error: "invalid daily loop filters" }, 400);
+          }
+          if ([from, to].some(date => date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) || (from && to && from > to)) {
+            return send({ error: "invalid date range" }, 400);
+          }
+          const loops = all.filter(loop => (!from || loop.date >= from) && (!to || loop.date <= to) &&
+            [loop.track.title, ...loop.track.artists.map(artist => artist.name)].some(name => name.toLowerCase().includes(query)));
+          const direction = order === "asc" ? -1 : 1;
+          loops.sort((a, b) => {
+            const byDate = b.date.localeCompare(a.date), byPlays = b.play_count - a.play_count;
+            return direction * (sort === "date" ? byDate : byPlays) || byDate || byPlays || a.track.id - b.track.id;
+          });
+          const requested = Number(p.get("page") || 1);
           if (!Number.isInteger(requested) || requested < 1 || requested > 1_000_000) return send({ error: "invalid page" }, 400);
           const params = new URLSearchParams({ limit: "20", page: String(Math.min(requested, Math.max(1, Math.ceil(loops.length / 20)))) });
-          return send({ ...page(loops, params), minimum_plays: minimum, timezone: format.resolvedOptions().timeZone } satisfies DailyLoopPage);
+          return send({ ...page(loops, params), minimum_plays: minimum, timezone, overview } satisfies DailyLoopPage);
         }
         if (path === "repeat-sessions") {
           const query = p.get("q")?.trim().toLowerCase() || "";
