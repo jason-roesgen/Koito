@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { apiFetch } from "api/api";
+import HourlyListeningChart, { hourLabel } from "./HourlyListeningChart";
 import CardHeader from "./primitives/CardHeader";
 
 type Hour = { hour: number; plays: number; seconds: number };
 type HourlyListening = { timezone: string; hours: Hour[] };
-const hourLabel = (hour: number) => `${String(hour).padStart(2, "0")}:00`;
+
 
 export default function ListeningByHour({ period, metric }: { period: string; metric: "plays" | "time" }) {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -33,22 +33,7 @@ export default function ListeningByHour({ period, metric }: { period: string; me
             {totalPlays === 0 ? <p>No listens in this period.</p> : minutes && totalValue === 0 ? (
               <p>No known track durations in this period. Switch to Plays to see hourly activity.</p>
             ) : (
-              <div className="w-full h-[240px] sm:h-[280px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={hours} margin={{ top: 10, right: 4, left: 0, bottom: 5 }} accessibilityLayer>
-                    <CartesianGrid vertical={false} stroke="var(--color-bg-tertiary)" />
-                    <XAxis dataKey="hour" ticks={[0, 4, 8, 12, 16, 20, 23]} tickFormatter={hourLabel} tick={{ fill: "var(--color-fg-secondary)", fontSize: 11 }} />
-                    <YAxis width={48} allowDecimals={minutes} tick={{ fill: "var(--color-fg-secondary)", fontSize: 11 }} />
-                    <Tooltip
-                      labelFormatter={hour => `${hourLabel(Number(hour))}–${hourLabel((Number(hour) + 1) % 24)}`}
-                      formatter={value => [Number(value).toLocaleString(undefined, { maximumFractionDigits: 1 }), unit]}
-                      contentStyle={{ background: "var(--color-bg-secondary)", borderColor: "var(--color-bg-tertiary)", color: "var(--color-fg)" }}
-                      cursor={{ fill: "var(--color-bg-tertiary)" }}
-                    />
-                    <Bar dataKey="value" name={unit} fill="var(--color-primary)" radius={[3, 3, 0, 0]} isAnimationActive={false} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+              <HourlyListeningChart hours={hours} unit={unit} />
             )}
             {minutes && totalPlays > 0 && (
               <p className="text-xs text-(--color-fg-secondary) mt-3">

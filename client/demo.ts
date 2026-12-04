@@ -1,6 +1,6 @@
 import { demoHallOfFame } from "./app/utils/hallOfFame";
 import type { Plugin } from "vite";
-import type { RepeatSession, RepeatSessionPage } from "./api/repeatSessions";
+import type { DailyLoop, DailyLoopPage, RepeatSession, RepeatSessionPage } from "./api/repeatSessions";
 import type { Album, Artist, Track, ImageList } from "./api/api";
 import type { Certification, CertificationMetric, TrackCertifications, MilestoneHistory } from "./api/certifications";
 import { minuteMilestones, playMilestones } from "./app/utils/milestones";
@@ -72,6 +72,28 @@ export function demoDataPlugin(): Plugin {
     }
     return overview;
   }, { session_count: 0, estimated_seconds: 0, sessions_with_estimates: 0, longest_session: null });
+  // Historical fixture days outside the normal demo window. Berlin sees
+  // 20 + 30 plays on one day, a 49-play day, and 25 plays on either side of midnight.
+  const seedDailyPlays = (track: Track, start: string, count: number) => {
+    for (let play = 0; play < count; play++) {
+      history.push({ track, time: new Date(Date.parse(start) + play * 60_000).toISOString() });
+    }
+  };
+  seedDailyPlays(tracks[20], "2024-02-01T07:00:00Z", 20);
+  seedDailyPlays(tracks[20], "2024-02-01T17:00:00Z", 30);
+  seedDailyPlays(tracks[21], "2024-02-02T07:00:00Z", 49);
+  seedDailyPlays(tracks[22], "2024-02-03T22:34:00Z", 25);
+  seedDailyPlays(tracks[22], "2024-02-03T23:00:00Z", 25);
+  seedDailyPlays(tracks[20], "2024-10-27T00:00:00Z", 27);
+  seedDailyPlays(tracks[20], "2024-10-27T01:00:00Z", 29);
+  // Enough qualifying days to try pagination, with varied peaks and repeated songs.
+  for (let index = 0; index < 21; index++) {
+    const track = tracks[20 + index % 10];
+    const date = `2024-03-${String(index + 1).padStart(2, "0")}`;
+    seedDailyPlays(track, `${date}T06:35:00Z`, 10 + index % 9);
+    seedDailyPlays(track, `${date}T12:15:00Z`, 16 + index % 4);
+    seedDailyPlays(track, `${date}T17:40:00Z`, 24 + index);
+  }
   history.sort((a, b) => b.time.localeCompare(a.time) || a.track.id - b.track.id);
   type Listen = typeof history[number];
   const matches = (l: Listen, p: URLSearchParams) =>
@@ -176,6 +198,55 @@ export function demoDataPlugin(): Plugin {
         const send = (body: unknown, status = 200) => { res.statusCode = status; res.setHeader("Content-Type", "application/json"); res.setHeader("Cache-Control", "no-store"); res.end(JSON.stringify(body)); };
         if (req.method !== "GET") return send({ error: "Synthetic demo is read-only. Disable demo mode to edit local data." }, 403);
         const path = url.pathname.slice("/apis/web/v1/".length), p = url.searchParams;
+        if (path === "daily-loops") {
+          const minimum = 50;
+          let format: Intl.DateTimeFormat;
+          try {
+            format = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: p.get("tz") || "UTC" });
+          } catch {
+            format = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: "UTC" });
+          }
+          const timezone = format.resolvedOptions().timeZone;
+          const hourFormat = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", hourCycle: "h23" });
+          const counts = new Map<string, DailyLoop>();
+          for (const { track, time } of history) {
+            const at = new Date(time);
+            const date = format.format(at);
+            const key = `${track.id}:${date}`;
+            let loop = counts.get(key);
+            if (!loop) {
+              loop = { track, date, play_count: 0, first_play: time, last_play: time, hours: Array<number>(24).fill(0) };
+              counts.set(key, loop);
+            }
+            loop.play_count++;
+            loop.hours[Number(hourFormat.format(at))]++;
+            // History is in descending timestamp order.
+            loop.first_play = time;
+          }
+          const all = [...counts.values()].filter(loop => loop.play_count >= minimum)
+            .sort((a, b) => b.play_count - a.play_count || b.date.localeCompare(a.date) || a.track.id - b.track.id);
+          const overview = { total_loops: all.length, unique_songs: new Set(all.map(loop => loop.track.id)).size, record: all[0] ?? null };
+          const query = p.get("q")?.trim().toLowerCase() || "";
+          const from = p.get("from") || "", to = p.get("to") || "";
+          const sort = p.get("sort") || "plays", order = p.get("order") || "desc";
+          if (!["plays", "date"].includes(sort) || !["asc", "desc"].includes(order) || [...query].length > 200) {
+            return send({ error: "invalid daily loop filters" }, 400);
+          }
+          if ([from, to].some(date => date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) || (from && to && from > to)) {
+            return send({ error: "invalid date range" }, 400);
+          }
+          const loops = all.filter(loop => (!from || loop.date >= from) && (!to || loop.date <= to) &&
+            [loop.track.title, ...loop.track.artists.map(artist => artist.name)].some(name => name.toLowerCase().includes(query)));
+          const direction = order === "asc" ? -1 : 1;
+          loops.sort((a, b) => {
+            const byDate = b.date.localeCompare(a.date), byPlays = b.play_count - a.play_count;
+            return direction * (sort === "date" ? byDate : byPlays) || byDate || byPlays || a.track.id - b.track.id;
+          });
+          const requested = Number(p.get("page") || 1);
+          if (!Number.isInteger(requested) || requested < 1 || requested > 1_000_000) return send({ error: "invalid page" }, 400);
+          const params = new URLSearchParams({ limit: "20", page: String(Math.min(requested, Math.max(1, Math.ceil(loops.length / 20)))) });
+          return send({ ...page(loops, params), minimum_plays: minimum, timezone, overview } satisfies DailyLoopPage);
+        }
         if (path === "repeat-sessions") {
           const query = p.get("q")?.trim().toLowerCase() || "";
           const from = p.has("from") ? Number(p.get("from")) * 1000 : -Infinity;
