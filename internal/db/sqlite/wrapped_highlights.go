@@ -13,7 +13,7 @@ import (
 
 var wrappedTiers = [...]string{"gold", "platinum", "diamond"}
 
-func loadWrappedHighlights(ctx context.Context, tx *sql.Tx, report *db.WrappedYear) error {
+func loadWrappedHighlights(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, annual map[int32]wrappedCounts, credits map[int32][]int32) error {
 	period := report.Period
 	start, end := period.Start.Unix(), min(period.EndExclusive.Unix(), period.AsOf.Unix()+1)
 
@@ -25,10 +25,8 @@ func loadWrappedHighlights(ctx context.Context, tx *sql.Tx, report *db.WrappedYe
 		db.CertificationPlays: newWrappedAwards(),
 		db.CertificationTime:  newWrappedAwards(),
 	}
-	if report.Totals.Plays > 0 {
-		if err := scanWrappedAwards(ctx, tx, report, start, end); err != nil {
-			return err
-		}
+	if err := scanWrappedHistory(ctx, tx, report, start, end, annual, credits); err != nil {
+		return err
 	}
 	awardTracks := map[int32]*models.SimpleTrack{}
 	for _, awards := range report.Certifications {
@@ -131,44 +129,52 @@ func newWrappedAwards() *db.WrappedAwards {
 	return awards
 }
 
-func scanWrappedAwards(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, start, end int64) error {
-	// Only tracks played this year can cross a threshold in the window. Their
-	// older listens establish the first play and the thresholds already earned.
+func scanWrappedHistory(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, start, end int64,
+	annual map[int32]wrappedCounts, credits map[int32][]int32,
+) error {
+	// Stream each track's history in order through the existing track/time
+	// index. The archive, memories and annual crossing dates share this pass.
 	rows, err := tx.QueryContext(ctx, `
-		WITH annual_tracks AS (
-			SELECT DISTINCT track_id FROM listens WHERE listened_at >= ? AND listened_at < ?
-		)
-		SELECT l.track_id, l.listened_at, t.duration
-		FROM annual_tracks a JOIN tracks t ON t.id = a.track_id
-		JOIN listens l ON l.track_id = a.track_id AND l.listened_at < ?
-		ORDER BY l.track_id, l.listened_at`, start, end, end)
+		SELECT t.id, t.release_id, t.duration, l.listened_at
+		FROM tracks t CROSS JOIN listens l ON l.track_id = t.id
+		WHERE l.listened_at < ?
+		ORDER BY t.id, l.listened_at`, report.Period.AsOf.Unix()+1)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 
-	var current int32
-	var first int64
+	memory := newWrappedMemoryBuilder(report, credits)
+	var history memoryTrackHistory
 	var detail *db.WrappedSongDetail
 	var plays, timed *db.TrackCertifications
 	var seenPlays, seenTime map[string]bool
 	for rows.Next() {
-		var track int32
+		var track, album int32
 		var at, duration int64
-		if err := rows.Scan(&track, &at, &duration); err != nil {
+		if err := rows.Scan(&track, &album, &duration, &at); err != nil {
 			return err
 		}
-		if plays == nil || track != current {
-			current, first = track, at
+		stamp := time.Unix(at, 0).UTC()
+		if history.id != track {
+			if history.id != 0 {
+				memory.finishTrack(history)
+			}
+			history = memoryTrackHistory{id: track, first: stamp, years: map[int]int64{}}
 			detail = report.SongDetails[track]
 			if detail != nil {
-				stamp := time.Unix(at, 0).UTC()
 				detail.FirstRecordedAt = &stamp
 			}
-			plays, timed = db.NewTrackCertifications(track, ""), db.NewTrackTimeCertifications(track, "")
-			seenPlays, seenTime = map[string]bool{}, map[string]bool{}
+			plays, timed = nil, nil
+			if _, active := annual[track]; active {
+				plays, timed = db.NewTrackCertifications(track, ""), db.NewTrackTimeCertifications(track, "")
+				seenPlays, seenTime = map[string]bool{}, map[string]bool{}
+			}
 		}
-		stamp := time.Unix(at, 0).UTC()
+		memory.add(&history, album, stamp, max(duration, 0))
+		if plays == nil || at >= end {
+			continue
+		}
 		plays.AddListen(stamp)
 		timed.AddTimedListen(stamp, duration)
 		if len(plays.History)+len(timed.History) > 0 {
@@ -177,11 +183,21 @@ func scanWrappedAwards(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, 
 				saveWrappedSongAwards(detail.Awards[db.CertificationPlays], plays.History)
 				saveWrappedSongAwards(detail.Awards[db.CertificationTime], timed.History)
 			}
-			addWrappedAwards(report.Certifications[db.CertificationPlays], plays, seenPlays, at >= start, month, at-first)
-			addWrappedAwards(report.Certifications[db.CertificationTime], timed, seenTime, at >= start, month, at-first)
+			elapsed := at - history.first.Unix()
+			addWrappedAwards(report.Certifications[db.CertificationPlays], plays, seenPlays, at >= start, month, elapsed)
+			addWrappedAwards(report.Certifications[db.CertificationTime], timed, seenTime, at >= start, month, elapsed)
 		}
 	}
-	return rows.Err()
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if history.id != 0 {
+		memory.finishTrack(history)
+	}
+	return memory.finish(ctx, tx, report)
 }
 
 func saveWrappedSongAwards(summary *db.WrappedSongAwards, events []db.Certification) {

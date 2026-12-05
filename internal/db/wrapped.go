@@ -73,6 +73,7 @@ type WrappedAwards struct {
 }
 
 type WrappedYear struct {
+	Memories         WrappedMemories              `json:"memories"`
 	HistoricalCharts WrappedCharts                `json:"historical_charts"`
 	Bookends         WrappedBookends              `json:"bookends"`
 	SongDetails      map[int32]*WrappedSongDetail `json:"song_details"`

@@ -6,8 +6,11 @@ import { AwardHighlights, durationLabel, EvolutionHighlights } from "../componen
 import { ChartRace } from "../components/wrapped/ChartRace";
 import { BookendSongs, SongReveal } from "../components/wrapped/SongReveal";
 import { wrappedSongStories } from "../utils/wrappedStories";
+import { ArtistCollection } from "../components/wrapped/ArtistCollection";
+import { MusicalMemories, PastYou, TimeMachine } from "../components/wrapped/Memories";
 import "./wrapped.css";
 import "./wrapped-stories.css";
+import "./wrapped-memories.css";
 
 export async function clientLoader({ request }: LoaderFunctionArgs) {
   const params = new URL(request.url).searchParams;
@@ -124,10 +127,10 @@ function Presentation({ data }: { data: WrappedYear }) {
       <>
         <div className="wrapped-orbit" aria-hidden="true"><Music /></div>
         <p className="wrapped-intro">{totals.plays ? "The songs, artists and albums that stayed with you." : "There are no recorded plays for this year."}</p>
-        {totals.plays > 0 && <button className="wrapped-action wrapped-action-primary" onClick={() => {
+        {(totals.plays > 0 || data.memories.years.length > 0) && <button className="wrapped-action wrapped-action-primary" onClick={() => {
           changeChapter(1);
           stage.current?.focus();
-        }}>Start recap <ArrowRight size={17} /></button>}
+        }}>{totals.plays > 0 ? "Start recap" : "Explore your timeline"} <ArrowRight size={17} /></button>}
       </>
     ) },
   ];
@@ -162,6 +165,10 @@ function Presentation({ data }: { data: WrappedYear }) {
     ] as const) {
       if (items.length) slides.push({ theme: kind, name, title: `Your top ${name.toLowerCase()}`, content: <RankingSlide items={items} kind={kind} byTime={byTime} /> });
     }
+    if (data.memories.artist_cards.length) {
+      slides.push({ theme: "artist-collection", name: "Artist collection", title: "Your artist collection",
+        content: <ArtistCollection report={data} /> });
+    }
     if (byTime && !totals.plays_with_known_duration) {
       slides.push({ theme: "track", name: "Rankings", title: "Listening time unavailable", content: <p className="wrapped-intro">Switch to Plays to see your rankings for this year.</p> });
     }
@@ -170,6 +177,12 @@ function Presentation({ data }: { data: WrappedYear }) {
       { theme: "evolution", name: "Evolution", title: "On repeat", content: <EvolutionHighlights evolution={data.listening_evolution} timezone={period.timezone} /> },
       { theme: "awards", name: "Awards", title: "A year of awards", content: <AwardHighlights awards={data.certifications} timezone={period.timezone} /> },
       { theme: "speed", name: "Fastest awards", title: "Fastest to certify", content: <AwardHighlights awards={data.certifications} timezone={period.timezone} fastest /> },
+      { theme: "memories", name: "Musical memories", title: "What stayed with you",
+        content: <MusicalMemories report={data} /> },
+      { theme: "time-machine", name: "Time Machine", title: "Your listening time machine",
+        content: <TimeMachine report={data} /> },
+      { theme: "past-you", name: "Past You", title: "You, a year apart",
+        content: <PastYou report={data} /> },
       { theme: "finale", name: "Finale", title: "Until the next track", content: (
         <div className="wrapped-finale">
           <strong><Count value={totals.active_days} /></strong>
@@ -181,6 +194,10 @@ function Presentation({ data }: { data: WrappedYear }) {
         </div>
       ) },
     );
+  }
+  if (!totals.plays && data.memories.years.length > 0) {
+    slides.push({ theme: "time-machine", name: "Time Machine", title: "Your listening time machine",
+      content: <TimeMachine report={data} /> });
   }
   const active = Math.min(index, slides.length - 1);
   const current = slides[active];

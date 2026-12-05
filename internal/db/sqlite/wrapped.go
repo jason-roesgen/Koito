@@ -29,7 +29,7 @@ func (s *Sqlite) GetWrappedYear(ctx context.Context, period db.WrappedPeriod, ra
 	if err != nil {
 		return nil, err
 	}
-	credits, err := loadWrappedArtistCredits(ctx, tx, tracks)
+	credits, err := loadWrappedArtistCredits(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +39,7 @@ func (s *Sqlite) GetWrappedYear(ctx context.Context, period db.WrappedPeriod, ra
 	report.Artists = wrappedTopFive(artists, rankBy)
 	report.Albums = wrappedTopFive(albums, rankBy)
 	createWrappedSongDetails(report, history)
-	if err := loadWrappedHighlights(ctx, tx, report); err != nil {
+	if err := loadWrappedHighlights(ctx, tx, report, tracks, credits); err != nil {
 		return nil, err
 	}
 	if err := loadWrappedCharts(ctx, tx, report, history, credits); err != nil {
@@ -116,11 +116,8 @@ func scanWrappedListens(ctx context.Context, tx *sql.Tx, report *db.WrappedYear,
 	return tracks, albums, rows.Err()
 }
 
-func loadWrappedArtistCredits(ctx context.Context, tx *sql.Tx, tracks map[int32]wrappedCounts) (map[int32][]int32, error) {
+func loadWrappedArtistCredits(ctx context.Context, tx *sql.Tx) (map[int32][]int32, error) {
 	credits := map[int32][]int32{}
-	if len(tracks) == 0 {
-		return credits, nil
-	}
 	rows, err := tx.QueryContext(ctx, "SELECT track_id, artist_id FROM artist_tracks")
 	if err != nil {
 		return nil, err
@@ -131,9 +128,7 @@ func loadWrappedArtistCredits(ctx context.Context, tx *sql.Tx, tracks map[int32]
 		if err := rows.Scan(&track, &artist); err != nil {
 			return nil, err
 		}
-		if _, ok := tracks[track]; ok {
-			credits[track] = append(credits[track], artist)
-		}
+		credits[track] = append(credits[track], artist)
 	}
 	return credits, rows.Err()
 }

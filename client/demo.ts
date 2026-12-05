@@ -1,3 +1,4 @@
+import { buildWrappedDemoMemories } from "./wrappedDemoMemories";
 import { wrappedDemoCharts } from "./wrappedDemoCharts";
 import { demoHallOfFame } from "./app/utils/hallOfFame";
 import type { Plugin } from "vite";
@@ -88,7 +89,25 @@ export function demoDataPlugin(): Plugin {
   // Give the recap distinct chart eras, including a late arrival with no earlier history.
   const recapYear = now.getUTCFullYear();
   const lateArrival = tracks[42];
-  history = history.filter(row => row.track.id !== lateArrival.id);
+  const forgotten = tracks[35], returned = tracks[16];
+  const debut = Date.UTC(recapYear, 6, 1);
+  const comeback = Date.UTC(recapYear, 3, 1);
+  history = history.filter(row => row.track.id !== lateArrival.id && row.track.id !== forgotten.id &&
+    (row.track.artists[0].id !== lateArrival.artists[0].id || Date.parse(row.time) >= debut) &&
+    (row.track.id !== returned.id || Date.parse(row.time) >= comeback));
+
+  // Vintage rotations, long absences and recurring tracks for the Time Machine.
+  for (let era = 0; era < 5; era++) {
+    const year = recapYear - 5 + era;
+    const favorite = [tracks[13], forgotten, returned, tracks[25], tracks[30]][era];
+    for (let month = 0; month < 12; month++) {
+      for (let index = 0; index < 65 + era * 11; index++) {
+        const track = index % 7 === 0 ? tracks[24] : index % 5 === 0 ? tracks[30] : favorite;
+        const time = new Date(Date.UTC(year, month, 1 + index % 25, 7 + index % 15, index * 13 % 60, era + 32));
+        history.push({ track, time: time.toISOString() });
+      }
+    }
+  }
   for (const [track, months, plays, skip, offset] of [
     [tracks[30], [0, 1, 2], 32, 1, 11],
     [tracks[16], [3, 4], 32, 1, 23],
@@ -317,6 +336,10 @@ export function demoDataPlugin(): Plugin {
       },
       top_tracks: topTracks, top_artists: topArtists, top_albums: top("albums"),
       historical_charts: charts, bookends, song_details: songDetails,
+      memories: buildWrappedDemoMemories({
+        rows: history, tracks, artists, albums, year, start, end, asOf: now, localDates: dateFormat,
+        rankBy: byTime ? "time" : "plays", duration, topTracks, topArtists,
+      }),
       listening_evolution: {
         repeat_minimum_plays: 3, daily_minimum_plays: 50,
         repeat_overview: summarizeDemoRepeats(sessions),

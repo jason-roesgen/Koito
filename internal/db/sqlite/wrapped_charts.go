@@ -135,12 +135,16 @@ func wrappedChartRows(counts map[int32]wrappedCounts, rankBy string) []db.Wrappe
 		}
 	}
 	slices.SortFunc(rows, func(a, b db.WrappedChartEntry) int {
-		if rankBy == "time" {
-			return cmp.Or(cmp.Compare(b.EstimatedSeconds, a.EstimatedSeconds), cmp.Compare(a.ID, b.ID))
-		}
-		return cmp.Or(cmp.Compare(b.Plays, a.Plays), cmp.Compare(a.ID, b.ID))
+		return compareWrappedChartEntries(a, b, rankBy)
 	})
 	return rows
+}
+
+func compareWrappedChartEntries(a, b db.WrappedChartEntry, rankBy string) int {
+	if rankBy == "time" {
+		return cmp.Or(cmp.Compare(b.EstimatedSeconds, a.EstimatedSeconds), cmp.Compare(a.ID, b.ID))
+	}
+	return cmp.Or(cmp.Compare(b.Plays, a.Plays), cmp.Compare(a.ID, b.ID))
 }
 
 func wrappedChartSeries(buckets []wrappedChartBucket, report *db.WrappedYear, credits map[int32][]int32, tracks, artists map[int32]bool) db.WrappedChartSeries {
@@ -196,17 +200,25 @@ func loadWrappedCharts(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, 
 	result.Monthly = wrappedChartSeries(history.months, report, credits, tracks, artists)
 	result.Weekly = wrappedChartSeries(history.weeks, report, credits, tracks, artists)
 	var err error
-	result.TrackCatalog, err = loadWrappedChartCatalog(ctx, tx, tracks, `
-		SELECT t.id, COALESCE((SELECT MIN(alias) FROM track_aliases WHERE track_id = t.id AND is_primary = 1), 'Unknown track'), r.image
-		FROM json_each(?) j JOIN tracks t ON t.id = j.value JOIN releases r ON r.id = t.release_id`)
+	result.TrackCatalog, err = loadWrappedChartCatalog(ctx, tx, tracks, wrappedTrackCatalogSQL)
 	if err != nil {
 		return err
 	}
-	result.ArtistCatalog, err = loadWrappedChartCatalog(ctx, tx, artists, `
-		SELECT a.id, COALESCE((SELECT MIN(alias) FROM artist_aliases WHERE artist_id = a.id AND is_primary = 1), 'Unknown artist'), a.image
-		FROM json_each(?) j JOIN artists a ON a.id = j.value`)
+	result.ArtistCatalog, err = loadWrappedChartCatalog(ctx, tx, artists, wrappedArtistCatalogSQL)
 	return err
 }
+
+const wrappedTrackCatalogSQL = `
+	SELECT t.id, COALESCE((SELECT MIN(alias) FROM track_aliases WHERE track_id = t.id AND is_primary = 1), 'Unknown track'), r.image
+	FROM json_each(?) j JOIN tracks t ON t.id = j.value JOIN releases r ON r.id = t.release_id`
+
+const wrappedArtistCatalogSQL = `
+	SELECT a.id, COALESCE((SELECT MIN(alias) FROM artist_aliases WHERE artist_id = a.id AND is_primary = 1), 'Unknown artist'), a.image
+	FROM json_each(?) j JOIN artists a ON a.id = j.value`
+
+const wrappedAlbumCatalogSQL = `
+	SELECT r.id, COALESCE((SELECT MIN(alias) FROM release_aliases WHERE release_id = r.id AND is_primary = 1), 'Unknown album'), r.image
+	FROM json_each(?) j JOIN releases r ON r.id = j.value`
 
 func loadWrappedChartCatalog(ctx context.Context, tx *sql.Tx, ids map[int32]bool, query string) (map[int32]db.WrappedChartEntity, error) {
 	result := make(map[int32]db.WrappedChartEntity, len(ids))

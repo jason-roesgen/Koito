@@ -41,6 +41,8 @@ Koito Wrapped is the next major focus, with a target of 31 December 2026. The [W
 | Monthly certification history | **Implemented locally in Wrapped** | Monthly events for play-count and listening-time awards, using existing threshold-crossing dates and the recap timezone. An independent Hall of Fame view remains planned. |
 | Annual statistics and JSON export | **Implemented locally** | Versioned totals, rankings, Repeat Sessions, Daily Loops, awards, historical charts, year bookends and featured-song details. The export can feed my separate 2026 Wrapped project. |
 | Interactive annual Wrapped | **In development** | Themed chapters, immersive mode, a five-song countdown with verified stories, and an interactive monthly and weekly chart race. The presentation and export use the same annual report. |
+| Musical Memories and Time Machine | **Implemented locally in Wrapped** | Multi-year archive with defining favorites, first recorded encounters, favorite returns and year-over-year comparisons. Standalone history and comparison views remain planned. |
+| Interactive artist collectibles | **Implemented locally in Wrapped** | Top-five cards with artwork, annual stats, and lifetime highlights through the selected recap cutoff. Swipe, keyboard control, reduced motion and award finishes are included. |
 | Optional Navidrome background music | **Planned exploration** | Let the listener opt in to slide-related music from their own Navidrome library. Needs reliable track matching, authorized playback, user controls, and slides that work without audio. [Navidrome Subsonic API](https://www.navidrome.org/docs/developers/subsonic-api/) |
 
 The separate Wrapped project can use the annual contract independently of the Koito slides. Existing Rewind and its summary engine remain available. [Annual contract](internal/db/wrapped.go) · [Rewind](client/app/routes/RewindPage.tsx)
@@ -80,10 +82,10 @@ The features below are **planned**. Calendar rankings, recent history, and Rewin
 | Feature | Inspiration or direction | Main dependency |
 |---|---|---|
 | Artist momentum | Last.fm Artist Velocity | Compare recent artist listening with a prior baseline and account for sparse histories. |
-| Listening Time Machine | Revisit a past period and its standout listens | Reuse calendar ranges and decide which events to surface. |
-| Forgotten favorites | Surface former favorites that have fallen out of rotation | Define prior listening strength and time since last play. |
+| Listening Time Machine | Revisit past periods outside Wrapped | Reuse the annual Wrapped timeline and add shorter periods and more standout events. |
+| Forgotten favorites | Surface former favorites outside Wrapped | Reuse the history and cutoff rules from Musical Memories. |
 | On This Day | Revisit this local calendar date in previous years | Handle calendar boundaries and leap days. |
-| Period comparisons | Compare listening across two chosen periods | Define comparable windows and show whether totals or per-day rates are being compared. |
+| Period comparisons | Compare listening across two chosen periods | Extend Wrapped’s year-over-year comparison to user-selected windows. |
 | Discovery versus repeat listening | Show first-time and returning listens | Define first-seen across imported history and choose which entities to count. |
 | Artist loyalty | Show sustained listening to an artist over time | Define consistency and how collaborations and artist aliases count. |
 

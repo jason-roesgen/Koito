@@ -54,6 +54,9 @@ func TestWrappedAPILoginAndValidation(t *testing.T) {
 				require.Len(t, report.HistoricalCharts.Monthly.Periods, 12)
 				require.NotEmpty(t, report.HistoricalCharts.Weekly.Periods)
 				require.NotNil(t, report.SongDetails)
+				require.NotNil(t, report.Memories.Years)
+				require.NotNil(t, report.Memories.ArtistCards)
+				require.True(t, report.Period.EndExclusive.Equal(report.Memories.LifetimeEndExclusive))
 				for _, metric := range []string{"plays", "time"} {
 					require.NotNil(t, report.Certifications[metric])
 					require.Equal(t, 12, report.Certifications[metric].Months[11].Month)
