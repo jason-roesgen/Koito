@@ -111,6 +111,7 @@ type ExportStore interface {
 }
 
 type DB interface {
+	WrappedStore
 	HallOfFameStore
 	RepeatSessionStore
 	DailyLoopStore

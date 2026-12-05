@@ -34,16 +34,16 @@ Daily Loops uses the browser timezone or Koito’s forced timezone. Repeat Sessi
 
 ## v0.5.0 — Hall of Fame extensions and Koito Wrapped
 
-Koito Wrapped is the next major development focus after v0.4.0. Its feature catalogue and design will be reviewed in a separate specification.
+Koito Wrapped is the next major focus, with a target of 31 December 2026. The [Wrapped specification](WRAPPED.md) tracks the full catalogue, annual contract and development phases.
 
 | Feature | Status | Inspiration and dependencies |
 |---|---|---|
 | Monthly certification history | **Planned extension** | My own Hall of Fame idea. Show awards earned in each calendar month for both play-count and listening-time certifications. Use existing threshold-crossing dates and agree on the timezone and how corrected listening history changes past results. |
-| Annual statistics and JSON export | **Planned extension** | Reuse Rewind’s annual summaries and rankings where practical. Add a versioned recap export for my separate 2026 Wrapped project. Agree on calendar boundaries, metric definitions, and how to label estimated listening time. Keep personal exports out of Git and use fictional fixtures for development. |
-| Interactive annual Wrapped | **Planned in Koito JR** | Inspired by Spotify Wrapped. Use the annual dataset for an original recap with animated, navigable slides, keyboard controls, and reduced-motion support. The separate 2026 Wrapped project can consume the same export. |
+| Annual statistics and JSON export | **Initial slice implemented locally** | Versioned annual totals and top rankings with a JSON download for my separate 2026 Wrapped project. Uses local calendar years and labels catalog-duration estimates. |
+| Interactive annual Wrapped | **Prototype implemented locally** | Original, navigable chapters for an intro, totals, top songs, artists and albums, and finale. Uses the same annual report as the JSON export. |
 | Optional Navidrome background music | **Planned exploration** | Let the listener opt in to slide-related music from their own Navidrome library. Needs reliable track matching, authorized playback, user controls, and slides that work without audio. [Navidrome Subsonic API](https://www.navidrome.org/docs/developers/subsonic-api/) |
 
-Start with the annual JSON contract so the separate Wrapped project can use it independently of the Koito slides. Existing annual summaries already provide ranked tracks, artists and albums, totals, and discovery counts. [Summary engine](internal/summary/summary.go) · [Rewind](client/app/routes/RewindPage.tsx)
+The separate Wrapped project can use the annual contract independently of the Koito slides. Existing Rewind and its summary engine remain available. [Annual contract](internal/db/wrapped.go) · [Rewind](client/app/routes/RewindPage.tsx)
 
 ## v0.6.0 — Listening Sources
 

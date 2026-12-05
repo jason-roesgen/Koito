@@ -1,0 +1,52 @@
+package engine_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"github.com/gabehf/koito/internal/cfg"
+	"github.com/gabehf/koito/internal/db"
+	"github.com/stretchr/testify/require"
+)
+
+func TestWrappedAPILoginAndValidation(t *testing.T) {
+	login(t)
+	cfg.SetLoginGate(true)
+	t.Cleanup(func() { cfg.SetLoginGate(false) })
+
+	path := host() + "/apis/web/v1/wrapped"
+	anonymous, err := http.Get(path)
+	require.NoError(t, err)
+	require.NoError(t, anonymous.Body.Close())
+	require.Equal(t, http.StatusUnauthorized, anonymous.StatusCode)
+
+	for _, tc := range []struct {
+		query string
+		code  int
+	}{
+		{"?year=2024&rank_by=time&tz=Europe/Berlin", http.StatusOK},
+		{"?year=3000", http.StatusBadRequest},
+		{"?year=0", http.StatusBadRequest},
+		{"?rank_by=unknown", http.StatusBadRequest},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			request, err := http.NewRequest(http.MethodGet, path+tc.query, nil)
+			require.NoError(t, err)
+			request.AddCookie(&http.Cookie{Name: "koito_session", Value: session})
+			response, err := http.DefaultClient.Do(request)
+			require.NoError(t, err)
+			defer response.Body.Close()
+			require.Equal(t, tc.code, response.StatusCode)
+			if tc.code == http.StatusOK {
+				var report db.WrappedYear
+				require.NoError(t, json.NewDecoder(response.Body).Decode(&report))
+				require.Equal(t, db.WrappedSchemaVersion, report.SchemaVersion)
+				require.Equal(t, "no-store", response.Header.Get("Cache-Control"))
+				require.Equal(t, "Europe/Berlin", report.Period.Timezone)
+				require.Equal(t, 2024, report.Period.Year)
+				require.Equal(t, "time", report.RankBy)
+			}
+		})
+	}
+}

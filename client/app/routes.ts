@@ -12,5 +12,6 @@ export default [
   route("/hall-of-fame", "routes/HallOfFame.tsx"),
   route("/listening-evolution", "routes/ListeningEvolution.tsx"),
   route("/rewind", "routes/RewindPage.tsx"),
+  route("/wrapped", "routes/WrappedPage.tsx"),
   route("/theme-helper", "routes/ThemeHelper.tsx"),
 ] satisfies RouteConfig;

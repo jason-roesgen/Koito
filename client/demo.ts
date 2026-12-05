@@ -2,6 +2,7 @@ import { demoHallOfFame } from "./app/utils/hallOfFame";
 import type { Plugin } from "vite";
 import type { DailyLoop, DailyLoopPage, RepeatSession, RepeatSessionPage } from "./api/repeatSessions";
 import type { Album, Artist, Track, ImageList } from "./api/api";
+import type { WrappedYear, WrappedRanking } from "./api/wrapped";
 import type { Certification, CertificationMetric, TrackCertifications, MilestoneHistory } from "./api/certifications";
 import { minuteMilestones, playMilestones } from "./app/utils/milestones";
 
@@ -131,6 +132,61 @@ export function demoDataPlugin(): Plugin {
       return { item: { ...entity, listen_count: plays.length, time_listened: plays.reduce((sum, l) => sum + duration(l.track), 0), first_listen: plays.length ? Date.parse(plays[plays.length - 1].time) / 1000 : 0 }, rank: 0 };
     }).filter(r => r.item.listen_count > 0).sort((a, b) => (byTime ? b.item.time_listened - a.item.time_listened : b.item.listen_count - a.item.listen_count) || a.item.id - b.item.id).map((r, i) => ({ ...r, rank: i + 1, item: { ...r.item, all_time_rank: i + 1 } }));
   }
+  function wrapped(params: URLSearchParams): WrappedYear | null {
+    let timezone = params.get("tz") || "UTC";
+    let yearFormat: Intl.DateTimeFormat;
+    try {
+      yearFormat = new Intl.DateTimeFormat("en", { timeZone: timezone, year: "numeric" });
+    } catch {
+      timezone = "UTC";
+      yearFormat = new Intl.DateTimeFormat("en", { timeZone: timezone, year: "numeric" });
+    }
+    const now = new Date();
+    const currentYear = Number(yearFormat.format(now));
+    const year = Number(params.get("year") || currentYear);
+    const rankBy = params.get("rank_by") || "plays";
+    if (!Number.isInteger(year) || year < 1 || year > currentYear || !["plays", "time"].includes(rankBy)) return null;
+
+    // Locate the first instant of the requested local year in the selected timezone.
+    const yearBoundary = (target: number) => {
+      const pivot = new Date(0);
+      pivot.setUTCFullYear(target, 0, 1);
+      let low = Math.floor(pivot.getTime() / 1000) - 2 * 86400;
+      let high = low + 4 * 86400;
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (Number(yearFormat.format(new Date(mid * 1000))) >= target) high = mid;
+        else low = mid + 1;
+      }
+      return new Date(low * 1000);
+    };
+    const start = yearBoundary(year), end = yearBoundary(year + 1);
+    const rows = history.filter(row => {
+      const at = Date.parse(row.time);
+      return at >= start.getTime() && at < end.getTime() && at <= now.getTime();
+    });
+    const byTime = rankBy === "time";
+    const top = (kind: string): WrappedRanking[] => ranked(kind, rows, byTime).slice(0, 5).map(({ item }) => ({
+      id: item.id, name: "name" in item ? item.name : item.title, image: item.image.large,
+      plays: item.listen_count, estimated_seconds: item.time_listened,
+    }));
+    const dateFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short" });
+    return {
+      schema_version: 1, dataset: "synthetic", history_coverage: "unknown", duration_basis: "catalog_duration_estimate",
+      rank_by: byTime ? "time" : "plays",
+      period: { year, current_year: currentYear, timezone, start: start.toISOString(), end_exclusive: end.toISOString(), as_of: now.toISOString(),
+        calendar_year_complete: now >= end },
+      totals: {
+        plays: rows.length, plays_with_known_duration: rows.length,
+        estimated_seconds: rows.reduce((sum, row) => sum + duration(row.track), 0),
+        active_days: new Set(rows.map(row => dateFormat.format(new Date(row.time)))).size,
+        unique_tracks: new Set(rows.map(row => row.track.id)).size,
+        unique_artists: new Set(rows.flatMap(row => row.track.artists.map(artist => artist.id))).size,
+        unique_albums: new Set(rows.map(row => row.track.album_id)).size,
+      },
+      top_tracks: top("tracks"), top_artists: top("artists"), top_albums: top("albums"),
+    };
+  }
   function page<T>(items: T[], p: URLSearchParams) {
     const limit = Math.max(1, Math.min(100, Number(p.get("limit")) || 20));
     const currentPage = Math.max(1, Number(p.get("page")) || 1);
@@ -198,6 +254,10 @@ export function demoDataPlugin(): Plugin {
         const send = (body: unknown, status = 200) => { res.statusCode = status; res.setHeader("Content-Type", "application/json"); res.setHeader("Cache-Control", "no-store"); res.end(JSON.stringify(body)); };
         if (req.method !== "GET") return send({ error: "Synthetic demo is read-only. Disable demo mode to edit local data." }, 403);
         const path = url.pathname.slice("/apis/web/v1/".length), p = url.searchParams;
+        if (path === "wrapped") {
+          const report = wrapped(p);
+          return report ? send(report) : send({ error: "invalid calendar year or ranking metric" }, 400);
+        }
         if (path === "daily-loops") {
           const minimum = 50;
           let format: Intl.DateTimeFormat;
