@@ -46,6 +46,19 @@ func TestWrappedAPILoginAndValidation(t *testing.T) {
 				require.Equal(t, "Europe/Berlin", report.Period.Timezone)
 				require.Equal(t, 2024, report.Period.Year)
 				require.Equal(t, "time", report.RankBy)
+				require.NotNil(t, report.Evolution.TopRepeatSessions)
+				require.NotNil(t, report.Evolution.TopDailyLoops)
+				require.Equal(t, db.RepeatSessionMinimumPlays, report.Evolution.RepeatMinimumPlays)
+				require.Equal(t, db.DailyLoopMinimumPlays, report.Evolution.DailyMinimumPlays)
+				require.Equal(t, db.WrappedChartSize, report.HistoricalCharts.Limit)
+				require.Len(t, report.HistoricalCharts.Monthly.Periods, 12)
+				require.NotEmpty(t, report.HistoricalCharts.Weekly.Periods)
+				require.NotNil(t, report.SongDetails)
+				for _, metric := range []string{"plays", "time"} {
+					require.NotNil(t, report.Certifications[metric])
+					require.Equal(t, 12, report.Certifications[metric].Months[11].Month)
+					require.NotNil(t, report.Certifications[metric].Fastest["diamond"])
+				}
 			}
 		})
 	}

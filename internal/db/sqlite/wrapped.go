@@ -1,15 +1,12 @@
 package sqlite
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
-	"slices"
 	"time"
 
 	"github.com/gabehf/koito/internal/catalog"
 	"github.com/gabehf/koito/internal/db"
-	"github.com/gabehf/koito/internal/models"
 )
 
 type wrappedCounts struct {
@@ -27,38 +24,34 @@ func (s *Sqlite) GetWrappedYear(ctx context.Context, period db.WrappedPeriod, ra
 		SchemaVersion: db.WrappedSchemaVersion, Period: period, Dataset: "recorded",
 		DurationBasis: "catalog_duration_estimate", HistoryCoverage: "unknown", RankBy: rankBy,
 	}
-	tracks, albums, err := scanWrappedListens(ctx, tx, period, &report.Totals)
+	history := newWrappedChartHistory(period.Year)
+	tracks, albums, err := scanWrappedListens(ctx, tx, report, &history)
 	if err != nil {
 		return nil, err
 	}
-	artists := map[int32]wrappedCounts{}
-	if len(tracks) > 0 {
-		artists, err = countWrappedArtists(ctx, tx, tracks)
-		if err != nil {
-			return nil, err
-		}
+	credits, err := loadWrappedArtistCredits(ctx, tx, tracks)
+	if err != nil {
+		return nil, err
 	}
+	artists := aggregateWrappedArtists(tracks, credits)
 	report.Totals.UniqueTracks, report.Totals.UniqueArtists, report.Totals.UniqueAlbums = len(tracks), len(artists), len(albums)
 	report.Tracks = wrappedTopFive(tracks, rankBy)
 	report.Artists = wrappedTopFive(artists, rankBy)
 	report.Albums = wrappedTopFive(albums, rankBy)
-
-	if len(report.Tracks) > 0 {
-		metadata := make([]*models.SimpleTrack, len(report.Tracks))
-		for i, track := range report.Tracks {
-			metadata[i] = &models.SimpleTrack{ID: track.ID}
-		}
-		if err := loadListeningTrackMetadata(ctx, tx, metadata); err != nil {
-			return nil, err
-		}
-		for i, track := range metadata {
-			report.Tracks[i].Name, report.Tracks[i].Image = track.Title, track.Image.Large
-		}
-	}
-	if err := loadWrappedNames(ctx, tx, report.Artists, `
-		SELECT COALESCE((SELECT MIN(alias) FROM artist_aliases WHERE artist_id = a.id AND is_primary = 1), 'Unknown artist'), a.image
-		FROM artists a WHERE a.id = ?`); err != nil {
+	createWrappedSongDetails(report, history)
+	if err := loadWrappedHighlights(ctx, tx, report); err != nil {
 		return nil, err
+	}
+	if err := loadWrappedCharts(ctx, tx, report, history, credits); err != nil {
+		return nil, err
+	}
+	for i, track := range report.Tracks {
+		entity := report.HistoricalCharts.TrackCatalog[track.ID]
+		report.Tracks[i].Name, report.Tracks[i].Image = entity.Name, entity.Image
+	}
+	for i, artist := range report.Artists {
+		entity := report.HistoricalCharts.ArtistCatalog[artist.ID]
+		report.Artists[i].Name, report.Artists[i].Image = entity.Name, entity.Image
 	}
 	if err := loadWrappedNames(ctx, tx, report.Albums, `
 		SELECT COALESCE((SELECT MIN(alias) FROM release_aliases WHERE release_id = r.id AND is_primary = 1), 'Unknown album'), r.image
@@ -71,7 +64,9 @@ func (s *Sqlite) GetWrappedYear(ctx context.Context, period db.WrappedPeriod, ra
 	return report, nil
 }
 
-func scanWrappedListens(ctx context.Context, tx *sql.Tx, period db.WrappedPeriod, totals *db.WrappedTotals) (map[int32]wrappedCounts, map[int32]wrappedCounts, error) {
+func scanWrappedListens(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, history *wrappedChartHistory) (map[int32]wrappedCounts, map[int32]wrappedCounts, error) {
+	period, totals := report.Period, &report.Totals
+	bookends := &report.Bookends
 	end := min(period.EndExclusive.Unix(), period.AsOf.Unix()+1)
 	rows, err := tx.QueryContext(ctx, `
 		SELECT l.track_id, t.release_id, t.duration, l.listened_at
@@ -94,7 +89,17 @@ func scanWrappedListens(ctx context.Context, tx *sql.Tx, period db.WrappedPeriod
 		if local.Year() != period.Year {
 			continue
 		}
+		stamp := time.Unix(at, 0).UTC()
+		if bookends.First == nil || stamp.Before(bookends.First.PlayedAt) ||
+			(stamp.Equal(bookends.First.PlayedAt) && track < bookends.First.TrackID) {
+			bookends.First = &db.WrappedTrackMoment{TrackID: track, PlayedAt: stamp}
+		}
+		if bookends.Last == nil || stamp.After(bookends.Last.PlayedAt) ||
+			(stamp.Equal(bookends.Last.PlayedAt) && track < bookends.Last.TrackID) {
+			bookends.Last = &db.WrappedTrackMoment{TrackID: track, PlayedAt: stamp}
+		}
 		seconds := max(duration, 0)
+		history.add(local, track, seconds)
 		totals.Plays++
 		totals.EstimatedSeconds += seconds
 		if seconds > 0 {
@@ -111,40 +116,46 @@ func scanWrappedListens(ctx context.Context, tx *sql.Tx, period db.WrappedPeriod
 	return tracks, albums, rows.Err()
 }
 
-func countWrappedArtists(ctx context.Context, tx *sql.Tx, tracks map[int32]wrappedCounts) (map[int32]wrappedCounts, error) {
+func loadWrappedArtistCredits(ctx context.Context, tx *sql.Tx, tracks map[int32]wrappedCounts) (map[int32][]int32, error) {
+	credits := map[int32][]int32{}
+	if len(tracks) == 0 {
+		return credits, nil
+	}
 	rows, err := tx.QueryContext(ctx, "SELECT track_id, artist_id FROM artist_tracks")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	artists := map[int32]wrappedCounts{}
 	for rows.Next() {
 		var track, artist int32
 		if err := rows.Scan(&track, &artist); err != nil {
 			return nil, err
 		}
-		if counts, ok := tracks[track]; ok {
+		if _, ok := tracks[track]; ok {
+			credits[track] = append(credits[track], artist)
+		}
+	}
+	return credits, rows.Err()
+}
+
+func aggregateWrappedArtists(tracks map[int32]wrappedCounts, credits map[int32][]int32) map[int32]wrappedCounts {
+	artists := map[int32]wrappedCounts{}
+	for track, counts := range tracks {
+		for _, artist := range credits[track] {
 			total := artists[artist]
 			artists[artist] = wrappedCounts{total.plays + counts.plays, total.seconds + counts.seconds}
 		}
 	}
-	return artists, rows.Err()
+	return artists
 }
 
 func wrappedTopFive(counts map[int32]wrappedCounts, rankBy string) []db.WrappedRanking {
-	items := make([]db.WrappedRanking, 0, len(counts))
-	for id, counts := range counts {
-		if rankBy != "time" || counts.seconds > 0 {
-			items = append(items, db.WrappedRanking{ID: id, Plays: counts.plays, EstimatedSeconds: counts.seconds})
-		}
+	rows := wrappedChartRows(counts, rankBy)
+	top := make([]db.WrappedRanking, 0, min(len(rows), 5))
+	for _, row := range rows[:min(len(rows), 5)] {
+		top = append(top, db.WrappedRanking{ID: row.ID, Plays: row.Plays, EstimatedSeconds: row.EstimatedSeconds})
 	}
-	slices.SortFunc(items, func(a, b db.WrappedRanking) int {
-		if rankBy == "time" {
-			return cmp.Or(cmp.Compare(b.EstimatedSeconds, a.EstimatedSeconds), cmp.Compare(a.ID, b.ID))
-		}
-		return cmp.Or(cmp.Compare(b.Plays, a.Plays), cmp.Compare(a.ID, b.ID))
-	})
-	return items[:min(len(items), 5)]
+	return top
 }
 
 func loadWrappedNames(ctx context.Context, tx *sql.Tx, items []db.WrappedRanking, query string) error {

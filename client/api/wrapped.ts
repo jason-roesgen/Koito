@@ -1,3 +1,19 @@
+import type { WrappedCharts, WrappedSongDetail, WrappedTrackMoment } from "./wrappedCharts";
+import type { Certification, CertificationMetric } from "./certifications";
+import type { DailyLoop, DailyLoopPage, RepeatSession, RepeatSessionPage } from "./repeatSessions";
+
+export type WrappedAwardTier = Certification["tier"];
+export type WrappedFastestAward = {
+  track_id: number;
+  title: string;
+  elapsed_seconds: number;
+  award: Certification;
+};
+export type WrappedAwards = {
+  months: ({ month: number } & Record<WrappedAwardTier, number>)[];
+  fastest: Record<WrappedAwardTier, WrappedFastestAward[]>;
+};
+
 export type WrappedRanking = {
   id: number;
   name: string;
@@ -33,4 +49,16 @@ export type WrappedYear = {
   top_tracks: WrappedRanking[];
   top_artists: WrappedRanking[];
   top_albums: WrappedRanking[];
+  listening_evolution: {
+    repeat_minimum_plays: number;
+    daily_minimum_plays: number;
+    repeat_overview: RepeatSessionPage["overview"];
+    daily_overview: DailyLoopPage["overview"];
+    top_repeat_sessions: RepeatSession[];
+    top_daily_loops: DailyLoop[];
+  };
+  certifications: Record<CertificationMetric, WrappedAwards>;
+  historical_charts: WrappedCharts;
+  bookends: { first: WrappedTrackMoment | null; last: WrappedTrackMoment | null };
+  song_details: Record<number, WrappedSongDetail>;
 };

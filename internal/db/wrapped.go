@@ -44,17 +44,50 @@ type WrappedRanking struct {
 	EstimatedSeconds int64  `json:"estimated_seconds"`
 }
 
+type WrappedEvolution struct {
+	RepeatMinimumPlays int                   `json:"repeat_minimum_plays"`
+	DailyMinimumPlays  int                   `json:"daily_minimum_plays"`
+	RepeatOverview     RepeatSessionOverview `json:"repeat_overview"`
+	DailyOverview      DailyLoopOverview     `json:"daily_overview"`
+	TopRepeatSessions  []RepeatSession       `json:"top_repeat_sessions"`
+	TopDailyLoops      []DailyLoop           `json:"top_daily_loops"`
+}
+
+type WrappedAwardMonth struct {
+	Month    int   `json:"month"`
+	Gold     int64 `json:"gold"`
+	Platinum int64 `json:"platinum"`
+	Diamond  int64 `json:"diamond"`
+}
+
+type WrappedFastestAward struct {
+	TrackID        int32         `json:"track_id"`
+	Title          string        `json:"title"`
+	ElapsedSeconds int64         `json:"elapsed_seconds"`
+	Award          Certification `json:"award"`
+}
+
+type WrappedAwards struct {
+	Months  [12]WrappedAwardMonth            `json:"months"`
+	Fastest map[string][]WrappedFastestAward `json:"fastest"`
+}
+
 type WrappedYear struct {
-	SchemaVersion   int              `json:"schema_version"`
-	Period          WrappedPeriod    `json:"period"`
-	Dataset         string           `json:"dataset"`
-	HistoryCoverage string           `json:"history_coverage"`
-	DurationBasis   string           `json:"duration_basis"`
-	RankBy          string           `json:"rank_by"`
-	Totals          WrappedTotals    `json:"totals"`
-	Tracks          []WrappedRanking `json:"top_tracks"`
-	Artists         []WrappedRanking `json:"top_artists"`
-	Albums          []WrappedRanking `json:"top_albums"`
+	HistoricalCharts WrappedCharts                `json:"historical_charts"`
+	Bookends         WrappedBookends              `json:"bookends"`
+	SongDetails      map[int32]*WrappedSongDetail `json:"song_details"`
+	SchemaVersion    int                          `json:"schema_version"`
+	Period           WrappedPeriod                `json:"period"`
+	Dataset          string                       `json:"dataset"`
+	HistoryCoverage  string                       `json:"history_coverage"`
+	DurationBasis    string                       `json:"duration_basis"`
+	RankBy           string                       `json:"rank_by"`
+	Totals           WrappedTotals                `json:"totals"`
+	Tracks           []WrappedRanking             `json:"top_tracks"`
+	Artists          []WrappedRanking             `json:"top_artists"`
+	Albums           []WrappedRanking             `json:"top_albums"`
+	Evolution        WrappedEvolution             `json:"listening_evolution"`
+	Certifications   map[string]*WrappedAwards    `json:"certifications"`
 }
 
 type WrappedStore interface {

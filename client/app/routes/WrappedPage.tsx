@@ -1,8 +1,13 @@
-import { useRef, useState, type ReactNode } from "react";
-import { ArrowDownToLine, ArrowLeft, ArrowRight } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ArrowDownToLine, ArrowLeft, ArrowRight, Maximize, Minimize, Music } from "lucide-react";
 import { Form, Link, useLoaderData, useNavigation, type LoaderFunctionArgs } from "react-router";
 import type { WrappedRanking, WrappedYear } from "api/wrapped";
+import { AwardHighlights, durationLabel, EvolutionHighlights } from "../components/wrapped/Highlights";
+import { ChartRace } from "../components/wrapped/ChartRace";
+import { BookendSongs, SongReveal } from "../components/wrapped/SongReveal";
+import { wrappedSongStories } from "../utils/wrappedStories";
 import "./wrapped.css";
+import "./wrapped-stories.css";
 
 export async function clientLoader({ request }: LoaderFunctionArgs) {
   const params = new URL(request.url).searchParams;
@@ -11,12 +16,6 @@ export async function clientLoader({ request }: LoaderFunctionArgs) {
   if (!response.ok) throw new Response("Couldn’t load this Wrapped year.", { status: response.status });
   const report: WrappedYear = await response.json();
   return report;
-}
-
-function durationLabel(seconds: number) {
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor(seconds / 60) % 60;
-  return hours ? `${hours.toLocaleString()}h ${minutes}m` : minutes ? `${minutes}m` : `${seconds}s`;
 }
 
 function exportWrapped(data: WrappedYear) {
@@ -28,18 +27,41 @@ function exportWrapped(data: WrappedYear) {
   window.setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
 }
 
-function Art({ item }: { item: WrappedRanking }) {
-  return item.image ? <img src={item.image} alt="" className="wrapped-art" /> :
-    <div className="wrapped-art wrapped-art-empty" aria-hidden="true" />;
+const formatNumber = (value: number) => value.toLocaleString();
+
+function Count({ value, format = formatNumber }: { value: number; format?: (value: number) => string }) {
+  const visual = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const element = visual.current;
+    if (!element) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let frame = 0;
+    const finish = () => {
+      cancelAnimationFrame(frame);
+      element.textContent = format(value);
+    };
+    if (reduce.matches || value === 0) return;
+    const start = performance.now();
+    const update = (now: number) => {
+      const elapsed = Math.min(1, (now - start) / 850);
+      const progress = 1 - (1 - elapsed) ** 3;
+      element.textContent = format(Math.round(value * progress));
+      if (elapsed < 1) frame = requestAnimationFrame(update);
+    };
+    element.textContent = format(0);
+    frame = requestAnimationFrame(update);
+    reduce.addEventListener("change", finish);
+    return () => {
+      cancelAnimationFrame(frame);
+      reduce.removeEventListener("change", finish);
+    };
+  }, [format, value]);
+  return <><span className="wrapped-sr-only">{format(value)}</span><span aria-hidden="true" ref={visual}>{format(value)}</span></>;
 }
 
-function WrappedSlide({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="wrapped-slide" aria-labelledby="wrapped-chapter-title">
-      <h2 id="wrapped-chapter-title" className="wrapped-title">{title}</h2>
-      {children}
-    </section>
-  );
+function Art({ item }: { item: WrappedRanking }) {
+  return item.image ? <img src={item.image} alt="" className="wrapped-art" /> :
+    <div className="wrapped-art wrapped-art-empty" aria-hidden="true"><Music /></div>;
 }
 
 function RankingSlide({ items, kind, byTime }: {
@@ -47,20 +69,20 @@ function RankingSlide({ items, kind, byTime }: {
 }) {
   const [first, ...rest] = items;
   const value = (item: WrappedRanking) =>
-    byTime ? durationLabel(item.estimated_seconds) : `${item.plays.toLocaleString()} plays`;
+    byTime ? durationLabel(item.estimated_seconds) : `${formatNumber(item.plays)} plays`;
   return (
     <div className="wrapped-rankings">
       <div className="wrapped-leader">
         <Art item={first} />
-        <div>
+        <div className="wrapped-leader-copy">
           <Link to={`/${kind}/${first.id}`} className="wrapped-leader-name">{first.name}</Link>
           <p>{value(first)}{byTime ? " estimated" : ""}</p>
         </div>
       </div>
       {rest.length > 0 && (
         <ol start={2} className="wrapped-ranking-list">
-          {rest.map(item => (
-            <li key={item.id}>
+          {rest.map((item, index) => (
+            <li key={item.id} style={{ "--reveal": `${140 + index * 110}ms` } as CSSProperties}>
               <Link to={`/${kind}/${item.id}`}>{item.name}</Link>
               <span>{value(item)}</span>
             </li>
@@ -73,87 +95,155 @@ function RankingSlide({ items, kind, byTime }: {
 
 function Presentation({ data }: { data: WrappedYear }) {
   const [index, setIndex] = useState(0);
+  const [immersive, setImmersive] = useState(false);
+  const [backward, setBackward] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
   const stage = useRef<HTMLDivElement>(null);
+  const presentationButton = useRef<HTMLButtonElement>(null);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const { totals, period } = data;
   const byTime = data.rank_by === "time";
-  const slides: { name: string; title: string; content: ReactNode }[] = [
-    { name: "Intro", title: `Your ${period.year} in music`, content: (
+  const stories = useMemo(() => wrappedSongStories(data), [data]);
+
+  function changeChapter(next: number) {
+    setBackward(next < index);
+    setIndex(next);
+  }
+  function togglePresentation() {
+    const surface = dialog.current;
+    if (!surface) return;
+    surface.close();
+    if (immersive) surface.show();
+    else surface.showModal();
+    setImmersive(!immersive);
+    presentationButton.current?.focus();
+  }
+
+  const slides: { theme: string; name: string; title?: string; content: ReactNode }[] = [
+    { theme: "intro", name: "Intro", title: `Your ${period.year} in music`, content: (
       <>
+        <div className="wrapped-orbit" aria-hidden="true"><Music /></div>
         <p className="wrapped-intro">{totals.plays ? "The songs, artists and albums that stayed with you." : "There are no recorded plays for this year."}</p>
         {totals.plays > 0 && <button className="wrapped-action wrapped-action-primary" onClick={() => {
-          setIndex(1);
+          changeChapter(1);
           stage.current?.focus();
-        }}>Start listening back <ArrowRight size={17} /></button>}
+        }}>Start recap <ArrowRight size={17} /></button>}
       </>
     ) },
   ];
   if (totals.plays > 0) {
-    slides.push({ name: "Totals", title: "Time well played", content: (
+    slides.push({ theme: "totals", name: "Totals", title: "Time well played", content: (
       <>
+        <div className="wrapped-total-hero">
+          <strong>{totals.plays_with_known_duration ? <Count value={totals.estimated_seconds} format={durationLabel} /> : "Unavailable"}</strong>
+          <p>Estimated listening time</p>
+        </div>
         <dl className="wrapped-totals">
-          {[
-            ["Estimated listening", totals.plays_with_known_duration ? durationLabel(totals.estimated_seconds) : "Unavailable"],
-            ["Recorded plays", totals.plays.toLocaleString()],
-            ["Active days", totals.active_days.toLocaleString()],
-            ["Unique songs", totals.unique_tracks.toLocaleString()],
-            ["Unique artists", totals.unique_artists.toLocaleString()],
-            ["Unique albums", totals.unique_albums.toLocaleString()],
-          ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+          {([
+            ["Recorded plays", totals.plays], ["Active days", totals.active_days],
+            ["Unique songs", totals.unique_tracks], ["Unique artists", totals.unique_artists], ["Unique albums", totals.unique_albums],
+          ] as const).map(([label, value]) => <div key={label}><dt>{label}</dt><dd><Count value={value} /></dd></div>)}
         </dl>
-        <p className="wrapped-caption">Estimated from catalog durations for {totals.plays_with_known_duration.toLocaleString()} of {totals.plays.toLocaleString()} plays.</p>
+        <p className="wrapped-caption">Estimated from catalog durations for {formatNumber(totals.plays_with_known_duration)} of {formatNumber(totals.plays)} plays.</p>
       </>
     ) });
+    if (data.bookends.first) {
+      slides.push({ theme: "bookends", name: "First and last", title: "Where it began and where it left off", content: <BookendSongs report={data} /> });
+    }
+    for (let i = data.top_tracks.length - 1; i >= 0; i--) {
+      const track = data.top_tracks[i];
+      slides.push({ theme: `song-${i + 1}`, name: `Song #${i + 1}`,
+        content: <SongReveal track={track} rank={i + 1} story={stories.get(track.id)!} report={data} /> });
+    }
     for (const [kind, name, items] of [
       ["track", "Songs", data.top_tracks],
       ["artist", "Artists", data.top_artists],
       ["album", "Albums", data.top_albums],
     ] as const) {
-      if (items.length) slides.push({ name, title: `Your top ${name.toLowerCase()}`, content: <RankingSlide items={items} kind={kind} byTime={byTime} /> });
+      if (items.length) slides.push({ theme: kind, name, title: `Your top ${name.toLowerCase()}`, content: <RankingSlide items={items} kind={kind} byTime={byTime} /> });
     }
     if (byTime && !totals.plays_with_known_duration) {
-      slides.push({ name: "Rankings", title: "Listening time unavailable", content: <p className="wrapped-intro">Switch to Plays to see your rankings for this year.</p> });
+      slides.push({ theme: "track", name: "Rankings", title: "Listening time unavailable", content: <p className="wrapped-intro">Switch to Plays to see your rankings for this year.</p> });
     }
-    slides.push({ name: "Finale", title: "Until the next track", content: (
-      <p className="wrapped-intro">{totals.active_days.toLocaleString()} days of music, saved in your listening history.</p>
-    ) });
+    slides.push(
+      { theme: "chart-race", name: "Chart race", title: "The year in charts", content: <ChartRace report={data} /> },
+      { theme: "evolution", name: "Evolution", title: "On repeat", content: <EvolutionHighlights evolution={data.listening_evolution} timezone={period.timezone} /> },
+      { theme: "awards", name: "Awards", title: "A year of awards", content: <AwardHighlights awards={data.certifications} timezone={period.timezone} /> },
+      { theme: "speed", name: "Fastest awards", title: "Fastest to certify", content: <AwardHighlights awards={data.certifications} timezone={period.timezone} fastest /> },
+      { theme: "finale", name: "Finale", title: "Until the next track", content: (
+        <div className="wrapped-finale">
+          <strong><Count value={totals.active_days} /></strong>
+          <p>Days with music in your listening history</p>
+          <button type="button" className="wrapped-action" onClick={() => {
+            changeChapter(0);
+            stage.current?.focus();
+          }}>Replay recap</button>
+        </div>
+      ) },
+    );
   }
-  const current = slides[index];
-  const move = (offset: number) => setIndex(value => Math.min(slides.length - 1, Math.max(0, value + offset)));
+  const active = Math.min(index, slides.length - 1);
+  const current = slides[active];
+  const move = (offset: number) => changeChapter(Math.min(slides.length - 1, Math.max(0, active + offset)));
+
+  useEffect(() => {
+    const surface = dialog.current;
+    if (!surface) return;
+    if (surface.matches(":modal")) surface.scrollTop = 0;
+    else if (surface.getBoundingClientRect().top < 0) surface.scrollIntoView({ block: "start" });
+  }, [current.name]);
 
   return (
-    <div className="wrapped-stage" ref={stage} tabIndex={0} role="group" aria-label="Wrapped presentation" onKeyDown={event => {
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    <dialog open className="wrapped-dialog" ref={dialog} aria-labelledby="wrapped-chapter-title"
+      onCancel={event => {
         event.preventDefault();
-        move(event.key === "ArrowLeft" ? -1 : 1);
-      }
-    }}
-      onTouchStart={event => {
-        const finger = event.touches[0];
-        touchStart.current = event.touches.length === 1 ? { x: finger.clientX, y: finger.clientY } : null;
-      }}
-      onTouchCancel={() => { touchStart.current = null; }}
-      onTouchEnd={event => {
-        const start = touchStart.current;
-        touchStart.current = null;
-        if (!start) return;
-        const finger = event.changedTouches[0];
-        const dx = finger.clientX - start.x, dy = finger.clientY - start.y;
-        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) move(dx < 0 ? 1 : -1);
+        if (immersive) togglePresentation();
       }}>
-      <p className="wrapped-kicker" aria-live="polite" aria-atomic="true">{`${index + 1} of ${slides.length} · ${current.name}`}</p>
-      <WrappedSlide key={current.name} title={current.title}>{current.content}</WrappedSlide>
-      {slides.length > 1 && <nav aria-label="Wrapped chapters" className="wrapped-navigation">
-        <button type="button" className="wrapped-action" aria-label="Previous chapter" disabled={index === 0} onClick={() => move(-1)}><ArrowLeft size={17} /><span>Previous</span></button>
-        <div className="wrapped-chapter-list">
-          {slides.map(({ name }, slide) =>
-            <button type="button" key={name} onClick={() => setIndex(slide)} aria-current={index === slide ? "step" : undefined} aria-label={name} />,
-          )}
+      <div className="wrapped-stage" ref={stage} tabIndex={0} role="group" aria-label="Wrapped presentation"
+        data-theme={current.theme} data-backward={backward} onKeyDown={event => {
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement) return;
+          if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            event.preventDefault();
+            move(event.key === "ArrowLeft" ? -1 : 1);
+          }
+        }}
+        onTouchStart={event => {
+          const finger = event.touches[0];
+          const interactive = event.target instanceof Element && event.target.closest("input, select, button, summary");
+          touchStart.current = !interactive && event.touches.length === 1 ? { x: finger.clientX, y: finger.clientY } : null;
+        }}
+        onTouchCancel={() => { touchStart.current = null; }}
+        onTouchEnd={event => {
+          const start = touchStart.current;
+          touchStart.current = null;
+          const finger = event.changedTouches[0];
+          if (!start || !finger) return;
+          const dx = finger.clientX - start.x, dy = finger.clientY - start.y;
+          if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) move(dx < 0 ? 1 : -1);
+        }}>
+        <div className="wrapped-stage-header">
+          <p className="wrapped-kicker" aria-live="polite" aria-atomic="true">{`${active + 1} of ${slides.length} · ${current.name}`}</p>
+          <button type="button" className="wrapped-action" ref={presentationButton} onClick={togglePresentation}>
+            {immersive ? <Minimize size={17} /> : <Maximize size={17} />}
+            {immersive ? "Exit presentation" : "Presentation"}
+          </button>
         </div>
-        <button type="button" className="wrapped-action" aria-label="Next chapter" disabled={index === slides.length - 1} onClick={() => move(1)}><span>Next</span><ArrowRight size={17} /></button>
-      </nav>}
-    </div>
+        <section key={current.name} className="wrapped-slide" aria-labelledby="wrapped-chapter-title">
+          {current.title && <h2 id="wrapped-chapter-title" className="wrapped-title">{current.title}</h2>}
+          {current.content}
+        </section>
+        {slides.length > 1 && <nav aria-label="Wrapped chapters" className="wrapped-navigation">
+          <button type="button" className="wrapped-action" aria-label="Previous chapter" disabled={active === 0} onClick={() => move(-1)}><ArrowLeft size={17} /><span>Previous</span></button>
+          <div className="wrapped-chapter-list">
+            {slides.map(({ name }, slide) =>
+              <button type="button" key={name} onClick={() => changeChapter(slide)} aria-current={active === slide ? "step" : undefined} aria-label={name} />,
+            )}
+          </div>
+          <button type="button" className="wrapped-action" aria-label="Next chapter" disabled={active === slides.length - 1} onClick={() => move(1)}><span>Next</span><ArrowRight size={17} /></button>
+        </nav>}
+      </div>
+    </dialog>
   );
 }
 

@@ -38,9 +38,9 @@ Koito Wrapped is the next major focus, with a target of 31 December 2026. The [W
 
 | Feature | Status | Inspiration and dependencies |
 |---|---|---|
-| Monthly certification history | **Planned extension** | My own Hall of Fame idea. Show awards earned in each calendar month for both play-count and listening-time certifications. Use existing threshold-crossing dates and agree on the timezone and how corrected listening history changes past results. |
-| Annual statistics and JSON export | **Initial slice implemented locally** | Versioned annual totals and top rankings with a JSON download for my separate 2026 Wrapped project. Uses local calendar years and labels catalog-duration estimates. |
-| Interactive annual Wrapped | **Prototype implemented locally** | Original, navigable chapters for an intro, totals, top songs, artists and albums, and finale. Uses the same annual report as the JSON export. |
+| Monthly certification history | **Implemented locally in Wrapped** | Monthly events for play-count and listening-time awards, using existing threshold-crossing dates and the recap timezone. An independent Hall of Fame view remains planned. |
+| Annual statistics and JSON export | **Implemented locally** | Versioned totals, rankings, Repeat Sessions, Daily Loops, awards, historical charts, year bookends and featured-song details. The export can feed my separate 2026 Wrapped project. |
+| Interactive annual Wrapped | **In development** | Themed chapters, immersive mode, a five-song countdown with verified stories, and an interactive monthly and weekly chart race. The presentation and export use the same annual report. |
 | Optional Navidrome background music | **Planned exploration** | Let the listener opt in to slide-related music from their own Navidrome library. Needs reliable track matching, authorized playback, user controls, and slides that work without audio. [Navidrome Subsonic API](https://www.navidrome.org/docs/developers/subsonic-api/) |
 
 The separate Wrapped project can use the annual contract independently of the Koito slides. Existing Rewind and its summary engine remain available. [Annual contract](internal/db/wrapped.go) · [Rewind](client/app/routes/RewindPage.tsx)
@@ -61,7 +61,7 @@ The separate Wrapped project can use the annual contract independently of the Ko
 
 | Feature | Status | Inspiration and dependencies |
 |---|---|---|
-| Historical chart positions | **Planned extension** | Inspired by Billboard chart histories, using personal Koito rankings. Existing calendar charts show one period at a time. Add position over time, peak rank, and time on chart. Decide the period, ranking metric, ties, and how imports or corrections affect history. |
+| Historical chart positions | **Implemented locally in Wrapped** | Monthly and weekly personal charts for songs and artists, with peaks, reigns, climbs and leader changes. A dedicated history view across multiple years and total time on chart remain planned. Inspired by Billboard chart histories. |
 | Editable listening notes | **Planned** | Inspired by Spotify Notes. Add personal notes to individual Repeat Sessions, Daily Loops, and Obsession Periods, with editing and deletion. The existing `MediaItemNote` component displays notes. Persisting user-authored notes and keeping their links valid after history changes are new work. [Current note component](client/app/components/MediaItemNote.tsx) |
 | Multi-day listening obsessions | **Planned** | Find sustained listening to a track across multiple days, including non-consecutive plays. Define the listening window, intensity threshold, and how to group overlapping periods before attaching notes. |
 
@@ -87,11 +87,25 @@ The features below are **planned**. Calendar rankings, recent history, and Rewin
 | Discovery versus repeat listening | Show first-time and returning listens | Define first-seen across imported history and choose which entities to count. |
 | Artist loyalty | Show sustained listening to an artist over time | Define consistency and how collaborations and artist aliases count. |
 
+## Musical Profile
+
+**Planned · Permanent feature inspired by stats.fm.** Build a standalone profile for listening by genre, mood, release decade and tempo, with period filters and coverage counts. Reuse its analytics in Wrapped for annual slides and musical identity stories once the metadata is reliable.
+
+Treat multi-value tags as lists. For share charts, divide each listen's weight among its known tags and show an Unknown share. Keep date precision and show whether the decade uses the original release or the specific edition. Put missing BPM in Unknown and show the coverage denominator for every metric.
+
+### Navidrome metadata enrichment
+
+**Research · Separate from Wrapped.** Koito currently uses its Subsonic integration for artwork. Navidrome documents song IDs, genres, moods, BPM, MusicBrainz IDs and ISRCs on song responses. Album responses expose additional genre and mood tags, release and original release dates, MusicBrainz IDs, release types and the edition's library song count. Validate what the configured server actually returns before fixing the schema. [Koito Subsonic artwork client](internal/images/subsonic.go) · [Navidrome API support](https://navidrome.org/docs/developers/subsonic-api/) · [OpenSubsonic song fields](https://opensubsonic.github.io/docs/responses/child/) · [OpenSubsonic album fields](https://opensubsonic.github.io/docs/responses/albumid3/)
+
+1. **Inventory in batches.** An opt-in background job pages through empty-query `search3` for songs and albums, scoped to approved music folders. At 250 songs per request, about 8,000 tracks take roughly 32 pages plus the end-of-list check. Use `getAlbum` selectively to verify the edition and its distinct song IDs before using a track-count denominator. Distinguish the tracks visible in Navidrome from a complete commercial release. [OpenSubsonic search3](https://opensubsonic.github.io/docs/endpoints/search3/) · [OpenSubsonic getAlbum](https://opensubsonic.github.io/docs/endpoints/getalbum/)
+2. **Dry-run matching.** Reuse confirmed mappings keyed by provider instance, entity type and external ID. Otherwise prefer an unambiguous, type-correct MusicBrainz match. Use an ISRC as recording evidence alongside release, artist, disc and track position where available. Fall back only to a unique normalized title, credited artist and release match with a compatible duration. Preserve remix and edition qualifiers. Leave multiple candidates or conflicting IDs for manual review and avoid merging Koito entities.
+3. **Record provenance and coverage.** Store enrichment alongside the Koito catalog with source instance, external entity ID, match method, last successful observation and date precision. Keep manual overrides and existing Koito metadata intact. Normalize and deduplicate tag lists while preserving original labels. Show library coverage and listen-weighted coverage per field, including ambiguous, unmatched and unknown values.
+4. **Refresh safely.** Start with a manual dry run against fixtures and a disposable Koito database. For an approved connection, use server-side credentials for a library-scoped Navidrome account and send only metadata reads. Bound concurrency, response size and request time, retry transient failures with backoff, and publish changes in idempotent batches. Check for scope changes and duplicate or missing pages before marking inventory complete. Skip unchanged records, keep the last successful snapshot on partial or failed scans, and mark disappeared links stale only after a complete refresh. Support refreshing near new listens through a queue later, outside ingestion. Keep music files and recorded listens outside the write path.
+
 ## Future backlog
 
 | Feature | Status and dependencies |
 |---|---|
-| Genre and release-decade statistics | **Planned.** Inspired by stats.fm. Choose metadata sources, account for missing tags, and define original release dates versus reissues. |
 | Album collages | **Planned.** Inspired by Last.fm Album Quilt. Reuse rankings and artwork, with a layout that handles missing covers. |
 | Library coverage statistics | **Planned.** Use a Navidrome library inventory as the denominator and match it to recorded listens. |
 | Rediscovery and discovery playlists | **Planned.** Inspired by ListenBrainz. Agree on what gets recommended, using listening history for rediscovery and a suitable catalog signal for discovery. |
