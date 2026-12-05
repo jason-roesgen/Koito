@@ -1,3 +1,4 @@
+import { identityMonth, identityPercent, identityValue, type IdentityPattern } from "../components/wrapped/Identity";
 import { durationLabel } from "../components/wrapped/Highlights";
 import { certificationLabel, type CertificationMetric } from "api/certifications";
 import type { WrappedRanking, WrappedYear } from "api/wrapped";
@@ -7,7 +8,7 @@ import type { SongStory } from "./wrappedStories";
 export const exportSizes = { portrait: [1080, 1920], landscape: [1920, 1080], square: [1080, 1080] } as const;
 export type ExportShape = keyof typeof exportSizes;
 export type ExportChapter = { name: string; theme: string; title?: string };
-export type ExportSelection = { artistID?: number; back?: boolean; year?: number; metric?: CertificationMetric; tier?: "gold" | "platinum" | "diamond"; chartStart?: string; chartKind?: "tracks" | "artists"; chartFrequency?: "monthly" | "weekly"; memoryView?: "encounters" | "favorites"; memoryKind?: "track" | "artist"; memoryCategory?: "rediscovered" | "evergreens" | "in_rotation" | "forgotten" };
+export type ExportSelection = { identityPart?: number; identityPattern?: IdentityPattern; artistID?: number; back?: boolean; year?: number; metric?: CertificationMetric; tier?: "gold" | "platinum" | "diamond"; chartStart?: string; chartKind?: "tracks" | "artists"; chartFrequency?: "monthly" | "weekly"; memoryView?: "encounters" | "favorites"; memoryKind?: "track" | "artist"; memoryCategory?: "rediscovered" | "evergreens" | "in_rotation" | "forgotten" };
 type Line = { label: string; value: string; image?: string };
 type MonthSeries = { label: string; values: number[] };
 export type ExportScene = { theme: string; title: string; lead?: string; note?: string; artwork?: string; lines: Line[]; name: string; monthly?: MonthSeries[] };
@@ -170,6 +171,46 @@ export function wrappedScene(report: WrappedYear, chapter: ExportChapter, storie
         label: String(side.year), value: `${plays(side.totals.plays)} · ${number(side.totals.active_days)} active days`,
         image: memories.artist_catalog[side.top_artists[0]]?.image,
       })) : [], note: memories.comparison?.matched_days ? "Compared over the same number of completed calendar days." : undefined };
+    case "identity": {
+      const identity = report.musical_identity;
+      return { ...scene, name: "listener-identity-card", title: identity.dominant?.label ?? "No dominant pattern",
+        lead: identity.dominant ? `${identity.dominant.measure} · ${identityValue(identity.dominant)}` : "Musical Identity",
+        artwork: tracks[0]?.image, note: "First recorded plays reflect available history.",
+        lines: [
+          { label: "First recorded plays", value: identityPercent(identity.first_share) },
+          { label: "Repeat plays", value: identityPercent(identity.repeat_share) },
+          { label: "Returning artist credits", value: identityPercent(identity.returning_artist_share) },
+          { label: "Leading artist’s share", value: identityPercent(identity.leading_artist_share) },
+          { label: "Plays of top five songs", value: identityPercent(identity.top_five_track_share) },
+          { label: "Effective songs / artists", value: `${identity.effective_tracks.toFixed(1)} / ${identity.effective_artists.toFixed(1)}` },
+          ...(identity.characteristics.length ? [{ label: "Also qualifies", value: identity.characteristics.map(signal => signal.label).join(" · ") }] : []),
+        ] };
+    }
+    case "rhythm": {
+      const identity = report.musical_identity, selected = identity.dayparts[selection.identityPart ?? 0];
+      const song = selected.top_track ? identity.track_catalog[selected.top_track.id] : undefined;
+      const artist = selected.top_artist ? identity.artist_catalog[selected.top_artist.id] : undefined;
+      return { ...scene, lead: `${selected.key[0].toUpperCase()}${selected.key.slice(1)} listening`, artwork: song?.image, lines: [
+        { label: "Top song", value: song?.name ?? "Unavailable" },
+        { label: "Top artist", value: artist?.name ?? "Unavailable" },
+        { label: "Plays / estimated listening", value: `${plays(selected.plays)} · ${duration(selected.estimated_seconds)}` },
+        ...(identity.longest_streak ? [{ label: "Longest streak", value: `${identity.longest_streak.days} days` }] : []),
+        ...(identity.busiest_month ? [{ label: "Most active month", value: identityMonth(identity.busiest_month.month) }] : []),
+      ] };
+    }
+    case "patterns": {
+      const identity = report.musical_identity;
+      const pattern = selection.identityPattern ?? 0;
+      const rows = [
+        identity.obsessions.map(row => ({ id: row.track_id, value: `${row.days} days · ${plays(row.plays)}` })),
+        identity.most_days.map(row => ({ id: row.id, value: `${row.days} distinct days` })),
+        identity.emerging.map(row => ({ id: row.id, value: `${row.recent_plays} recent vs ${row.previous_plays} previous plays` })),
+        identity.rediscovery_candidates.map(row => ({ id: row.id, value: `${row.plays} earlier plays` })),
+      ][pattern];
+      return { ...scene, lead: ["Obsession periods", "Most distinct days", "Emerging favorites", "Songs to revisit"][pattern],
+        note: pattern === 0 && identity.most_obsessive_month ? `Most obsessive month · ${identityMonth(identity.most_obsessive_month.month)}` : undefined,
+        lines: rows.map(row => ({ label: identity.track_catalog[row.id]?.name ?? "Unknown track", value: row.value, image: identity.track_catalog[row.id]?.image })) };
+    }
     case "finale":
     case "summary-rankings":
       return { ...scene, title: `Your ${period.year} highlights`, artwork: tracks[0]?.image, lines: [
@@ -302,7 +343,7 @@ export async function renderWrappedPNG(scene: ExportScene, shape: ExportShape, y
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, width, height);
     const pad = 76;
-    if (scene.theme.startsWith("collectible")) {
+    if (scene.theme.startsWith("collectible") || scene.theme === "identity") {
       ctx.save();
       const shine = ctx.createLinearGradient(0, 0, width, height);
       shine.addColorStop(0, colors.accent);
@@ -335,12 +376,14 @@ export async function renderWrappedPNG(scene: ExportScene, shape: ExportShape, y
     }
     text(`KOITO WRAPPED · ${year}${synthetic ? " · SYNTHETIC" : ""}`, pad, pad, width - pad * 2, 28, 650, colors.accent, 1);
     const awardSummary = scene.theme === "summary-awards";
-    const largeArt = !awardSummary && Boolean(scene.artwork) || scene.name.startsWith("song-") || scene.name.endsWith("-front");
-    const artSize = shape === "portrait" ? 525 : shape === "landscape" ? 575 : 390;
+    const identityCard = scene.theme === "identity";
+    const largeArt = !awardSummary && Boolean(scene.artwork) || identityCard
+      || scene.name.startsWith("song-") || scene.name.endsWith("-front");
+    const artSize = shape === "portrait" ? 525 : shape === "landscape" ? 575 : identityCard ? 335 : 390;
     const textWidth = width - pad * 2 - (largeArt && shape !== "portrait" ? artSize + 48 : 0);
     let y = pad + 65;
     y = text(scene.title, pad, y, textWidth, shape === "square" ? 70 : 83, 850, colors.ink, 3) + 18;
-    if (scene.lead) y = text(scene.lead, pad, y, textWidth, 37, 720, colors.accent, 2) + 14;
+    if (scene.lead) y = text(scene.lead, pad, y, textWidth, 37, 720, colors.accent, identityCard ? 3 : 2) + 14;
     if (scene.note) y = text(scene.note, pad, y, textWidth, 25, 500, colors.ink, 2) + 14;
     if (awardSummary) {
       cover(ctx, images[0], width - pad - 125, pad, 125, colors.accent);
@@ -353,23 +396,48 @@ export async function renderWrappedPNG(scene: ExportScene, shape: ExportShape, y
       y += 38;
     }
     if (largeArt) {
-      cover(ctx, images[0], shape === "portrait" ? (width - artSize) / 2 : width - pad - artSize,
-        shape === "portrait" ? y + 20 : (height - artSize) / 2, artSize, colors.accent);
+      const artX = shape === "portrait" ? (width - artSize) / 2 : width - pad - artSize;
+      const artY = shape === "portrait" ? y + 20 : (height - artSize) / 2;
+      if (identityCard) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(artX + artSize / 2, artY + artSize / 2, artSize / 2, 0, Math.PI * 2);
+        ctx.clip();
+      }
+      cover(ctx, images[0], artX, artY, artSize, colors.accent);
+      if (identityCard) {
+        ctx.lineWidth = 12;
+        ctx.strokeStyle = colors.accent;
+        ctx.beginPath();
+        ctx.arc(artX + artSize / 2, artY + artSize / 2, artSize / 2 - 7, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
       if (shape === "portrait") y += artSize + 62;
     }
-    const columns = awardSummary || (scene.lines.length > 5 && shape !== "portrait") ? 2 : 1;
+    const columns = identityCard ? (shape === "square" ? 1 : 2) : awardSummary || (scene.lines.length > 5 && shape !== "portrait") ? 2 : 1;
     const rowCount = Math.ceil(scene.lines.length / columns);
-    const spacing = Math.min(shape === "portrait" ? 115 : 99, (height - pad - y) / Math.max(1, rowCount));
+    const maxSpacing = shape === "portrait" ? (identityCard ? 154 : 115) : 99;
+    const spacing = Math.min(maxSpacing, (height - pad - y) / Math.max(1, rowCount));
     const colWidth = textWidth / columns;
     const rowFont = Math.max(19, Math.min(29, spacing * .33));
     for (const [i, line] of scene.lines.entries()) {
-      const x = pad + (i % columns) * colWidth, row = y + Math.floor(i / columns) * spacing;
+      const boxX = pad + (i % columns) * colWidth, boxY = y + Math.floor(i / columns) * spacing;
+      const inset = identityCard ? 15 : 0;
+      const x = boxX + inset, row = boxY + (identityCard ? 10 : 0);
+      if (identityCard) {
+        ctx.fillStyle = "#10172b93";
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, colWidth - 12, spacing - 8, 12);
+        ctx.fill();
+      }
       const withArt = Boolean(line.image) && colWidth >= 350;
       const thumb = Math.min(51, spacing - 10);
       if (withArt) cover(ctx, images[i + 1], x, row + 4, thumb, colors.accent);
       const left = withArt ? thumb + 14 : 0;
-      const labelEnd = text(line.label, x + left, row, colWidth - left - 12, rowFont - 3, 550, colors.accent, 1);
-      text(line.value, x + left, labelEnd + 4, colWidth - left - 12, rowFont, 700, colors.ink, spacing >= 72 ? 2 : 1);
+      const labelWidth = colWidth - left - 12 - inset * 2;
+      const labelEnd = text(line.label, x + left, row, labelWidth, rowFont - 3, 550, colors.accent, 1);
+      text(line.value, x + left, labelEnd + 4, labelWidth, rowFont, 700, colors.ink, spacing >= 85 || !identityCard && spacing >= 72 ? 2 : 1);
     }
     if (scene.monthly) {
       const top = y + rowCount * spacing + 30;

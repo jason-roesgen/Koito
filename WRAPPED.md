@@ -7,6 +7,7 @@ I want a musical year-in-review that feels like an experience and shows me what 
 ## What works today
 
 - The versioned annual JSON report, download and presentation at `/wrapped` cover annual totals, top-five music rankings, monthly and weekly charts, year bookends, Repeat Sessions, Daily Loops, monthly certification events and fastest first awards by tier. The top five songs get their own countdown, with details and monthly distributions for each song.
+- Musical Identity explains annual listening habits and has an exportable listener card. Listening Rhythm compares favorite music across four local times of day and shows annual activity and records. Listening Patterns covers Obsession Periods, distinct days, emerging favorites and songs to revisit.
 - Each chapter has its own composition and palette. Open **Presentation** to hide the application chrome and press Escape or use the exit button to return. Navigate with buttons, chapter dots, arrow keys or a horizontal swipe. Reduced-motion mode skips counter and slide animations.
 - The synthetic demo feeds fictional, dated listening history into the same presentation and labels its JSON as synthetic. Koito’s Rewind, Hall of Fame and Listening Evolution views remain separate.
 
@@ -14,8 +15,8 @@ I want a musical year-in-review that feels like an experience and shows me what 
 
 ### Annual statistics
 
-- **In the first slice:** Recorded plays, active days, estimated listening time in seconds with hours and minutes in the UI, and unique tracks, artists and albums.
-- **Planned:** Average daily listening time, most active day and month, listening streaks, hourly patterns, annual heatmaps, personal records and year-over-year comparisons. Define the average’s calendar-day denominator for complete years and previews.
+- **Implemented locally:** Recorded plays, active days, estimated listening time, unique counts, average listening per calendar day, busiest day and month, longest estimated listening day, longest streak, hourly activity, annual heatmap and a year-over-year comparison.
+- **Planned:** Standalone all-time personal records and comparisons across user-selected periods.
 
 ### Favorite music
 
@@ -27,7 +28,8 @@ I want a musical year-in-review that feels like an experience and shows me what 
 ### Listening Evolution
 
 - **Implemented locally:** Longest and top five Repeat Sessions, highest daily play count and top five Daily Loops. The JSON includes thresholds, first and last plays, and hourly counts for qualifying daily highlights.
-- **Planned:** Multi-day Obsession Periods, most obsessive month, replay concentration, songs played on the most distinct days, and discovery versus repeat listening. Show personal notes when the notes feature is available.
+- **Implemented locally in Wrapped:** Multi-day Obsession Periods, most obsessive month, and songs played on the most distinct days. Replay concentration and first recorded versus repeat shares appear in Musical Identity.
+- **Planned:** A standalone Obsession Periods view and session-specific personal notes.
 
 ### Historical charts and personal stories
 
@@ -38,7 +40,7 @@ I want a musical year-in-review that feels like an experience and shows me what 
 
 ### Hall of Fame and certifications
 
-- **Implemented locally:** Monthly Gold, Platinum and Diamond events for play-count and estimated listening-time awards within Wrapped. An independent Hall of Fame view is planned.
+- **Implemented locally:** Monthly Gold, Platinum and Diamond events for play-count and estimated listening-time awards within Wrapped. Adding monthly history to the existing Hall of Fame page remains planned.
 - **Implemented locally:** Top five fastest songs to first earn each tier in the selected year. **Planned:** Fastest upgrades, newly discovered tracks that earned awards, first award of the year, most decorated artists, highest multipliers and Road to Diamond.
 - **Definition:** Certification speed is elapsed time from the first recorded listen to the actual threshold-crossing event. Use earlier history when a track was first played before the selected year. For upgrades, define and label the interval between awards separately. Reuse the existing [threshold and award engine](internal/db/certifications.go).
 
@@ -51,14 +53,14 @@ I want a musical year-in-review that feels like an experience and shows me what 
 
 ### Musical identity
 
-- **Planned:** Explainable listening archetypes such as Explorer, Loyalist, Obsessive, Night Listener and Album Purist. Your Musical World uses available music metadata and verified listening patterns to inspire visual scenes.
-- **Planned:** Genre, mood, decade and tempo stories using the standalone [Musical Profile](ROADMAP.md#musical-profile) analytics. Also planned are listening-weighted release age, comparisons across more than two years, morning versus evening comparisons, Spotify versus Navidrome when source data is reliable, rediscovery suggestions and emerging favorites.
+- **Implemented locally:** Evidence-based Explorer, Loyalist, On Repeat, Night Listener and Wide Rotation labels, with a dominant label when any qualify. Also includes concentration and effective diversity, daypart favorites, emerging favorites and rediscovery suggestions.
+- **Planned:** Metadata-driven Musical World scenes, genre, mood, decade, tempo and listening-weighted release age through the standalone [Musical Profile](ROADMAP.md#musical-profile). Also planned are multi-year comparisons and comparisons by listening source when coverage supports them.
 - **Optional later:** A local language model could help word stories. The deterministic analytics calculate all statistics, and the recap works without AI.
 
 ### Interactive collectibles
 
 - **Implemented locally:** Top-five artist cards count up from the lowest available rank. Each has artwork, personal rank, and annual plays and estimated listening on the front. Flip it for lifetime totals, first recorded play, biggest year, peak month, favorite song and certification counts as of recap cutoff. The stack supports swipe, keyboard and buttons. Reduced-motion mode switches faces immediately.
-- **Planned:** Song and achievement collectibles, individual and full collection exports, and a saved archive of collections.
+- **Planned:** Additional song and achievement collectibles and a saved archive of collections. Artist faces already support individual and collection export.
 - **Inspiration:** Spotify Wrapped 2026 artist cards.
 
 ### Interactive presentation
@@ -70,8 +72,15 @@ I want a musical year-in-review that feels like an experience and shows me what 
 ### Export and archival
 
 - **In the first slice:** Versioned annual JSON download for the separate 2026 Wrapped project.
-- **Implemented locally:** Export images renders the current chapter, two annual summary compositions, or either artist card face at 1080 × 1920, 1920 × 1080, or 1080 × 1080. The collection ZIP includes a static scene for each chapter, both faces of all available artist cards, and both summaries. The browser renders these layouts with chapter colors, artwork and loaded fonts. It omits navigation, soundtrack controls and animated states. Missing artwork gets a fallback where the layout calls for a cover. Long labels wrap or end with an ellipsis.
+- **Implemented locally:** Export images renders the current chapter, the listener identity card, two annual summaries, or either artist card face at 1080 × 1920, 1920 × 1080, or 1080 × 1080. The collection ZIP includes the identity card as its Musical Identity scene, plus the other chapters, both faces of every available artist card, and both summaries. The browser renders static layouts with chapter colors, artwork and loaded fonts. Missing artwork gets a fallback, and long labels wrap or end with an ellipsis.
+- The ZIP keeps the generated PNGs in browser memory until the download is ready. Allow extra time for full collections on slower devices.
 - **Planned:** Historical archive with explicit regeneration after imports or corrections. Store the schema and metric definitions, thresholds, timezone, generation metadata and data coverage with each archived recap.
+
+## Validation and release checks
+
+- The full Go suite, frontend tests, typecheck and production builds passed locally. Chromium verified the three identity chapters at 320, 390, 768 and 1440 px, including reduced motion and synthetic soundtrack switching.
+- The 2026 synthetic collection ZIP passed integrity checks with 34 images in fresh desktop and 390 px Chromium sessions. All three PNG dimensions passed. A combined headless test that repeatedly resized the viewport and used the soundtrack before exporting timed out at the harness’s 70-second limit while the ZIP was still rendering. Export duration after repeated viewport changes and on slower devices remains unverified.
+- The full annual report averaged about 252 ms on an AMD64 desktop with a disposable SQLite history of 120,000 listens. The Wrapped release candidate still needs a native ARM64 image build and smoke test, representative recap latency and memory measurements on a Pi 4 or equivalent staging device, and a live soundtrack check against a disposable Navidrome instance. Verify playback and seeking with the configured transcoding options and confirm playback leaves listening history unchanged.
 
 ## Optional Navidrome soundtrack
 
@@ -103,9 +112,16 @@ Koito only sends `search3` and `stream`. Navidrome documents that streaming does
 | Favorites over time | Each category publishes up to five songs through `lifetime_end_exclusive`, the earlier of next Jan 1 and one second past `as_of`. **Evergreens** have at least five plays in each of at least three years and sort by qualifying years, then total plays. **In rotation** requires plays both before and during the recap year and at least three in the trailing 90 local dates. **Forgotten** requires at least ten plays before the recap year, no plays during it, and at least 365 calendar days since the last play. These two categories rank by their qualifying play counts. **Rediscovered** requires at least three plays in the recap year and a return in it after at least 180 calendar days without a recorded play. Rank by the longest qualifying gap then annual plays. Ties use lower track ID, and equal gaps use the earliest return. |
 | Past You | `memories.comparison` compares the immediately prior calendar year. For incomplete recaps, compare the same number of completed local dates from each January 1 and exclude the current day. The prior window can include different dates in a leap year. Each side gives totals plus the top five songs and artists in that window. Shared favorites are the intersections in selected-year rank order. The comparison is null if the prior window has no recorded plays. |
 | Artist cards | `memories.artist_cards` follows the annual artist ranking and joins `top_artists` for artwork and annual totals. Lifetime statistics end at the selected recap cutoff, even if the timeline contains later data. Started dates and totals include all credited songs. Lifetime peak month, peak year and favorite track use the selected metric, with earliest-period and lower-track-ID tie breaks. Each metric’s certification counts group distinct credited songs by their current tier at cutoff. The visuals reflect these personal results. |
+| Discovery and repeat | `musical_identity.first_plays` counts one first-ever stored listen per track when it falls in the recap window. `repeat_plays` counts every other play. Both shares use all annual plays as their denominator. Earlier imports may change the result. |
+| Loyalty and diversity | Returning artist share is the fraction of artist credits for artists first heard before the recap year. A collaboration gives a credit to every credited artist. Leading artist and top-five song concentration use play rankings and divide by all annual events. Effective diversity, calculated separately for songs and artists, is the square of the sum of play counts divided by the sum of their squares. This measures the size of an equally played set with the same concentration. |
+| Identity labels | At least 30 annual plays are required. The first qualifying rule in this order supplies the dominant label, and later qualifiers supply additional characteristics. **Explorer** requires at least 30% first recorded plays. **Loyalist** requires at least 35% credited to the leading artist. **On Repeat** requires at least 15% of plays in qualifying Repeat Sessions. **Night Listener** requires at least 35% at night. **Wide Rotation** requires at least 18 effective songs and 6 effective artists. The report includes the measured value, threshold and units for each qualifier. |
+| Dayparts | Morning spans 05:00–11:59, afternoon 12:00–16:59, evening 17:00–21:59 and night 22:00–04:59 in the recap timezone. Totals and hourly counts use recorded start times. Repeated DST hours combine into the same clock-hour bucket. Favorite songs and artists use the selected ranking metric with lower-ID ties. |
+| Activity and records | The daily series spans Jan 1 through the earlier of the current local date and Dec 31. Zero-play dates count in the average and break streaks. The current date contributes its activity through `as_of`. Day and month records rank by plays, with a separate estimated-time day record. Ties use the earliest date or month. Missing records are null. |
+| Obsession Periods | For each track, find maximal runs of local dates with at least two recorded plays every day. Qualifying runs last at least three dates and include at least nine plays. Other tracks can play in between. The analysis uses the same instance-wide history as the annual totals, clipped to the recap window. The report counts every period and lists up to five by most plays, most days, earliest start, then track ID. The most obsessive month has the most qualifying song-days, counting different songs on the same day separately and splitting cross-month periods at the boundary. The earlier month wins ties. |
+| Distinct days and suggestions | Songs rank by most distinct local play dates, then most annual plays and lower ID. Emerging favorites compare the last 90 completed local dates of the recap with the preceding 90. A song needs at least five recent plays and at least twice its prior count. Rank by gain, recent plays, then lower ID. The list is empty when fewer than 180 days have completed. Revisit suggestions reuse the existing Forgotten list from Musical Memories. Lists publish up to five tracks each. |
 | Sources and artwork | `dataset` distinguishes recorded from synthetic history. Artwork paths are Koito references. A consumer of the JSON resolves relative artwork against its Koito instance or supplies its own assets. |
 
-The [annual contract](internal/db/wrapped.go) and [SQLite reader](internal/db/sqlite/wrapped.go) use one read transaction. Totals, chart buckets and bookends share the annual scan. The existing year-bounded Evolution passes also collect replay facts below the standalone thresholds. The archive, memories, artist cards and annual award crossings share one streamed pass over recorded history through the generation timestamp. SQLite orders it by track and uses the existing track/timestamp index. The report retains yearly entity buckets and per-track summaries, and only the five cards collect detailed lifetime month breakdowns. Slides use the returned report, with no slide-by-slide history queries. Large archives can increase request time and memory use. Pi 4 performance remains to be measured. The new JSON fields extend schema version 1 without a database migration.
+The [annual contract](internal/db/wrapped.go) and [SQLite reader](internal/db/sqlite/wrapped.go) use one read transaction. Totals, chart buckets, bookends and identity activity share the annual scan. Identity adds occupied track/day and track/daypart buckets, and reuses the repeat-session observer and the existing shared historical pass for first recorded encounters. The archive, memories, artist cards and annual award crossings also use that pass, ordered by track with the existing track/timestamp index. Identity loads names and artwork for the published results in batches. The report includes `musical_identity.track_catalog` and `artist_catalog` so clients can resolve those IDs. Slides use the returned report. Large archives can increase request time and memory use, and Pi 4 performance remains to be measured. The additive JSON fields retain schema version 1 and require no database migration.
 
 ## Spotify history and data quality
 
@@ -116,7 +132,7 @@ Keep the initial Wrapped work independent of the requested Spotify archive. The 
 ## Development phases
 
 1. **Foundation, implemented locally.** Contract v1, annual totals and top rankings, reusable chapters, synthetic demo and responsive navigation.
-2. **More listening stories, in progress.** Evolution highlights, annual award events, first recorded encounters, the timeline and year-over-year comparisons are implemented locally. Additional annual activity stories remain planned. Validate Pi 4 query cost before adding more chapter queries.
+2. **More listening stories, in progress.** Evolution highlights, annual award events, the timeline, Musical Identity, Listening Rhythm, Listening Patterns and year-over-year comparisons are implemented locally. Additional certification stories and standalone history views remain planned. Measure query cost on Pi 4 before release.
 3. **Interactive expansion, in progress.** Historical charts, the interactive race, song stories, Time Machine and artist collectibles are implemented locally. Optional contextual Navidrome audio is implemented locally.
 4. **Static export and archive, in progress.** Client-side PNG and ZIP exports are implemented locally. Saved recap versions and explicit regeneration remain planned.
 

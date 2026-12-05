@@ -6,6 +6,7 @@ import { exportSizes, renderWrappedPNG, wrappedCollection, wrappedScene, type Ex
 import { WrappedZip } from "../../utils/wrappedZip";
 
 const rankings: ExportChapter = { theme: "summary-rankings", name: "Summary rankings" };
+const identity: ExportChapter = { theme: "identity", name: "Listener identity card" };
 const awards: ExportChapter = { theme: "summary-awards", name: "Summary awards" };
 
 export function WrappedExports({ report, chapters, current, stories, selection }: {
@@ -39,7 +40,7 @@ export function WrappedExports({ report, chapters, current, stories, selection }
         file = archive.finish();
         name = `${prefix}.zip`;
       } else {
-        const chapter = subject === "rankings" ? rankings : subject === "awards" ? awards : current;
+        const chapter = subject === "rankings" ? rankings : subject === "awards" ? awards : subject === "identity" ? identity : current;
         const scene = wrappedScene(report, chapter, stories, current.theme === "artist-collection" && subject === "other-face"
           ? { ...selection, back: !selection.back } : selection);
         file = await renderWrappedPNG(scene, shape, year, job.signal, report.dataset === "synthetic");
@@ -78,6 +79,7 @@ export function WrappedExports({ report, chapters, current, stories, selection }
         {current.theme === "artist-collection" && <option value="other-face">Other face of this card</option>}
         <option value="rankings">Rankings summary</option>
         <option value="awards">Awards summary</option>
+        {report.totals.plays > 0 && <option value="identity">Listener identity card</option>}
       </select></label>
       <button type="button" className="wrapped-action" disabled={busy} onClick={() => save(false)}>Download PNG</button>
       <button type="button" className="wrapped-action" disabled={busy} onClick={() => save(true)}>Download collection ZIP</button>

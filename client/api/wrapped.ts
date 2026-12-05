@@ -1,3 +1,4 @@
+import type { WrappedIdentity } from "./wrappedIdentity";
 import type { WrappedMemories } from "./wrappedMemories";
 import type { WrappedCharts, WrappedSongDetail, WrappedTrackMoment } from "./wrappedCharts";
 import type { Certification, CertificationMetric } from "./certifications";
@@ -26,6 +27,7 @@ export type WrappedRanking = {
 
 export type WrappedYear = {
   schema_version: 1;
+  musical_identity: WrappedIdentity;
   memories: WrappedMemories;
   dataset: "recorded" | "synthetic";
   history_coverage: "unknown";

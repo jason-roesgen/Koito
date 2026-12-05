@@ -11,10 +11,12 @@ import { MusicalMemories, PastYou, TimeMachine } from "../components/wrapped/Mem
 import { Soundtrack, useSoundtrackAvailability, type SoundtrackTrack } from "../components/wrapped/Soundtrack";
 import { WrappedExports } from "../components/wrapped/Exports";
 import { awardTrack, type ExportSelection } from "../utils/wrappedExport";
+import { ListeningPatterns, ListeningRhythm, MusicalIdentity } from "../components/wrapped/Identity";
 import "./wrapped.css";
 import "./wrapped-stories.css";
 import "./wrapped-memories.css";
 import "./wrapped-media.css";
+import "./wrapped-identity.css";
 
 export async function clientLoader({ request }: LoaderFunctionArgs) {
   const params = new URL(request.url).searchParams;
@@ -114,7 +116,10 @@ function Presentation({ data }: { data: WrappedYear }) {
   const [selection, setSelection] = useState<ExportSelection>({});
   const [chosenSoundtrack, chooseSoundtrack] = useState<SoundtrackTrack>();
   const soundtrackAvailable = useSoundtrackAvailability();
-  const selectDetails = useCallback((details: ExportSelection) => setSelection(previous => ({ ...previous, ...details })), []);
+  const selectDetails = useCallback((details: ExportSelection) => {
+    setSelection(previous => ({ ...previous, ...details }));
+    if (details.identityPattern !== undefined) chooseSoundtrack(undefined);
+  }, []);
 
   function changeChapter(next: number) {
     if (next === index) return;
@@ -194,6 +199,10 @@ function Presentation({ data }: { data: WrappedYear }) {
         content: <TimeMachine report={data} onSelect={selectDetails} /> },
       { theme: "past-you", name: "Past You", title: "You, a year apart",
         content: <PastYou report={data} /> },
+      { theme: "identity", name: "Musical identity", title: "The shape of your listening", content: <MusicalIdentity report={data} /> },
+      { theme: "rhythm", name: "Listening rhythm", title: "When music found you", content: <ListeningRhythm report={data} onSelect={selectDetails} /> },
+      { theme: "patterns", name: "Listening patterns", title: "The songs you kept coming back to",
+        content: <ListeningPatterns report={data} onSelect={selectDetails} onSoundtrack={soundtrackAvailable ? chooseSoundtrack : undefined} /> },
       { theme: "finale", name: "Finale", title: "Until the next track", content: (
         <div className="wrapped-finale">
           <strong><Count value={totals.active_days} /></strong>
@@ -307,6 +316,16 @@ function chapterSoundtrack(data: WrappedYear, theme: string, selection: ExportSe
     case "chart-race": {
       const frames = data.historical_charts[selection.chartFrequency ?? "monthly"].periods;
       return track((frames.find(frame => frame.start === selection.chartStart) ?? frames[0])?.tracks[0]?.id);
+    }
+    case "rhythm": {
+      const identity = data.musical_identity;
+      return track(identity.dayparts[selection.identityPart ?? 0]?.top_track?.id, identity.track_catalog);
+    }
+    case "patterns": {
+      const identity = data.musical_identity;
+      const id = [identity.obsessions[0]?.track_id, identity.most_days[0]?.id,
+        identity.emerging[0]?.id, identity.rediscovery_candidates[0]?.id][selection.identityPattern ?? 0];
+      return chosen ?? track(id, identity.track_catalog);
     }
     case "memories":
       return track((data.memories.rediscovered[0] ?? data.memories.first_recorded_tracks[0])?.id, data.memories.track_catalog);

@@ -13,7 +13,7 @@ import (
 
 var wrappedTiers = [...]string{"gold", "platinum", "diamond"}
 
-func loadWrappedHighlights(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, annual map[int32]wrappedCounts, credits map[int32][]int32) error {
+func loadWrappedHighlights(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, tracks, artists map[int32]wrappedCounts, credits map[int32][]int32) error {
 	period := report.Period
 	start, end := period.Start.Unix(), min(period.EndExclusive.Unix(), period.AsOf.Unix()+1)
 
@@ -25,7 +25,7 @@ func loadWrappedHighlights(ctx context.Context, tx *sql.Tx, report *db.WrappedYe
 		db.CertificationPlays: newWrappedAwards(),
 		db.CertificationTime:  newWrappedAwards(),
 	}
-	if err := scanWrappedHistory(ctx, tx, report, start, end, annual, credits); err != nil {
+	if err := scanWrappedHistory(ctx, tx, report, start, end, tracks, artists, credits); err != nil {
 		return err
 	}
 	awardTracks := map[int32]*models.SimpleTrack{}
@@ -75,6 +75,9 @@ func loadWrappedEvolution(ctx context.Context, tx *sql.Tx, report *db.WrappedYea
 	result.RepeatMinimumPlays, result.DailyMinimumPlays = db.RepeatSessionMinimumPlays, db.DailyLoopMinimumPlays
 	opts := db.RepeatSessionOpts{}
 	runs, overview, err := scanRepeatRunsBetween(ctx, tx, opts, nil, start, end, func(run repeatRun) {
+		if run.count >= db.RepeatSessionMinimumPlays {
+			report.Identity.RepeatSessionPlays += run.count
+		}
 		detail := report.SongDetails[run.trackID]
 		if detail == nil {
 			return
@@ -139,7 +142,7 @@ func newWrappedAwards() *db.WrappedAwards {
 }
 
 func scanWrappedHistory(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, start, end int64,
-	annual map[int32]wrappedCounts, credits map[int32][]int32,
+	tracks, artists map[int32]wrappedCounts, credits map[int32][]int32,
 ) error {
 	// Stream each track's history in order through the existing track/time
 	// index. The archive, memories and annual crossing dates share this pass.
@@ -170,12 +173,15 @@ func scanWrappedHistory(ctx context.Context, tx *sql.Tx, report *db.WrappedYear,
 				memory.finishTrack(history)
 			}
 			history = memoryTrackHistory{id: track, first: stamp, years: map[int]int64{}}
+			if at >= start && at < end {
+				report.Identity.FirstPlays++
+			}
 			detail = report.SongDetails[track]
 			if detail != nil {
 				detail.FirstRecordedAt = &stamp
 			}
 			plays, timed = nil, nil
-			if _, active := annual[track]; active {
+			if _, active := tracks[track]; active {
 				plays, timed = db.NewTrackCertifications(track, ""), db.NewTrackTimeCertifications(track, "")
 				seenPlays, seenTime = map[string]bool{}, map[string]bool{}
 			}
@@ -206,6 +212,14 @@ func scanWrappedHistory(ctx context.Context, tx *sql.Tx, report *db.WrappedYear,
 	if history.id != 0 {
 		memory.finishTrack(history)
 	}
+	var returning, credited int64
+	for id, count := range artists {
+		credited += count.plays
+		if first, ok := memory.firstArtist[id]; ok && first.Before(report.Period.Start) {
+			returning += count.plays
+		}
+	}
+	report.Identity.ReturningArtistShare = identityShare(returning, credited)
 	return memory.finish(ctx, tx, report)
 }
 

@@ -1,0 +1,127 @@
+.wrapped-stage[data-theme="identity"] { --wrapped-base: #16192f; --wrapped-halo: #493672; --wrapped-glow: #173c49; --wrapped-accent: #d7bcff; }
+.wrapped-stage[data-theme="rhythm"] { --wrapped-base: #10232b; --wrapped-halo: #32615d; --wrapped-glow: #23315c; --wrapped-accent: #b6f5dc; }
+.wrapped-stage[data-theme="patterns"] { --wrapped-base: #211820; --wrapped-halo: #684536; --wrapped-glow: #462e4b; --wrapped-accent: #ffd1a4; }
+.wrapped-stage:is([data-theme="identity"],[data-theme="rhythm"],[data-theme="patterns"]) .wrapped-title {
+  max-width: 20ch;
+  font-size: clamp(2.3rem, 6vw, 4.7rem);
+}
+.wrapped-identity-pass {
+  position: relative;
+  display: grid;
+  grid-template-columns: clamp(4.5rem, 19vw, 12.5rem) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(.85rem, 3vw, 2rem);
+  border: 1px solid #ffffff50;
+  border-radius: 1.2rem;
+  padding: clamp(.85rem, 3vw, 1.6rem);
+  background: linear-gradient(131deg, #34335d, #273c56 47%, #14182b 75%);
+  overflow: hidden;
+}
+.wrapped-identity-pass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(124deg, #ffffff00 0 7px, #ffffff0d 9px, #fff0 11px);
+}
+.wrapped-identity-pass .wrapped-memory-art { border-radius: 50%; border: .35rem solid #1b2038; box-shadow: 0 0 1.8rem #b8b2ff48; }
+.wrapped-identity-pass p { color: var(--wrapped-accent); font-size: .85rem; }
+.wrapped-identity-pass h3 {
+  color: #fff;
+  font-size: clamp(1.7rem, 5.5vw, 4.5rem);
+  margin-block: .2rem .45rem;
+  line-height: 1.04;
+  overflow-wrap: anywhere;
+}
+.wrapped-identity-pass span { color: #eee2ff; font-size: .94rem; overflow-wrap: anywhere; }
+.wrapped-identity-metrics, .wrapped-identity-records {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: .55rem;
+  margin-block: .8rem;
+}
+.wrapped-identity-metrics > div, .wrapped-identity-records > div {
+  padding: .6rem .72rem;
+  border-radius: .55rem;
+  background: #10172b93;
+  overflow-wrap: anywhere;
+}
+.wrapped-identity-metrics dt, .wrapped-identity-records dt { color: var(--wrapped-soft); font-size: .78rem; }
+.wrapped-identity-metrics dd { color: var(--wrapped-accent); font-weight: 720; font-size: clamp(1.22rem, 3vw, 1.8rem); }
+.wrapped-identity details, .wrapped-rhythm details { color: var(--wrapped-soft); font-size: .88rem; padding-block: .45rem; }
+.wrapped-identity summary, .wrapped-rhythm summary { width: fit-content; color: var(--wrapped-ink); cursor: pointer; }
+.wrapped-identity details ul, .wrapped-identity details p { margin-block: .42rem; }
+.wrapped-daypart-buttons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .55rem; margin-bottom: .85rem; }
+.wrapped-stage .wrapped-daypart-buttons button {
+  justify-content: flex-start;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  text-align: left;
+  min-width: 0;
+  gap: .3rem .6rem;
+}
+.wrapped-daypart-buttons button small { display: block; opacity: .8; font-size: .68rem; }
+.wrapped-daypart-buttons button strong { grid-column: 2; font-size: 1.02rem; }
+.wrapped-rhythm-highlight {
+  display: grid;
+  grid-template-columns: clamp(3rem, 14vw, 9.5rem) minmax(0, 1fr);
+  gap: .85rem;
+  align-items: center;
+  padding: .85rem;
+  border-radius: .9rem;
+  background: linear-gradient(115deg, #214f5c, #172f39);
+  overflow-wrap: anywhere;
+}
+.wrapped-rhythm-highlight[data-part="morning"] { background: linear-gradient(115deg,#645041,#1b333f); }
+.wrapped-rhythm-highlight[data-part="afternoon"] { background: linear-gradient(115deg,#3b624f,#1c3b4a); }
+.wrapped-rhythm-highlight[data-part="evening"] { background: linear-gradient(115deg,#654757,#172e3b); }
+.wrapped-rhythm-highlight[data-part="night"] { background: linear-gradient(115deg,#373d76,#162234); }
+.wrapped-rhythm-highlight h3 { font-size: clamp(1.05rem,3vw,1.8rem); }
+.wrapped-rhythm-highlight a { display: block; color: var(--wrapped-accent); }
+.wrapped-rhythm a:hover, .wrapped-patterns a:hover { text-decoration: underline; }
+.wrapped-rhythm details h3 { margin-top: .8rem; }
+.wrapped-identity-hours { display: grid; grid-template-columns: repeat(24,minmax(0,1fr)); gap: 2px; height: 5rem; }
+.wrapped-identity-hours li { display: flex; align-items: end; border-radius: .18rem; background: #ffffff19; overflow: hidden; }
+.wrapped-identity-hours i { display: block; width: 100%; background: var(--wrapped-accent); transform-origin: bottom; animation: wrapped-identity-grow .5s ease both; }
+.wrapped-identity-ticks { display: flex; justify-content: space-between; font-size: .7rem; }
+.wrapped-identity-heat {
+  display: grid;
+  grid-template-rows: repeat(7,1fr);
+  grid-auto-columns: minmax(2px,1fr);
+  grid-auto-flow: column;
+  gap: 2px;
+  max-width: 46rem;
+  margin-top: .35rem;
+}
+.wrapped-identity-heat i { aspect-ratio: 1; background: var(--wrapped-accent); border-radius: 2px; }
+.wrapped-pattern-feature {
+  display: flex; align-items: center; gap: .85rem;
+  padding: .8rem; margin-block: .75rem; border-radius: .75rem;
+  background: linear-gradient(115deg,#6a4438,#302232);
+  color: var(--wrapped-accent);
+}
+.wrapped-pattern-feature strong { font-size: clamp(1.3rem,4vw,2.4rem); }
+.wrapped-pattern-feature span { display: block; color: var(--wrapped-ink); font-size: .84rem; }
+.wrapped-pattern-list { display: grid; gap: .45rem; margin-top: .65rem; }
+.wrapped-pattern-list li {
+  display: grid;
+  grid-template-columns: 2.7rem minmax(0, 1fr) minmax(4rem, auto) auto;
+  align-items: center;
+  gap: .65rem;
+  background: #21141fa3;
+  border-radius: .55rem;
+  padding: .55rem;
+  overflow-wrap: anywhere;
+}
+.wrapped-pattern-list li span:not(.wrapped-memory-art) { display: block; font-size: .76rem; color: var(--wrapped-soft); }
+.wrapped-pattern-list li > strong { color: var(--wrapped-accent); font-size: .83rem; text-align: end; }
+@keyframes wrapped-identity-grow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@media (max-width: 660px) {
+  .wrapped-daypart-buttons { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .wrapped-pattern-list li { grid-template-columns: 2.2rem minmax(0,1fr) auto; gap: .3rem .55rem; }
+  .wrapped-pattern-list li > strong { grid-column: 2; text-align: start; }
+  .wrapped-pattern-list li button { grid-column: 3; grid-row: 1 / span 2; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wrapped-identity-hours i { animation: none; }
+}

@@ -42,6 +42,8 @@ Koito Wrapped is the next major focus, with a target of 31 December 2026. The [W
 | Annual statistics and JSON export | **Implemented locally** | Versioned totals, rankings, Repeat Sessions, Daily Loops, awards, historical charts, year bookends and featured-song details. The export can feed my separate 2026 Wrapped project. |
 | Interactive annual Wrapped | **In development** | Themed chapters, immersive mode, a five-song countdown with verified stories, and an interactive monthly and weekly chart race. The presentation and export use the same annual report. |
 | Musical Memories and Time Machine | **Implemented locally in Wrapped** | Multi-year archive with defining favorites, first recorded encounters, favorite returns and year-over-year comparisons. Standalone history and comparison views remain planned. |
+| Musical Identity | **Implemented locally in Wrapped** | Evidence-based profiles, first recorded versus repeat plays, loyalty and concentration, listening diversity, and daypart favorites. Includes a listener identity PNG. Genre, mood, decade and tempo depend on metadata enrichment. |
+| Listening Rhythm and Patterns | **Implemented locally in Wrapped** | Annual activity and records, multi-day Obsession Periods, most obsessive month, songs played on the most distinct days, emerging favorites and rediscovery suggestions. |
 | Interactive artist collectibles | **Implemented locally in Wrapped** | Top-five cards with artwork, annual stats, and lifetime highlights through the selected recap cutoff. Swipe, keyboard control, reduced motion and award finishes are included. |
 | Optional Navidrome soundtrack | **Implemented locally in Wrapped** | Session-only streaming through a server-side recording match, with explicit play, contextual track selection, volume, mute and fades. Live interoperability remains to be verified on a disposable Navidrome instance. [Navidrome Subsonic API](https://navidrome.org/docs/developers/subsonic-api/) |
 | Static Wrapped exports | **Implemented locally** | Browser-rendered portrait, landscape and square PNGs, artist card faces, summary compositions and a collection ZIP. Saved recap versions remain planned. |
@@ -66,14 +68,14 @@ The separate Wrapped project can use the annual contract independently of the Ko
 |---|---|---|
 | Historical chart positions | **Implemented locally in Wrapped** | Monthly and weekly personal charts for songs and artists, with peaks, reigns, climbs and leader changes. A dedicated history view across multiple years and total time on chart remain planned. Inspired by Billboard chart histories. |
 | Editable listening notes | **Planned** | Inspired by Spotify Notes. Add personal notes to individual Repeat Sessions, Daily Loops, and Obsession Periods, with editing and deletion. The existing `MediaItemNote` component displays notes. Persisting user-authored notes and keeping their links valid after history changes are new work. [Current note component](client/app/components/MediaItemNote.tsx) |
-| Multi-day listening obsessions | **Planned** | Find sustained listening to a track across multiple days, including non-consecutive plays. Define the listening window, intensity threshold, and how to group overlapping periods before attaching notes. |
+| Multi-day listening obsessions | **Implemented locally in Wrapped** | The recap detects multi-day periods including non-consecutive plays. Add a standalone Listening Evolution view, define any cross-year behavior it needs, and support notes later. |
 
 ## v0.8.0 — Achievements and Notifications
 
 | Feature | Status | Inspiration and dependencies |
 |---|---|---|
 | Telegram certification notifications | **Planned** | Send optional alerts for newly earned awards. Needs server-side credentials, persistent delivery tracking to prevent repeated alerts, and a way to handle historical imports without sending a backlog. Scrobble ingestion should succeed independently of notification delivery. |
-| Personal listening records | **Planned** | Inspired by stats.fm. Highlight personal bests such as biggest listening day or longest repeat session. Reuse existing metrics where possible and define timezone, ties, and how history corrections affect a record. |
+| Personal listening records | **Annual records implemented locally in Wrapped** | Inspired by stats.fm. Build a standalone all-time view for listening days, runs and other personal bests using the existing metrics and calendar rules. |
 | Global progress toward upcoming certifications | **Planned extension** | Track pages already show the next award. Add a cross-track view of approaching milestones, with separate play-count and listening-time modes and clear progress ordering. |
 
 ## v0.9.0 — Advanced Listening Intelligence
@@ -87,8 +89,8 @@ The features below are **planned**. Calendar rankings, recent history, and Rewin
 | Forgotten favorites | Surface former favorites outside Wrapped | Reuse the history and cutoff rules from Musical Memories. |
 | On This Day | Revisit this local calendar date in previous years | Handle calendar boundaries and leap days. |
 | Period comparisons | Compare listening across two chosen periods | Extend Wrapped’s year-over-year comparison to user-selected windows. |
-| Discovery versus repeat listening | Show first-time and returning listens | Define first-seen across imported history and choose which entities to count. |
-| Artist loyalty | Show sustained listening to an artist over time | Define consistency and how collaborations and artist aliases count. |
+| Discovery versus repeat listening | Annual shares implemented locally in Wrapped | Extend to other date ranges and decide whether to cover entities beyond songs. |
+| Artist loyalty | Annual returning-artist and leading-artist shares implemented locally in Wrapped | Extend to longer trends. Define how artist aliases count. |
 
 ## Musical Profile
 

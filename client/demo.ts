@@ -1,3 +1,4 @@
+import { demoIdentity } from "./wrappedDemoIdentity";
 import { wrappedDemoAudio } from "./wrappedDemoAudio";
 import { buildWrappedDemoMemories } from "./wrappedDemoMemories";
 import { wrappedDemoCharts } from "./wrappedDemoCharts";
@@ -128,6 +129,15 @@ export function demoDataPlugin(): Plugin {
   for (let play = 0; play < 43; play++) {
     const time = new Date(Date.UTC(recapYear, 6, 11, 0, 2, 17) + play * duration(tracks[24]) * 1000);
     if (time <= now) history.push({ track: tracks[24], time: time.toISOString() });
+  }
+  // Distinct late-night and multi-day patterns, including a run across a month boundary.
+  for (const [index, startDay, count] of [[11, 0, 6], [37, 3, 5], [29, 13, 4]] as const) {
+    for (let d = 0; d < count; d++) {
+      for (let play = 0; play < 5; play++) {
+        const time = new Date(Date.UTC(recapYear, 8, 29 + startDay + d, 22, play * 9, 41 + startDay));
+        if (time <= now) history.push({ track: tracks[index], time: time.toISOString() });
+      }
+    }
   }
   history.sort((a, b) => b.time.localeCompare(a.time) || a.track.id - b.track.id);
   const repeatSessions = wrappedRepeats(history);
@@ -328,6 +338,10 @@ export function demoDataPlugin(): Plugin {
         awards: { plays: awards("plays"), time: awards("time") },
       };
     }
+    const memories = buildWrappedDemoMemories({
+      rows: history, tracks, artists, albums, year, start, end, asOf: now, localDates: dateFormat,
+      rankBy: byTime ? "time" : "plays", duration, topTracks, topArtists,
+    });
     return {
       schema_version: 1, dataset: "synthetic", history_coverage: "unknown", duration_basis: "catalog_duration_estimate",
       rank_by: byTime ? "time" : "plays",
@@ -343,10 +357,8 @@ export function demoDataPlugin(): Plugin {
       },
       top_tracks: topTracks, top_artists: topArtists, top_albums: top("albums"),
       historical_charts: charts, bookends, song_details: songDetails,
-      memories: buildWrappedDemoMemories({
-        rows: history, tracks, artists, albums, year, start, end, asOf: now, localDates: dateFormat,
-        rankBy: byTime ? "time" : "plays", duration, topTracks, topArtists,
-      }),
+      memories,
+      musical_identity: demoIdentity(rows, history, tracks, artists, duration, year, now, dateFormat, byTime ? "time" : "plays", sessions, memories),
       listening_evolution: {
         repeat_minimum_plays: 3, daily_minimum_plays: 50,
         repeat_overview: summarizeDemoRepeats(sessions),

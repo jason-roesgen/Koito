@@ -25,7 +25,8 @@ func (s *Sqlite) GetWrappedYear(ctx context.Context, period db.WrappedPeriod, ra
 		DurationBasis: "catalog_duration_estimate", HistoryCoverage: "unknown", RankBy: rankBy,
 	}
 	history := newWrappedChartHistory(period.Year)
-	tracks, albums, err := scanWrappedListens(ctx, tx, report, &history)
+	identity := newWrappedIdentityBuilder()
+	tracks, albums, err := scanWrappedListens(ctx, tx, report, &history, identity)
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +40,10 @@ func (s *Sqlite) GetWrappedYear(ctx context.Context, period db.WrappedPeriod, ra
 	report.Artists = wrappedTopFive(artists, rankBy)
 	report.Albums = wrappedTopFive(albums, rankBy)
 	createWrappedSongDetails(report, history)
-	if err := loadWrappedHighlights(ctx, tx, report, tracks, credits); err != nil {
+	if err := loadWrappedHighlights(ctx, tx, report, tracks, artists, credits); err != nil {
+		return nil, err
+	}
+	if err := identity.finish(ctx, tx, report, tracks, artists, credits); err != nil {
 		return nil, err
 	}
 	if err := loadWrappedCharts(ctx, tx, report, history, credits); err != nil {
@@ -64,7 +68,7 @@ func (s *Sqlite) GetWrappedYear(ctx context.Context, period db.WrappedPeriod, ra
 	return report, nil
 }
 
-func scanWrappedListens(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, history *wrappedChartHistory) (map[int32]wrappedCounts, map[int32]wrappedCounts, error) {
+func scanWrappedListens(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, history *wrappedChartHistory, identity *wrappedIdentityBuilder) (map[int32]wrappedCounts, map[int32]wrappedCounts, error) {
 	period, totals := report.Period, &report.Totals
 	bookends := &report.Bookends
 	end := min(period.EndExclusive.Unix(), period.AsOf.Unix()+1)
@@ -100,6 +104,7 @@ func scanWrappedListens(ctx context.Context, tx *sql.Tx, report *db.WrappedYear,
 		}
 		seconds := max(duration, 0)
 		history.add(local, track, seconds)
+		identity.add(local, track, seconds)
 		totals.Plays++
 		totals.EstimatedSeconds += seconds
 		if seconds > 0 {
