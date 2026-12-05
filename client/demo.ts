@@ -1,3 +1,4 @@
+import { wrappedDemoAudio } from "./wrappedDemoAudio";
 import { buildWrappedDemoMemories } from "./wrappedDemoMemories";
 import { wrappedDemoCharts } from "./wrappedDemoCharts";
 import { demoHallOfFame } from "./app/utils/hallOfFame";
@@ -226,6 +227,8 @@ export function demoDataPlugin(): Plugin {
   function wrappedAwards(metric: CertificationMetric, start: Date, end: Date, timezone: string, firstPlays: Map<number, number>): WrappedAwards {
     const months = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, gold: 0, platinum: 0, diamond: 0 }));
     const fastest: WrappedAwards["fastest"] = { gold: [], platinum: [], diamond: [] };
+    let representative: WrappedAwards["representative"];
+    const tiers = ["gold", "platinum", "diamond"] as const;
     const monthFormat = new Intl.DateTimeFormat("en", { timeZone: timezone, month: "numeric" });
     for (const track of tracks) {
       const first = firstPlays.get(track.id);
@@ -235,6 +238,10 @@ export function demoDataPlugin(): Plugin {
         const at = Date.parse(award.reached_at);
         if (at >= start.getTime() && at < end.getTime()) {
           months[Number(monthFormat.format(at)) - 1][award.tier]++;
+          const tier = tiers.indexOf(award.tier), bestTier = representative ? tiers.indexOf(representative.award.tier) : -1;
+          if (!representative || tier > bestTier || (tier === bestTier && award.reached_at > representative.award.reached_at)) {
+            representative = { track_id: track.id, title: track.title, award };
+          }
           if (!seen.has(award.tier)) fastest[award.tier].push({
             track_id: track.id, title: track.title, elapsed_seconds: Math.floor(at / 1000) - Math.floor(first / 1000), award,
           });
@@ -245,7 +252,7 @@ export function demoDataPlugin(): Plugin {
     for (const tier of ["gold", "platinum", "diamond"] as const) {
       fastest[tier] = fastest[tier].sort((a, b) => a.elapsed_seconds - b.elapsed_seconds || a.track_id - b.track_id).slice(0, 5);
     }
-    return { months, fastest };
+    return { months, fastest, representative };
   }
   function wrapped(params: URLSearchParams): WrappedYear | null {
     let timezone = params.get("tz") || "UTC";
@@ -419,6 +426,17 @@ export function demoDataPlugin(): Plugin {
         const send = (body: unknown, status = 200) => { res.statusCode = status; res.setHeader("Content-Type", "application/json"); res.setHeader("Cache-Control", "no-store"); res.end(JSON.stringify(body)); };
         if (req.method !== "GET") return send({ error: "Synthetic demo is read-only. Disable demo mode to edit local data." }, 403);
         const path = url.pathname.slice("/apis/web/v1/".length), p = url.searchParams;
+        if (path === "wrapped/soundtrack") { res.statusCode = 204; return res.end(); }
+        const soundtrackID = /^wrapped\/soundtrack\/([0-9]+)$/.exec(path);
+        if (soundtrackID) {
+          const track = tracks.find(track => track.id === Number(soundtrackID[1]));
+          if (!track || track.id === 1) return send({ error: "No demo recording" }, 404);
+          const wave = wrappedDemoAudio(track.id);
+          res.setHeader("Content-Type", "audio/wav");
+          res.setHeader("Content-Length", wave.length);
+          res.setHeader("Cache-Control", "no-store");
+          return res.end(wave);
+        }
         if (path === "wrapped") {
           const report = wrapped(p);
           return report ? send(report) : send({ error: "invalid calendar year or ranking metric" }, 400);

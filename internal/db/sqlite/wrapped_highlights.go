@@ -29,14 +29,20 @@ func loadWrappedHighlights(ctx context.Context, tx *sql.Tx, report *db.WrappedYe
 		return err
 	}
 	awardTracks := map[int32]*models.SimpleTrack{}
+	addAwardTrack := func(id int32) {
+		if awardTracks[id] == nil {
+			track := &models.SimpleTrack{ID: id}
+			awardTracks[id] = track
+			metadata = append(metadata, track)
+		}
+	}
 	for _, awards := range report.Certifications {
+		if awards.Representative != nil {
+			addAwardTrack(awards.Representative.TrackID)
+		}
 		for _, fastest := range awards.Fastest {
 			for _, row := range fastest {
-				if awardTracks[row.TrackID] == nil {
-					track := &models.SimpleTrack{ID: row.TrackID}
-					awardTracks[row.TrackID] = track
-					metadata = append(metadata, track)
-				}
+				addAwardTrack(row.TrackID)
 			}
 		}
 	}
@@ -46,6 +52,9 @@ func loadWrappedHighlights(ctx context.Context, tx *sql.Tx, report *db.WrappedYe
 		}
 	}
 	for _, awards := range report.Certifications {
+		if row := awards.Representative; row != nil {
+			row.Title = awardTracks[row.TrackID].Title
+		}
 		for _, fastest := range awards.Fastest {
 			for i := range fastest {
 				fastest[i].Title = awardTracks[fastest[i].TrackID].Title
@@ -228,6 +237,14 @@ func addWrappedAwards(result *db.WrappedAwards, track *db.TrackCertifications, s
 		seen[award.Tier] = true
 		if !inYear {
 			continue
+		}
+		best := result.Representative
+		if best == nil || cmp.Or(
+			cmp.Compare(wrappedTierRank(award.Tier), wrappedTierRank(best.Award.Tier)),
+			award.ReachedAt.Compare(*best.Award.ReachedAt),
+			cmp.Compare(best.TrackID, track.TrackID),
+		) > 0 {
+			result.Representative = &db.WrappedAwardHighlight{TrackID: track.TrackID, Award: award}
 		}
 		counts := &result.Months[month-1]
 		switch award.Tier {

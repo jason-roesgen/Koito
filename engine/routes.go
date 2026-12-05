@@ -110,6 +110,8 @@ func bindRoutes(
 
 		r.Group(func(r chi.Router) {
 			r.Use(middleware.Authenticate(db, middleware.AuthModeSessionCookie))
+			r.Get("/wrapped/soundtrack", handlers.WrappedSoundtrackStatus())
+			r.Get("/wrapped/soundtrack/{id}", handlers.WrappedSoundtrack(db))
 
 			r.Delete("/artist/{id}", handlers.DeleteArtistHandler(db))
 			r.Delete("/artist/{id}/aliases", handlers.DeleteArtistAliasHandler(db))

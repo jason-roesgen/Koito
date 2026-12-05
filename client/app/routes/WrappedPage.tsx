@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowDownToLine, ArrowLeft, ArrowRight, Maximize, Minimize, Music } from "lucide-react";
 import { Form, Link, useLoaderData, useNavigation, type LoaderFunctionArgs } from "react-router";
 import type { WrappedRanking, WrappedYear } from "api/wrapped";
@@ -8,9 +8,13 @@ import { BookendSongs, SongReveal } from "../components/wrapped/SongReveal";
 import { wrappedSongStories } from "../utils/wrappedStories";
 import { ArtistCollection } from "../components/wrapped/ArtistCollection";
 import { MusicalMemories, PastYou, TimeMachine } from "../components/wrapped/Memories";
+import { Soundtrack, useSoundtrackAvailability, type SoundtrackTrack } from "../components/wrapped/Soundtrack";
+import { WrappedExports } from "../components/wrapped/Exports";
+import { awardTrack, type ExportSelection } from "../utils/wrappedExport";
 import "./wrapped.css";
 import "./wrapped-stories.css";
 import "./wrapped-memories.css";
+import "./wrapped-media.css";
 
 export async function clientLoader({ request }: LoaderFunctionArgs) {
   const params = new URL(request.url).searchParams;
@@ -107,8 +111,15 @@ function Presentation({ data }: { data: WrappedYear }) {
   const { totals, period } = data;
   const byTime = data.rank_by === "time";
   const stories = useMemo(() => wrappedSongStories(data), [data]);
+  const [selection, setSelection] = useState<ExportSelection>({});
+  const [chosenSoundtrack, chooseSoundtrack] = useState<SoundtrackTrack>();
+  const soundtrackAvailable = useSoundtrackAvailability();
+  const selectDetails = useCallback((details: ExportSelection) => setSelection(previous => ({ ...previous, ...details })), []);
 
   function changeChapter(next: number) {
+    if (next === index) return;
+    setSelection({});
+    chooseSoundtrack(undefined);
     setBackward(next < index);
     setIndex(next);
   }
@@ -167,20 +178,20 @@ function Presentation({ data }: { data: WrappedYear }) {
     }
     if (data.memories.artist_cards.length) {
       slides.push({ theme: "artist-collection", name: "Artist collection", title: "Your artist collection",
-        content: <ArtistCollection report={data} /> });
+        content: <ArtistCollection report={data} onSelect={selectDetails} /> });
     }
     if (byTime && !totals.plays_with_known_duration) {
       slides.push({ theme: "track", name: "Rankings", title: "Listening time unavailable", content: <p className="wrapped-intro">Switch to Plays to see your rankings for this year.</p> });
     }
     slides.push(
-      { theme: "chart-race", name: "Chart race", title: "The year in charts", content: <ChartRace report={data} /> },
-      { theme: "evolution", name: "Evolution", title: "On repeat", content: <EvolutionHighlights evolution={data.listening_evolution} timezone={period.timezone} /> },
-      { theme: "awards", name: "Awards", title: "A year of awards", content: <AwardHighlights awards={data.certifications} timezone={period.timezone} /> },
-      { theme: "speed", name: "Fastest awards", title: "Fastest to certify", content: <AwardHighlights awards={data.certifications} timezone={period.timezone} fastest /> },
+      { theme: "chart-race", name: "Chart race", title: "The year in charts", content: <ChartRace report={data} onSelect={selectDetails} /> },
+      { theme: "evolution", name: "Evolution", title: "On repeat", content: <EvolutionHighlights evolution={data.listening_evolution} timezone={period.timezone} onSoundtrack={soundtrackAvailable ? chooseSoundtrack : undefined} /> },
+      { theme: "awards", name: "Awards", title: "A year of awards", content: <AwardHighlights awards={data.certifications} timezone={period.timezone} onSelect={selectDetails} /> },
+      { theme: "speed", name: "Fastest awards", title: "Fastest to certify", content: <AwardHighlights awards={data.certifications} timezone={period.timezone} fastest onSelect={selectDetails} /> },
       { theme: "memories", name: "Musical memories", title: "What stayed with you",
-        content: <MusicalMemories report={data} /> },
+        content: <MusicalMemories report={data} onSelect={selectDetails} /> },
       { theme: "time-machine", name: "Time Machine", title: "Your listening time machine",
-        content: <TimeMachine report={data} /> },
+        content: <TimeMachine report={data} onSelect={selectDetails} /> },
       { theme: "past-you", name: "Past You", title: "You, a year apart",
         content: <PastYou report={data} /> },
       { theme: "finale", name: "Finale", title: "Until the next track", content: (
@@ -197,10 +208,11 @@ function Presentation({ data }: { data: WrappedYear }) {
   }
   if (!totals.plays && data.memories.years.length > 0) {
     slides.push({ theme: "time-machine", name: "Time Machine", title: "Your listening time machine",
-      content: <TimeMachine report={data} /> });
+      content: <TimeMachine report={data} onSelect={selectDetails} /> });
   }
   const active = Math.min(index, slides.length - 1);
   const current = slides[active];
+  const soundtrack = chapterSoundtrack(data, current.theme, selection, chosenSoundtrack);
   const move = (offset: number) => changeChapter(Math.min(slides.length - 1, Math.max(0, active + offset)));
 
   useEffect(() => {
@@ -241,11 +253,15 @@ function Presentation({ data }: { data: WrappedYear }) {
         }}>
         <div className="wrapped-stage-header">
           <p className="wrapped-kicker" aria-live="polite" aria-atomic="true">{`${active + 1} of ${slides.length} · ${current.name}`}</p>
-          <button type="button" className="wrapped-action" ref={presentationButton} onClick={togglePresentation}>
-            {immersive ? <Minimize size={17} /> : <Maximize size={17} />}
-            {immersive ? "Exit presentation" : "Presentation"}
-          </button>
+          <div className="wrapped-stage-actions">
+            <WrappedExports report={data} chapters={slides} current={current} stories={stories} selection={selection} />
+            <button type="button" className="wrapped-action" ref={presentationButton} onClick={togglePresentation}>
+              {immersive ? <Minimize size={17} /> : <Maximize size={17} />}
+              {immersive ? "Exit presentation" : "Presentation"}
+            </button>
+          </div>
         </div>
+        {soundtrackAvailable && <Soundtrack track={soundtrack} synthetic={data.dataset === "synthetic"} />}
         <section key={current.name} className="wrapped-slide" aria-labelledby="wrapped-chapter-title">
           {current.title && <h2 id="wrapped-chapter-title" className="wrapped-title">{current.title}</h2>}
           {current.content}
@@ -262,6 +278,41 @@ function Presentation({ data }: { data: WrappedYear }) {
       </div>
     </dialog>
   );
+}
+
+function chapterSoundtrack(data: WrappedYear, theme: string, selection: ExportSelection, chosen?: SoundtrackTrack): SoundtrackTrack | undefined {
+  const track = (id?: number, catalog = data.historical_charts.track_catalog) => id && catalog[id] ? { id, name: catalog[id].name } : undefined;
+  if (theme.startsWith("song-")) return data.top_tracks[Number(theme.slice(5)) - 1];
+  switch (theme) {
+    case "artist":
+    case "artist-collection": {
+      const cards = data.memories.artist_cards;
+      const card = theme === "artist" ? cards[0] : cards.find(card => card.artist_id === selection.artistID) ?? cards.at(-1);
+      return track(card?.favorite_track?.id, data.memories.track_catalog);
+    }
+    case "time-machine": {
+      const years = data.memories.years;
+      const year = years.find(year => year.year === (selection.year ?? data.period.year)) ?? years.at(-1);
+      return track(year?.top_track?.id, data.memories.track_catalog);
+    }
+    case "bookends":
+      return track(data.bookends.first?.track_id);
+    case "evolution": {
+      const record = data.listening_evolution.repeat_overview.longest_session ?? data.listening_evolution.daily_overview.record;
+      return chosen ?? (record ? { id: record.track.id, name: record.track.title } : undefined);
+    }
+    case "awards":
+    case "speed":
+      return awardTrack(data, selection.metric ?? "plays", theme === "speed" ? selection.tier ?? "gold" : undefined);
+    case "chart-race": {
+      const frames = data.historical_charts[selection.chartFrequency ?? "monthly"].periods;
+      return track((frames.find(frame => frame.start === selection.chartStart) ?? frames[0])?.tracks[0]?.id);
+    }
+    case "memories":
+      return track((data.memories.rediscovered[0] ?? data.memories.first_recorded_tracks[0])?.id, data.memories.track_catalog);
+    default:
+      return data.top_tracks[0];
+  }
 }
 
 export default function WrappedPage() {

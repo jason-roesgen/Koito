@@ -43,7 +43,8 @@ Koito Wrapped is the next major focus, with a target of 31 December 2026. The [W
 | Interactive annual Wrapped | **In development** | Themed chapters, immersive mode, a five-song countdown with verified stories, and an interactive monthly and weekly chart race. The presentation and export use the same annual report. |
 | Musical Memories and Time Machine | **Implemented locally in Wrapped** | Multi-year archive with defining favorites, first recorded encounters, favorite returns and year-over-year comparisons. Standalone history and comparison views remain planned. |
 | Interactive artist collectibles | **Implemented locally in Wrapped** | Top-five cards with artwork, annual stats, and lifetime highlights through the selected recap cutoff. Swipe, keyboard control, reduced motion and award finishes are included. |
-| Optional Navidrome background music | **Planned exploration** | Let the listener opt in to slide-related music from their own Navidrome library. Needs reliable track matching, authorized playback, user controls, and slides that work without audio. [Navidrome Subsonic API](https://www.navidrome.org/docs/developers/subsonic-api/) |
+| Optional Navidrome soundtrack | **Implemented locally in Wrapped** | Session-only streaming through a server-side recording match, with explicit play, contextual track selection, volume, mute and fades. Live interoperability remains to be verified on a disposable Navidrome instance. [Navidrome Subsonic API](https://navidrome.org/docs/developers/subsonic-api/) |
+| Static Wrapped exports | **Implemented locally** | Browser-rendered portrait, landscape and square PNGs, artist card faces, summary compositions and a collection ZIP. Saved recap versions remain planned. |
 
 The separate Wrapped project can use the annual contract independently of the Koito slides. Existing Rewind and its summary engine remain available. [Annual contract](internal/db/wrapped.go) · [Rewind](client/app/routes/RewindPage.tsx)
 

@@ -65,13 +65,21 @@ I want a musical year-in-review that feels like an experience and shows me what 
 
 - **Implemented locally:** Responsive guided and immersive presentation, dynamic chapters, animated counters, artwork arrivals, staggered ranking reveals, swipe and keyboard navigation, and reduced motion.
 - **Planned:** Artwork collages, richer chart animation and optional automatic progression.
-- **Optional later:** Contextual Navidrome background music with an explicit play action, playback indicator, mute, pause, volume and transitions. Slides work silently when a track is unavailable. Verify that playback generates no scrobbles before enabling it.
+- **Implemented locally:** Optional Navidrome soundtrack with contextual tracks, playback controls and short fades. Users press Play before any audio is requested. Adjacent chapters with the same recording keep the current playback position.
 
 ### Export and archival
 
 - **In the first slice:** Versioned annual JSON download for the separate 2026 Wrapped project.
-- **Planned:** Dedicated static compositions and PNG exports in portrait (1080×1920), landscape (1920×1080) and square (1080×1080), multiple final-summary layouts, individual cards, full collections and a ZIP of all slides. Static rendering uses the completed composition so navigation controls and animation frames stay out of exports.
+- **Implemented locally:** Export images renders the current chapter, two annual summary compositions, or either artist card face at 1080 × 1920, 1920 × 1080, or 1080 × 1080. The collection ZIP includes a static scene for each chapter, both faces of all available artist cards, and both summaries. The browser renders these layouts with chapter colors, artwork and loaded fonts. It omits navigation, soundtrack controls and animated states. Missing artwork gets a fallback where the layout calls for a cover. Long labels wrap or end with an ellipsis.
 - **Planned:** Historical archive with explicit regeneration after imports or corrections. Store the schema and metric definitions, thresholds, timezone, generation metadata and data coverage with each archived recap.
+
+## Optional Navidrome soundtrack
+
+Set `KOITO_WRAPPED_SOUNDTRACK=true` to opt in on a Koito instance that already has `KOITO_SUBSONIC_URL` and `KOITO_SUBSONIC_PARAMS` configured. A signed-in Koito session is required for both the soundtrack status and stream endpoints, even if the recap is public. Guests and instances without this setting can use the full recap and exports silently.
+
+The browser requests a Koito track ID. The server resolves it against the configured Navidrome library using an exact recording MusicBrainz ID when present. Otherwise it requires a unique title, artist and album match with known durations within two seconds. Ambiguous results, missing metadata and incomplete candidate lists remain silent. A Spotify import can play only when Koito identifies a corresponding Navidrome recording. A same-origin audio proxy keeps credentials server-side, refuses upstream redirects and requests MP3 audio. Actual formats and seeking depend on Navidrome's transcoding configuration and browser support.
+
+Koito only sends `search3` and `stream`. Navidrome documents that streaming does not count as a play. Wrapped sends neither playback reports nor scrobbles. The localhost demo independently produces short original tones, including an unavailable recording for exercising error handling. Production Navidrome interoperability still needs verification on a disposable instance. [Navidrome playback and scrobbling documentation](https://navidrome.org/docs/developers/subsonic-api/#play-counts-and-scrobbling)
 
 ## Annual contract and architecture
 
@@ -109,7 +117,7 @@ Keep the initial Wrapped work independent of the requested Spotify archive. The 
 
 1. **Foundation, implemented locally.** Contract v1, annual totals and top rankings, reusable chapters, synthetic demo and responsive navigation.
 2. **More listening stories, in progress.** Evolution highlights, annual award events, first recorded encounters, the timeline and year-over-year comparisons are implemented locally. Additional annual activity stories remain planned. Validate Pi 4 query cost before adding more chapter queries.
-3. **Interactive expansion, in progress.** Historical charts, the interactive race, song stories, Time Machine and artist collectibles are implemented locally. Optional Navidrome audio remains a separate slice.
-4. **Static export and archive.** Render and export finished compositions, then add recorded recap versions and explicit regeneration.
+3. **Interactive expansion, in progress.** Historical charts, the interactive race, song stories, Time Machine and artist collectibles are implemented locally. Optional contextual Navidrome audio is implemented locally.
+4. **Static export and archive, in progress.** Client-side PNG and ZIP exports are implemented locally. Saved recap versions and explicit regeneration remain planned.
 
 Keep v0.5.0 focused on a usable private recap. The full catalogue is the longer-term direction. Private comparisons use your own history. Configurable Listening Evolution thresholds are a separate roadmap follow-up.

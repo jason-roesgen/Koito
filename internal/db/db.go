@@ -112,6 +112,7 @@ type ExportStore interface {
 
 type DB interface {
 	WrappedStore
+	WrappedSoundtrackStore
 	HallOfFameStore
 	RepeatSessionStore
 	DailyLoopStore

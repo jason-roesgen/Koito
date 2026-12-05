@@ -66,3 +66,23 @@ func TestWrappedAPILoginAndValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestWrappedSoundtrackRequiresSessionEvenWhenWrappedIsPublic(t *testing.T) {
+	login(t)
+	cfg.SetLoginGate(false)
+	for _, suffix := range []string{"", "/1"} {
+		url := host() + "/apis/web/v1/wrapped/soundtrack" + suffix
+		response, err := http.Get(url)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, http.StatusUnauthorized, response.StatusCode)
+
+		request, err := http.NewRequest(http.MethodGet, url, nil)
+		require.NoError(t, err)
+		request.AddCookie(&http.Cookie{Name: "koito_session", Value: session})
+		response, err = http.DefaultClient.Do(request)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, http.StatusNotFound, response.StatusCode) // disabled by default
+	}
+}

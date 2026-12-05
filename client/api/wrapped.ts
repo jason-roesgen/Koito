@@ -11,6 +11,7 @@ export type WrappedFastestAward = {
   award: Certification;
 };
 export type WrappedAwards = {
+  representative?: { track_id: number; title: string; award: Certification };
   months: ({ month: number } & Record<WrappedAwardTier, number>)[];
   fastest: Record<WrappedAwardTier, WrappedFastestAward[]>;
 };

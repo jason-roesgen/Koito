@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { ArrowLeft, ArrowRight, Pause, Play } from "lucide-react";
 import type { WrappedYear } from "api/wrapped";
 import type { WrappedChartEntity, WrappedChartHighlights, WrappedChartPeriod } from "api/wrappedCharts";
+import type { ExportSelection } from "../../utils/wrappedExport";
 import { durationLabel } from "./Highlights";
 
 const civilDate = (date: string) => new Date(date + "T00:00:00Z");
@@ -15,7 +16,7 @@ function periodLabel(frame: WrappedChartPeriod, frequency: "monthly" | "weekly")
   return weekFormat.formatRange(civilDate(frame.start), last);
 }
 
-export function ChartRace({ report }: { report: WrappedYear }) {
+export function ChartRace({ report, onSelect }: { report: WrappedYear; onSelect: (selection: ExportSelection) => void }) {
   const [kind, setKind] = useState<"tracks" | "artists">("tracks");
   const [frequency, setFrequency] = useState<"monthly" | "weekly">("monthly");
   const [position, setPosition] = useState({ previous: 0, current: 0 });
@@ -38,6 +39,8 @@ export function ChartRace({ report }: { report: WrappedYear }) {
     return () => window.clearTimeout(timer);
   }, [playing, index, maximum]);
 
+  const chartStart = frame?.start;
+  useEffect(() => onSelect({ chartFrequency: frequency, chartStart, chartKind: kind }), [frequency, chartStart, kind, onSelect]);
   if (!frame) return <p>No chart periods available.</p>;
 
   function jump(next: number) {

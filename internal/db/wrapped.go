@@ -67,9 +67,16 @@ type WrappedFastestAward struct {
 	Award          Certification `json:"award"`
 }
 
+type WrappedAwardHighlight struct {
+	TrackID int32         `json:"track_id"`
+	Title   string        `json:"title"`
+	Award   Certification `json:"award"`
+}
+
 type WrappedAwards struct {
-	Months  [12]WrappedAwardMonth            `json:"months"`
-	Fastest map[string][]WrappedFastestAward `json:"fastest"`
+	Representative *WrappedAwardHighlight           `json:"representative,omitempty"`
+	Months         [12]WrappedAwardMonth            `json:"months"`
+	Fastest        map[string][]WrappedFastestAward `json:"fastest"`
 }
 
 type WrappedYear struct {

@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { ArrowLeft, ArrowRight, Disc3 } from "lucide-react";
 import type { WrappedYear } from "api/wrapped";
 import type { WrappedChartEntity, WrappedChartEntry } from "api/wrappedCharts";
 import type { WrappedComparisonSide, WrappedEncounter, WrappedMemories, WrappedMemoryFavorite } from "api/wrappedMemories";
+import type { ExportSelection } from "../../utils/wrappedExport";
 import { durationLabel } from "./Highlights";
 
 const number = (value: number) => value.toLocaleString();
@@ -20,11 +21,12 @@ export function MemoryArtwork({ entity, className = "" }: { entity?: WrappedChar
   </span>;
 }
 
-export function TimeMachine({ report }: { report: WrappedYear }) {
+export function TimeMachine({ report, onSelect }: { report: WrappedYear; onSelect: (selection: ExportSelection) => void }) {
   const years = report.memories.years;
   const [year, setYear] = useState(() => years.find(item => item.year === report.period.year)?.year ?? years.at(-1)?.year);
   const position = Math.max(0, years.findIndex(item => item.year === year));
   const entry = years[position];
+  useEffect(() => onSelect({ year }), [year, onSelect]);
   if (!entry) return <p>There are no recorded years to revisit.</p>;
   const memories = report.memories;
   const portrait = (rank: WrappedChartEntry | null, kind: "track" | "artist" | "album", label: string,
@@ -72,10 +74,11 @@ const favorites = [
   { key: "forgotten", label: "Forgotten favorites", caption: "At least ten lifetime plays and a gap of at least 365 days by recap cutoff." },
 ] as const;
 
-export function MusicalMemories({ report }: { report: WrappedYear }) {
+export function MusicalMemories({ report, onSelect }: { report: WrappedYear; onSelect: (selection: ExportSelection) => void }) {
   const [view, setView] = useState<"encounters" | "favorites">("encounters");
   const [kind, setKind] = useState<"track" | "artist">("track");
   const [category, setCategory] = useState<(typeof favorites)[number]["key"]>("rediscovered");
+  useEffect(() => onSelect({ memoryView: view, memoryKind: kind, memoryCategory: category }), [view, kind, category, onSelect]);
   const memories = report.memories;
   const tracks = kind === "track";
   const newEntries = tracks ? memories.first_recorded_tracks : memories.first_recorded_artists;

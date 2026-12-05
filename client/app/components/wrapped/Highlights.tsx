@@ -1,4 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Music } from "lucide-react";
+import type { ExportSelection } from "../../utils/wrappedExport";
+import type { SoundtrackTrack } from "./Soundtrack";
 import { Link } from "react-router";
 import { certificationLabel, type CertificationMetric } from "api/certifications";
 import type { WrappedAwards, WrappedYear } from "api/wrapped";
@@ -16,8 +19,8 @@ function speedLabel(seconds: number) {
   return days ? `${days.toLocaleString()}d ${Math.floor(seconds / 3600) % 24}h` : durationLabel(seconds);
 }
 
-export function EvolutionHighlights({ evolution, timezone }: {
-  evolution: WrappedYear["listening_evolution"]; timezone: string;
+export function EvolutionHighlights({ evolution, timezone, onSoundtrack }: {
+  evolution: WrappedYear["listening_evolution"]; timezone: string; onSoundtrack?: (track: SoundtrackTrack) => void;
 }) {
   const { top_repeat_sessions: repeats, top_daily_loops: loops } = evolution;
   const format = new Intl.DateTimeFormat(undefined, { timeZone: timezone, day: "numeric", month: "short" });
@@ -31,6 +34,8 @@ export function EvolutionHighlights({ evolution, timezone }: {
           {repeats.map(item => (
             <li key={`${item.track.id}:${item.started_at}`}>
               <Link to={`/track/${item.track.id}`}>{item.track.title}</Link>
+              {onSoundtrack && <button className="wrapped-story-audio" type="button" aria-label={`Use ${item.track.title} as soundtrack`}
+                onClick={() => onSoundtrack({ id: item.track.id, name: item.track.title })}><Music size={14} /></button>}
               <span><strong>{item.play_count} plays</strong> · {format.format(new Date(item.started_at))}
                 {item.estimated_seconds !== null && ` · ${durationLabel(item.estimated_seconds)} estimated`}</span>
             </li>
@@ -44,6 +49,8 @@ export function EvolutionHighlights({ evolution, timezone }: {
           {loops.map((item, index) => (
             <li key={`${item.track.id}:${item.first_play}:${index}`}>
               <Link to={`/track/${item.track.id}`}>{item.track.title}</Link>
+              {onSoundtrack && <button className="wrapped-story-audio" type="button" aria-label={`Use ${item.track.title} as soundtrack`}
+                onClick={() => onSoundtrack({ id: item.track.id, name: item.track.title })}><Music size={14} /></button>}
               <span><strong>{item.play_count} plays</strong> · {calendarDate.format(new Date(`${item.date}T00:00:00Z`))}</span>
             </li>
           ))}
@@ -53,17 +60,19 @@ export function EvolutionHighlights({ evolution, timezone }: {
   );
 }
 
-export function AwardHighlights({ awards, timezone, fastest }: {
-  awards: WrappedYear["certifications"]; timezone: string; fastest?: boolean;
+export function AwardHighlights({ awards, timezone, fastest, onSelect }: {
+  awards: WrappedYear["certifications"]; timezone: string; fastest?: boolean; onSelect: (selection: ExportSelection) => void;
 }) {
   const [metric, setMetric] = useState<CertificationMetric>("plays");
+  const [tier, setTier] = useState<(typeof tiers)[number]>("gold");
+  useEffect(() => onSelect({ metric, tier: fastest ? tier : undefined }), [metric, tier, fastest, onSelect]);
   return (
     <>
       <div className="wrapped-award-switch" role="group" aria-label="Certification metric">
         <button type="button" className="wrapped-action" aria-pressed={metric === "plays"} onClick={() => setMetric("plays")}>Plays</button>
         <button type="button" className="wrapped-action" aria-pressed={metric === "time"} onClick={() => setMetric("time")}>Listening time</button>
       </div>
-      {fastest ? <FastestAwards awards={awards[metric]} timezone={timezone} /> : <MonthlyAwards awards={awards[metric]} />}
+      {fastest ? <FastestAwards awards={awards[metric]} timezone={timezone} tier={tier} setTier={setTier} /> : <MonthlyAwards awards={awards[metric]} />}
     </>
   );
 }
@@ -103,8 +112,9 @@ function MonthlyAwards({ awards }: { awards: WrappedAwards }) {
   );
 }
 
-function FastestAwards({ awards, timezone }: { awards: WrappedAwards; timezone: string }) {
-  const [tier, setTier] = useState<(typeof tiers)[number]>("gold");
+function FastestAwards({ awards, timezone, tier, setTier }: {
+  awards: WrappedAwards; timezone: string; tier: (typeof tiers)[number]; setTier: (tier: (typeof tiers)[number]) => void;
+}) {
   const format = new Intl.DateTimeFormat(undefined, { timeZone: timezone, day: "numeric", month: "short", year: "numeric" });
   return (
     <>

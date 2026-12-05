@@ -76,6 +76,7 @@ type config struct {
 	subsonicParams         string
 	lastfmApiKey           string
 	subsonicEnabled        bool
+	wrappedSoundtrack      bool
 	skipImport             bool
 	fetchImageDuringImport bool
 	allowedHosts           []string
@@ -171,6 +172,7 @@ func loadConfig(getenv func(string) string, version string) (*config, error) {
 	cfg.subsonicUrl = getenv(SUBSONIC_URL_ENV)
 	cfg.subsonicParams = getenv(SUBSONIC_PARAMS_ENV)
 	cfg.subsonicEnabled = cfg.subsonicUrl != "" && cfg.subsonicParams != ""
+	cfg.wrappedSoundtrack = cfg.subsonicEnabled && parseBool(getenv("KOITO_WRAPPED_SOUNDTRACK"))
 	if cfg.subsonicEnabled && (cfg.subsonicUrl == "" || cfg.subsonicParams == "") {
 		return nil, fmt.Errorf("loadConfig: invalid configuration: both %s and %s must be set in order to use subsonic image fetching", SUBSONIC_URL_ENV, SUBSONIC_PARAMS_ENV)
 	}

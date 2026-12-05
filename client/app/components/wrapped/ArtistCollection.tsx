@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { ArrowLeft, ArrowRight, RotateCw, Sparkles } from "lucide-react";
 import type { WrappedRanking, WrappedYear } from "api/wrapped";
 import type { WrappedArtistCard, WrappedArtistPeak } from "api/wrappedMemories";
+import type { ExportSelection } from "../../utils/wrappedExport";
 import { durationLabel } from "./Highlights";
 import { MemoryArtwork, memoryDate } from "./Memories";
 
@@ -14,13 +15,15 @@ function peakLabel(peak: WrappedArtistPeak | null, kind: "month" | "year", rankB
   return `${period} · ${amount}`;
 }
 
-export function ArtistCollection({ report }: { report: WrappedYear }) {
+export function ArtistCollection({ report, onSelect }: { report: WrappedYear; onSelect: (selection: ExportSelection) => void }) {
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const swipe = useRef<{ x: number; y: number } | null>(null);
   const collection = report.memories.artist_cards;
   const size = collection.length;
   const entry = collection[size - 1 - index];
+  const artistID = entry?.artist_id;
+  useEffect(() => onSelect({ artistID, back: flipped }), [artistID, flipped, onSelect]);
   const artist = report.top_artists.find(row => row.id === entry?.artist_id);
   if (!artist || !entry) return <p>No artist cards for this recap.</p>;
 
