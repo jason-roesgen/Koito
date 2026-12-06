@@ -21,6 +21,8 @@ import (
 	"github.com/google/uuid"
 )
 
+const wrappedArchiveCreateTimeout = 90 * time.Second
+
 func WrappedArchiveRoutes(router chi.Router, store db.WrappedArchiveStore, version string) {
 	createSlot := make(chan struct{}, 1)
 	router.Route("/wrapped/editions", func(r chi.Router) {
@@ -64,7 +66,9 @@ func WrappedArchiveRoutes(router chi.Router, store db.WrappedArchiveStore, versi
 				utils.WriteError(w, "another Wrapped edition is being generated", http.StatusTooManyRequests)
 				return
 			}
-			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+			// Finish well before the server's two-minute write deadline so a
+			// committed edition can still be reported to the client.
+			ctx, cancel := context.WithTimeout(r.Context(), wrappedArchiveCreateTimeout)
 			defer cancel()
 			period := db.NewWrappedPeriod(body.Year, loc, now)
 			period.MetadataSource = activeProfileSource()

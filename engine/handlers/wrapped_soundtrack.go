@@ -18,7 +18,16 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-const soundtrackSearchLimit = 100
+const (
+	soundtrackSearchLimit = 100
+	// soundtrackStreamLimit bounds one proxied stream in total.
+	soundtrackStreamLimit = 30 * time.Minute
+)
+
+// soundtrackWriteIdle is the rolling write deadline while audio is flowing. It
+// replaces the server's fixed WriteTimeout for this response only, so a stalled
+// client still releases its stream slot. A variable so tests can shorten it.
+var soundtrackWriteIdle = 2 * time.Minute
 
 var soundtrackRange = regexp.MustCompile(`^bytes=([0-9]{1,19}-[0-9]{0,19}|-[0-9]{1,19})$`)
 var soundtrackHTTP = func() *http.Client {
@@ -89,7 +98,7 @@ func WrappedSoundtrack(store db.WrappedSoundtrackStore) http.HandlerFunc {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		stream, end := context.WithTimeout(r.Context(), 30*time.Minute)
+		stream, end := context.WithTimeout(r.Context(), soundtrackStreamLimit)
 		defer end()
 		serveSoundtrack(w, stream, server, params, songID, rangeValue)
 	}
@@ -224,5 +233,43 @@ func serveSoundtrack(w http.ResponseWriter, ctx context.Context, server, auth, i
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, resp.Body)
+	copySoundtrack(w, resp.Body, ctx)
+}
+
+// soundtrackWriteDeadline returns the next rolling write deadline, never later
+// than the stream's total deadline.
+func soundtrackWriteDeadline(now, limit time.Time) time.Time {
+	if next := now.Add(soundtrackWriteIdle); next.Before(limit) {
+		return next
+	}
+	return limit
+}
+
+// copySoundtrack streams the upstream body and extends the connection's write
+// deadline before each write. The context's deadline bounds the total duration;
+// its cancellation aborts the upstream read, and the caller closes the body.
+func copySoundtrack(w http.ResponseWriter, body io.Reader, ctx context.Context) {
+	limit, ok := ctx.Deadline()
+	if !ok {
+		limit = time.Now().Add(soundtrackStreamLimit)
+	}
+	control := http.NewResponseController(w)
+	buffer := make([]byte, 32<<10)
+	for {
+		n, readErr := body.Read(buffer)
+		if n > 0 {
+			if ctx.Err() != nil {
+				return
+			}
+			if err := control.SetWriteDeadline(soundtrackWriteDeadline(time.Now(), limit)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				return
+			}
+			if _, err := w.Write(buffer[:n]); err != nil {
+				return
+			}
+		}
+		if readErr != nil {
+			return
+		}
+	}
 }

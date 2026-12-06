@@ -1,13 +1,18 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gabehf/koito/internal/db"
+	chimiddleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/stretchr/testify/require"
 )
 
@@ -90,5 +95,111 @@ func TestWrappedSoundtrackRejectsRedirectsAndNonAudio(t *testing.T) {
 		serveSoundtrack(output, ctx, upstream.URL, "u=test&p=secret", id, "")
 		require.Equal(t, http.StatusBadGateway, output.Code)
 		require.Empty(t, output.Header().Get("Location"))
+	}
+}
+
+func TestWrappedSoundtrackWriteDeadlineStaysWithinStreamLimit(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.Equal(t, now.Add(soundtrackWriteIdle), soundtrackWriteDeadline(now, now.Add(soundtrackStreamLimit)))
+	limit := now.Add(soundtrackWriteIdle / 2)
+	require.Equal(t, limit, soundtrackWriteDeadline(now, limit))
+}
+
+// soundtrackProxy serves serveSoundtrack behind chi's wrapped response writer,
+// as the production logger middleware does, with the given server write timeout.
+func soundtrackProxy(t *testing.T, upstream string, writeTimeout, limit time.Duration, done chan<- struct{}) *httptest.Server {
+	proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		ctx, cancel := context.WithTimeout(r.Context(), limit)
+		defer cancel()
+		serveSoundtrack(chimiddleware.NewWrapResponseWriter(w, r.ProtoMajor), ctx, upstream, "u=test&p=secret", "song", "")
+	}))
+	proxy.Config.WriteTimeout = writeTimeout
+	proxy.Start()
+	t.Cleanup(proxy.Close)
+	return proxy
+}
+
+// streamingUpstream writes chunks until count is reached or the request ends,
+// and closes canceled when the proxy abandons the upstream request.
+// The caller must not reuse canceled for a finite stream that completes.
+func streamingUpstream(t *testing.T, chunk []byte, count int, interval time.Duration, canceled chan<- struct{}) *httptest.Server {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/mpeg")
+		w.WriteHeader(http.StatusOK)
+		for i := 0; count < 0 || i < count; i++ {
+			if _, err := w.Write(chunk); err != nil {
+				close(canceled) // the proxy closed the upstream connection
+				return
+			}
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+				close(canceled)
+				return
+			case <-time.After(interval):
+			}
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	return upstream
+}
+
+func TestWrappedSoundtrackOutlastsServerWriteTimeout(t *testing.T) {
+	chunk := bytes.Repeat([]byte{0xff}, 8<<10)
+	upstream := streamingUpstream(t, chunk, 8, 60*time.Millisecond, make(chan struct{}))
+	done := make(chan struct{})
+	proxy := soundtrackProxy(t, upstream.URL, 150*time.Millisecond, soundtrackStreamLimit, done)
+
+	resp, err := http.Get(proxy.URL)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err, "the stream must not be cut off by the server's fixed write timeout")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Len(t, body, 8*len(chunk))
+	<-done
+}
+
+func TestWrappedSoundtrackStreamLimitCancelsUpstream(t *testing.T) {
+	canceled := make(chan struct{})
+	upstream := streamingUpstream(t, bytes.Repeat([]byte{0xff}, 1<<10), -1, 20*time.Millisecond, canceled)
+	done := make(chan struct{})
+	proxy := soundtrackProxy(t, upstream.URL, time.Minute, 300*time.Millisecond, done)
+
+	resp, err := http.Get(proxy.URL)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	for name, signal := range map[string]chan struct{}{"proxy handler": done, "upstream request": canceled} {
+		select {
+		case <-signal:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s was not released after the total stream limit", name)
+		}
+	}
+}
+
+func TestWrappedSoundtrackStalledClientReleasesStream(t *testing.T) {
+	idle := soundtrackWriteIdle
+	soundtrackWriteIdle = 100 * time.Millisecond
+	t.Cleanup(func() { soundtrackWriteIdle = idle })
+	canceled := make(chan struct{})
+	upstream := streamingUpstream(t, bytes.Repeat([]byte{0xff}, 256<<10), -1, time.Millisecond, canceled)
+	done := make(chan struct{})
+	proxy := soundtrackProxy(t, upstream.URL, time.Minute, soundtrackStreamLimit, done)
+
+	// Open the stream and never read it, so the proxy's writes block.
+	conn, err := net.Dial("tcp", proxy.Listener.Addr().String())
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: koito\r\n\r\n")
+	require.NoError(t, err)
+	for name, signal := range map[string]chan struct{}{"proxy handler": done, "upstream request": canceled} {
+		select {
+		case <-signal:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s was not released for a stalled client", name)
+		}
 	}
 }

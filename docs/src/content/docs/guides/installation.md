@@ -33,6 +33,18 @@ docker compose exec koito ./app reset-password
 
 Use the username shown by the command. The default username is `admin`. Keep the password shown in the terminal private. On an existing installation the command changes the admin password and revokes its sessions.
 
+### Privacy and shared instances
+
+:::caution
+Koito JR analytics are instance-wide. Wrapped, Musical Profile, rankings, certifications and other statistics combine every listen stored in the instance, whichever account recorded it.
+
+`KOITO_LOGIN_GATE` defaults to `false`. While it is disabled, anyone who can reach the instance can view these statistics, including the live Wrapped report at `/wrapped`. Set `KOITO_LOGIN_GATE=true` before exposing Koito beyond a trusted network.
+
+Saved Wrapped editions belong to the account that created them, and other accounts cannot open them. Ownership does not isolate the listening history inside an edition. Each edition captures the same instance-wide history as the live report.
+
+Do not host listeners who expect their analytics to stay private from each other on one instance. Give each listener a separate Koito container and database.
+:::
+
 ### Upgrade from Koito JR v0.2.0
 
 Keep your existing data mount. Before upgrading, back up the stopped service's full data directory and keep the previous image digest. Existing credentials and ListenBrainz keys carry over. If you used the old default password, change it in Account settings. Set `KOITO_LOGIN_GATE=true` if your listening history should require authentication.
