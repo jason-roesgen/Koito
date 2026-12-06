@@ -4,18 +4,34 @@ import { AwardBadge, CertificationDate } from "~/components/CertificationBoard";
 import CertificationMetricSwitch from "~/components/CertificationMetricSwitch";
 import HallSongAwardHistory from "~/components/HallSongAwardHistory";
 import Image from "~/components/primitives/Image";
+import { AchievementMonthView } from "~/components/AchievementMonthView";
+import type { AchievementHistory } from "api/achievements";
 
 export async function clientLoader({ request }: LoaderFunctionArgs) {
     const params = new URL(request.url).searchParams;
+    if (params.get("view") === "history") {
+        const history = new URLSearchParams({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" });
+        for (const key of ["metric", "month", "page"]) {
+            const value = params.get(key);
+            if (value) history.set(key, value);
+        }
+        const res = await fetch(`/apis/web/v1/hall-of-fame/history?${history}`, { signal: request.signal });
+        if (!res.ok) throw new Response("Failed to load certification history", { status: res.status });
+        return { history: (await res.json()) as AchievementHistory };
+    }
     const res = await fetch(`/apis/web/v1/hall-of-fame?${params}`, {
         signal: request.signal,
     });
     if (!res.ok) throw new Response("Failed to load Hall of Fame", { status: res.status });
-    return (await res.json()) as HallData;
+    return { directory: (await res.json()) as HallData };
 }
 
 export default function HallOfFame() {
     const data = useLoaderData<typeof clientLoader>();
+    return data.history ? <AchievementMonthView data={data.history} /> : <HallDirectory data={data.directory} />;
+}
+
+function HallDirectory({ data }: { data: HallData }) {
     const [params, setParams] = useSearchParams();
     const view = params.get("view") === "songs" ? "songs" : "artists";
     const tier = params.get("tier") || "";
@@ -54,7 +70,7 @@ export default function HallOfFame() {
                 Each song counts once under its current certificate. Collaborations count for every credited artist.
                 Counters show all-time totals for the selected metric.
             </p>
-            <nav aria-label="Hall of Fame sections" className="card flex gap-3 my-4 w-fit p-2">
+            <nav aria-label="Hall of Fame sections" className="card flex flex-wrap gap-3 my-4 w-fit p-2">
                 {(["artists", "songs"] as const).map(tab => (
                     <button
                         key={tab}
@@ -66,6 +82,9 @@ export default function HallOfFame() {
                         {tab}
                     </button>
                 ))}
+                <button type="button" className="period-selector px-5 py-2" onClick={() => update({ view: "history" })}>
+                    History
+                </button>
             </nav>
             <div className="card p-4 flex flex-wrap items-end gap-4">
                 <Form method="get" className="flex gap-2 items-end min-w-0 flex-wrap" key={params.toString()}>

@@ -33,11 +33,39 @@ docker compose exec koito ./app reset-password
 
 Use the username shown by the command. The default username is `admin`. Keep the password shown in the terminal private. On an existing installation the command changes the admin password and revokes its sessions.
 
+### Privacy and shared instances
+
+:::caution
+Koito JR analytics are instance-wide. Wrapped, Musical Profile, rankings, certifications and other statistics combine every listen stored in the instance, whichever account recorded it.
+
+`KOITO_LOGIN_GATE` defaults to `false`. While it is disabled, anyone who can reach the instance can view these statistics, including the live Wrapped report at `/wrapped`. Set `KOITO_LOGIN_GATE=true` before exposing Koito beyond a trusted network.
+
+Saved Wrapped editions belong to the account that created them, and other accounts cannot open them. Ownership does not isolate the listening history inside an edition. Each edition captures the same instance-wide history as the live report.
+
+Do not host listeners who expect their analytics to stay private from each other on one instance. Give each listener a separate Koito container and database.
+:::
+
 ### Upgrade from Koito JR v0.2.0
 
 Keep your existing data mount. Before upgrading, back up the stopped service's full data directory and keep the previous image digest. Existing credentials and ListenBrainz keys carry over. If you used the old default password, change it in Account settings. Set `KOITO_LOGIN_GATE=true` if your listening history should require authentication.
 
 You can find a full list of configuration options in the [configuration reference](/reference/configuration).
+
+### Upgrade from Koito JR v0.4.0 to v0.5.0
+
+Stop the Koito service before copying its complete mounted `/etc/koito` directory. Keep the Compose configuration, environment files and previous image digest with the backup. Use a consistent SQLite backup or copy the stopped data directory intact, including any SQLite sidecars. Keep the same mount and environment and point Compose at the verified new digest. The new version applies migrations 003 (Navidrome metadata) and 004 (saved Wrapped editions) on startup.
+
+Check startup, sign in using the existing credentials, verify your listening counts and rankings, and confirm your scrobbler's existing token still works. For rollback, stop Koito, preserve the post-upgrade data directory separately, and restore the full pre-upgrade backup with the original image digest. Listens recorded and editions saved after the backup remain in the newer copy. Reconcile later listens before discarding that copy.
+
+The disposable AMD64 rehearsal upgraded 1,202 synthetic listens from the released v0.4.0 binary to the v0.5.0 development build. It checked catalog relationships, users, password, an existing session, API key, configuration, certifications and rankings. Both versions imported the other's general JSON v1 export. Restoring the backup recovered the pre-upgrade data and login. The older binary also read history from a separate migrated clone in this test. Use backup-based rollback, since that probe does not establish write safety or preservation of newer features under the older binary.
+
+The [release candidate testing guide](/guides/release-candidate-testing/) covers the isolated Pi 4 Docker rehearsal, live Navidrome results and desktop latency measurements.
+
+To reproduce, build the v0.4.0 `cmd/api` binary from `f0fddb5` and the candidate binary from the source under review, then run the following from the repository root. The script creates its own loopback installations and SQLite data.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 .github/scripts/test_wrapped_upgrade.py /path/to/koito-v0.4.0 /path/to/koito-candidate
+```
 
 ## Build from source
 

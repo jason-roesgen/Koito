@@ -34,16 +34,37 @@ Daily Loops uses the browser timezone or Koito’s forced timezone. Repeat Sessi
 
 ## v0.5.0 — Hall of Fame extensions and Koito Wrapped
 
-Koito Wrapped is the next major development focus after v0.4.0. Its feature catalogue and design will be reviewed in a separate specification.
+Koito Wrapped is the next major focus, with a target of 31 December 2026. The [Wrapped specification](WRAPPED.md) tracks the full catalogue, annual contract and development phases.
 
 | Feature | Status | Inspiration and dependencies |
 |---|---|---|
-| Monthly certification history | **Planned extension** | My own Hall of Fame idea. Show awards earned in each calendar month for both play-count and listening-time certifications. Use existing threshold-crossing dates and agree on the timezone and how corrected listening history changes past results. |
-| Annual statistics and JSON export | **Planned extension** | Reuse Rewind’s annual summaries and rankings where practical. Add a versioned recap export for my separate 2026 Wrapped project. Agree on calendar boundaries, metric definitions, and how to label estimated listening time. Keep personal exports out of Git and use fictional fixtures for development. |
-| Interactive annual Wrapped | **Planned in Koito JR** | Inspired by Spotify Wrapped. Use the annual dataset for an original recap with animated, navigable slides, keyboard controls, and reduced-motion support. The separate 2026 Wrapped project can consume the same export. |
-| Optional Navidrome background music | **Planned exploration** | Let the listener opt in to slide-related music from their own Navidrome library. Needs reliable track matching, authorized playback, user controls, and slides that work without audio. [Navidrome Subsonic API](https://www.navidrome.org/docs/developers/subsonic-api/) |
+| Monthly certification history | **Implemented locally** | Hall of Fame calendar navigation, paginated crossings, period leaders and cutoff-based progress for both metrics. Wrapped adds Gold Rush, first and highest awards, tier upgrades, an animated timeline and collectible exports. [Definitions](WRAPPED.md#certification-analytics) |
+| Annual statistics and JSON export | **Implemented locally** | Versioned totals, rankings, Repeat Sessions, Daily Loops, awards, historical charts, year bookends and featured-song details. The export can feed my separate 2026 Wrapped project. |
+| Interactive annual Wrapped | **In development** | Themed chapters, immersive mode, a five-song countdown with verified stories, and an interactive monthly and weekly chart race. The presentation and export use the same annual report. |
+| Musical Memories and Time Machine | **Implemented locally in Wrapped** | Multi-year archive with defining favorites, first recorded encounters, favorite returns and year-over-year comparisons. Standalone history and comparison views remain planned. |
+| Musical Identity | **Implemented locally in Wrapped** | Evidence-based profiles, first recorded versus repeat plays, loyalty and concentration, listening diversity, and daypart favorites. Includes a listener identity PNG. Adds evidence from Musical Profile where metadata coverage supports it. |
+| Listening Rhythm and Patterns | **Implemented locally in Wrapped** | Annual activity and records, multi-day Obsession Periods, most obsessive month, songs played on the most distinct days, emerging favorites and rediscovery suggestions. |
+| Interactive artist collectibles | **Implemented locally in Wrapped** | Top-five cards with artwork, annual stats, and lifetime highlights through the selected recap cutoff. Swipe, keyboard control, reduced motion and award finishes are included. |
+| Optional Navidrome soundtrack | **Implemented locally in Wrapped** | Session-only streaming through a server-side recording match, with explicit play, contextual track selection, volume, mute and fades. Live interoperability remains to be verified on a disposable Navidrome instance. [Navidrome Subsonic API](https://navidrome.org/docs/developers/subsonic-api/) |
+| Static Wrapped exports | **Implemented locally** | Browser-rendered portrait, landscape and square PNGs, song and award collectibles, artist card faces, summary compositions and a collection ZIP. |
+| Wrapped Studio and saved editions | **Implemented locally** | Studio opens live recaps and private saved editions, links to chapters, compares saved totals and provides galleries and downloads. Additive migration 004 stores immutable report snapshots. [Archive format and limits](WRAPPED.md#wrapped-studio-and-archives) |
+| Wrapped presentation playground | **Experimental** | Compare Cosmic, Kinetic editorial, Prestige and Digital soundscape on six chapters before choosing what to carry into the main presentation. [Creative directions](WRAPPED.md#presentation-playground) |
+| Album Score | **Implemented locally** | An independent, revisioned score for verified album editions. Uses recorded plays, track coverage and play balance. Available on album pages and in Wrapped. [Methodology](WRAPPED.md#album-score) |
 
-Start with the annual JSON contract so the separate Wrapped project can use it independently of the Koito slides. Existing annual summaries already provide ranked tracks, artists and albums, totals, and discovery counts. [Summary engine](internal/summary/summary.go) · [Rewind](client/app/routes/RewindPage.tsx)
+The separate Wrapped project can use the annual contract independently of the Koito slides. Existing Rewind and its summary engine remain available. [Annual contract](internal/db/wrapped.go) · [Rewind](client/app/routes/RewindPage.tsx)
+
+### Release gates for v0.5.0
+
+- [x] Accept SemVer prereleases in the manual GHCR workflow and bind each build to its Git tag and selected main commit.
+- [x] Serialize image publication and block reused or unverifiable GHCR tags in the release workflow.
+- [x] Compare the installed version with the fork's stable GitHub release using SemVer precedence.
+- [x] Add compatibility tests for general JSON v1, annual Wrapped JSON v1 and archive v1.
+- [x] Rehearse v0.4.0 to v0.5.0 upgrade and backup-based rollback with disposable SQLite data on AMD64.
+- [ ] Pass native ARM64 build and smoke CI on the candidate. After review and merge, verify the exact tagged commit on native ARM64 before manually publishing `v0.5.0-rc.1`. Retain source and digest evidence.
+- [x] Validate metadata sync and soundtrack against disposable Navidrome on AMD64. Benchmark 9,000 library tracks and 260,000 listens on desktop.
+- [ ] Use the published RC digest for the isolated Pi 4 rehearsal. Successful Pi validation is required before the final production release. If candidate code changes, validate a new RC. Measure Wrapped and export workloads on Pi-class hardware before claiming production performance.
+
+[Compatibility policy](VERSIONING.md) · [Upgrade and rollback](docs/src/content/docs/guides/installation.md#upgrade-from-koito-jr-v040-to-v050) · [Integration evidence and Pi rehearsal](docs/src/content/docs/guides/release-candidate-testing.md)
 
 ## v0.6.0 — Listening Sources
 
@@ -57,21 +78,25 @@ Start with the annual JSON contract so the separate Wrapped project can use it i
 
 [Spotify importer](internal/importer/spotify.go) · [Listen storage](internal/db/sqlite/listen.go) · [SQLite schema](db/migrations_sqlite/001_initial_schema.sql)
 
+**Production import prerequisite.** Implement and validate source separation and safe, repeatable deduplication before importing the complete Spotify history dating back to 2019. The original Navidrome listening statistics must remain available independently. Verify source-specific counts, unknown legacy provenance, same-second legitimate plays, ambiguous recordings, repeated import, and backup-based rollback with disposable data first.
+
+Provide Navidrome-only, Spotify-only and combined perspectives through a consistent source selector across the dashboard, rankings, certifications, Listening Evolution, Musical Profile, historical analytics and Wrapped. Studio should save editions separately for each scope. Preserve the selected scope, breakdown, cutoff and methodology. Treat archives without typed source information as legacy all-recorded snapshots with the meaning they had when saved. [Wrapped source compatibility](WRAPPED.md#listening-sources-compatibility)
+
 ## v0.7.0 — Extended Listening Evolution
 
 | Feature | Status | Inspiration and dependencies |
 |---|---|---|
-| Historical chart positions | **Planned extension** | Inspired by Billboard chart histories, using personal Koito rankings. Existing calendar charts show one period at a time. Add position over time, peak rank, and time on chart. Decide the period, ranking metric, ties, and how imports or corrections affect history. |
+| Historical chart positions | **Implemented locally in Wrapped** | Monthly and weekly personal charts for songs and artists, with peaks, reigns, climbs and leader changes. A dedicated history view across multiple years and total time on chart remain planned. Inspired by Billboard chart histories. |
 | Editable listening notes | **Planned** | Inspired by Spotify Notes. Add personal notes to individual Repeat Sessions, Daily Loops, and Obsession Periods, with editing and deletion. The existing `MediaItemNote` component displays notes. Persisting user-authored notes and keeping their links valid after history changes are new work. [Current note component](client/app/components/MediaItemNote.tsx) |
-| Multi-day listening obsessions | **Planned** | Find sustained listening to a track across multiple days, including non-consecutive plays. Define the listening window, intensity threshold, and how to group overlapping periods before attaching notes. |
+| Multi-day listening obsessions | **Implemented locally in Wrapped** | The recap detects multi-day periods including non-consecutive plays. Add a standalone Listening Evolution view, define any cross-year behavior it needs, and support notes later. |
 
 ## v0.8.0 — Achievements and Notifications
 
 | Feature | Status | Inspiration and dependencies |
 |---|---|---|
 | Telegram certification notifications | **Planned** | Send optional alerts for newly earned awards. Needs server-side credentials, persistent delivery tracking to prevent repeated alerts, and a way to handle historical imports without sending a backlog. Scrobble ingestion should succeed independently of notification delivery. |
-| Personal listening records | **Planned** | Inspired by stats.fm. Highlight personal bests such as biggest listening day or longest repeat session. Reuse existing metrics where possible and define timezone, ties, and how history corrections affect a record. |
-| Global progress toward upcoming certifications | **Planned extension** | Track pages already show the next award. Add a cross-track view of approaching milestones, with separate play-count and listening-time modes and clear progress ordering. |
+| Personal listening records | **Annual records implemented locally in Wrapped** | Inspired by stats.fm. Build a standalone all-time view for listening days, runs and other personal bests using the existing metrics and calendar rules. |
+| Global progress toward upcoming certifications | **Implemented locally in Hall of Fame and Wrapped** | Cross-track next-award and first-Diamond rankings in both metrics, as of the selected period cutoff. An independent dashboard view remains optional. |
 
 ## v0.9.0 — Advanced Listening Intelligence
 
@@ -80,18 +105,39 @@ The features below are **planned**. Calendar rankings, recent history, and Rewin
 | Feature | Inspiration or direction | Main dependency |
 |---|---|---|
 | Artist momentum | Last.fm Artist Velocity | Compare recent artist listening with a prior baseline and account for sparse histories. |
-| Listening Time Machine | Revisit a past period and its standout listens | Reuse calendar ranges and decide which events to surface. |
-| Forgotten favorites | Surface former favorites that have fallen out of rotation | Define prior listening strength and time since last play. |
+| Listening Time Machine | Revisit past periods outside Wrapped | Reuse the annual Wrapped timeline and add shorter periods and more standout events. |
+| Forgotten favorites | Surface former favorites outside Wrapped | Reuse the history and cutoff rules from Musical Memories. |
 | On This Day | Revisit this local calendar date in previous years | Handle calendar boundaries and leap days. |
-| Period comparisons | Compare listening across two chosen periods | Define comparable windows and show whether totals or per-day rates are being compared. |
-| Discovery versus repeat listening | Show first-time and returning listens | Define first-seen across imported history and choose which entities to count. |
-| Artist loyalty | Show sustained listening to an artist over time | Define consistency and how collaborations and artist aliases count. |
+| Period comparisons | Compare listening across two chosen periods | Extend Wrapped’s year-over-year comparison to user-selected windows. |
+| Discovery versus repeat listening | Annual shares implemented locally in Wrapped | Extend to other date ranges and decide whether to cover entities beyond songs. |
+| Artist loyalty | Annual returning-artist and leading-artist shares implemented locally in Wrapped | Extend to longer trends. Define how artist aliases count. |
+
+## Musical Profile
+
+**Implemented locally · Inspired by stats.fm.** The permanent Musical Profile page covers genres, moods, release decades and tempo. It includes calendar filters, play/time rankings, fractional shares, optional full credit, tag drill-downs, monthly trends, daypart favorites and weighted coverage. Wrapped reuses the same analytics for six optional chapters and its Musical Identity notes. [Definitions and validation](WRAPPED.md#musical-profile)
+
+Treat multi-value tags as lists. For share charts, divide each listen's weight among its known tags and show an Unknown share. Keep date precision and show whether the decade uses the original release or the specific edition. Put missing BPM in Unknown and show the coverage denominator for every metric.
+
+### Navidrome metadata enrichment
+
+**Implemented locally.** The admin Metadata tab inventories the visible Navidrome library, previews conservative matches and field coverage, and applies the reviewed snapshot on request. Koito keeps source IDs, metadata and refresh timestamps separate from existing tracks and listens. [Setup and matching rules](WRAPPED.md#navidrome-metadata-foundation)
+
+**Next:** Verify field coverage and runtime cost on a representative staging library. Musical Profile, Album Score and Wrapped now read the saved metadata. Manual match overrides and queued refresh remain follow-ups.
+
+## Proposed v1.0.0 readiness
+
+- Publish the supported API, authentication, UI, config, export and statistical contracts. Version changes to definitions and verify both export formats against release fixtures.
+- Demonstrate supported upgrades and recovery on representative disposable SQLite databases. Verify preservation of listening events and user ownership, and document exactly what rollback retains.
+- Validate session and integration authentication, permissions, export isolation, metadata access and recovery. Close release-blocking security findings and document remaining limitations.
+- Smoke-test the tagged build on native ARM64 and measure representative workloads on Pi 4 or equivalent staging hardware. Validate live Navidrome integration and browser flows against disposable data.
+- Publish operator documentation for supported versions, migrations, backup and rollback, deprecation and immutable image references. Verify release provenance and the digest of each supported image.
+
+Base stabilization on these gates. Album Score, saved recaps and other roadmap features can ship once their own contracts are ready. [Versioning policy](VERSIONING.md)
 
 ## Future backlog
 
 | Feature | Status and dependencies |
 |---|---|
-| Genre and release-decade statistics | **Planned.** Inspired by stats.fm. Choose metadata sources, account for missing tags, and define original release dates versus reissues. |
 | Album collages | **Planned.** Inspired by Last.fm Album Quilt. Reuse rankings and artwork, with a layout that handles missing covers. |
 | Library coverage statistics | **Planned.** Use a Navidrome library inventory as the denominator and match it to recorded listens. |
 | Rediscovery and discovery playlists | **Planned.** Inspired by ListenBrainz. Agree on what gets recommended, using listening history for rediscovery and a suitable catalog signal for discovery. |

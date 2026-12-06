@@ -9,6 +9,7 @@ import { timeListenedString } from "~/utils/utils";
 import InterestGraph from "~/components/InterestGraph";
 import MediaItemNote from "~/components/MediaItemNote";
 import ArtistAlbums from "~/components/ArtistAlbums";
+import { AlbumScoreCard } from "~/components/AlbumScore";
 
 export async function clientLoader({ params }: LoaderFunctionArgs) {
   const res = await fetch(`/apis/web/v1/album/${params.id}`);
@@ -71,6 +72,7 @@ export default function Album() {
       }
     >
       <div className="flex flex-col gap-10 md:gap-12 mt-8 max-w-[1400px]">
+        <AlbumScoreCard key={album.id} albumID={album.id} />
         <div className="flex gap-10 md:gap-20 flex-wrap xl:flex-nowrap items-start">
           <TopTracks
               rankBy={rankBy}

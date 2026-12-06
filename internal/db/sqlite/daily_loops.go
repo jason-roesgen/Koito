@@ -120,9 +120,13 @@ func compareDailyLoops(a, b dailyLoopCount, sort, order string) int {
 }
 
 func scanDailyLoops(ctx context.Context, tx *sql.Tx, loc *time.Location) ([]dailyLoopCount, error) {
+	return scanDailyLoopsBetween(ctx, tx, loc, -1<<63, time.Now().Unix()+1, nil, nil)
+}
+
+func scanDailyLoopsBetween(ctx context.Context, tx *sql.Tx, loc *time.Location, start, end int64, observedTracks map[int32]bool, observe func(dailyLoopCount)) ([]dailyLoopCount, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT track_id, user_id, listened_at FROM listens
-		WHERE listened_at <= ? ORDER BY track_id`, time.Now().Unix())
+		WHERE listened_at >= ? AND listened_at < ? ORDER BY track_id`, start, end)
 	if err != nil {
 		return nil, err
 	}
@@ -140,9 +144,18 @@ func scanDailyLoops(ctx context.Context, tx *sql.Tx, loc *time.Location) ([]dail
 	var track int32
 	flush := func() {
 		for key, activity := range days {
-			if activity.plays >= db.DailyLoopMinimumPlays {
-				date := time.Date(key.year, key.month, key.day, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
-				results = append(results, dailyLoopCount{trackID: track, userID: key.userID, date: date, dailyLoopActivity: activity})
+			qualifies := activity.plays >= db.DailyLoopMinimumPlays
+			observed := observedTracks[track]
+			if !qualifies && !observed {
+				continue
+			}
+			date := time.Date(key.year, key.month, key.day, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+			loop := dailyLoopCount{trackID: track, userID: key.userID, date: date, dailyLoopActivity: activity}
+			if observed {
+				observe(loop)
+			}
+			if qualifies {
+				results = append(results, loop)
 			}
 		}
 		clear(days)

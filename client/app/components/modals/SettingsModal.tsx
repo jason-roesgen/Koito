@@ -9,6 +9,7 @@ import { AsyncButton } from "../AsyncButton";
 import ExportModal from "./ExportModal";
 import About from "./About";
 import DashboardSettings from "./DashboardSettings";
+import NavidromeMetadata from "./NavidromeMetadata";
 
 interface Props {
   open: boolean;
@@ -52,6 +53,7 @@ export default function SettingsModal({ open, setOpen }: Props) {
               </TabsTrigger>
             </>
           )}
+          {user?.role === "admin" && <TabsTrigger className={triggerClasses} value="Metadata">Metadata</TabsTrigger>}
           <TabsTrigger
             className={`${triggerClasses} inline-flex items-center gap-2`}
             value="About"
@@ -78,6 +80,7 @@ export default function SettingsModal({ open, setOpen }: Props) {
         <TabsContent value="Export" className={contentClasses}>
           <ExportModal />
         </TabsContent>
+        {user?.role === "admin" && <TabsContent value="Metadata" className={contentClasses}><NavidromeMetadata /></TabsContent>}
         <TabsContent value="About" className={contentClasses}>
           <About />
         </TabsContent>

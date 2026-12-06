@@ -1,7 +1,16 @@
+import { buildDemoProfile } from "./musicalProfileDemo";
+import { demoIdentity } from "./wrappedDemoIdentity";
+import { wrappedDemoAudio } from "./wrappedDemoAudio";
+import { buildWrappedDemoMemories } from "./wrappedDemoMemories";
+import { wrappedDemoCharts } from "./wrappedDemoCharts";
+import { demoAchievementPeriod, demoAchievements } from "./wrappedDemoAchievements";
+import { syntheticWrappedArchive } from "./wrappedDemoArchive";
 import { demoHallOfFame } from "./app/utils/hallOfFame";
 import type { Plugin } from "vite";
 import type { DailyLoop, DailyLoopPage, RepeatSession, RepeatSessionPage } from "./api/repeatSessions";
 import type { Album, Artist, Track, ImageList } from "./api/api";
+import type { WrappedYear, WrappedRanking, WrappedAwards } from "./api/wrapped";
+import type { WrappedAlbumScores } from "./api/albumScore";
 import type { Certification, CertificationMetric, TrackCertifications, MilestoneHistory } from "./api/certifications";
 import { minuteMilestones, playMilestones } from "./app/utils/milestones";
 
@@ -20,6 +29,7 @@ export function demoDataPlugin(): Plugin {
   const artists: Artist[] = names.map((name, i) => ({ ...base, id: i + 1, name, image: artwork(i), aliases: [], is_primary: true }));
   const albums: Album[] = titles.map((title, i) => ({ ...base, id: i + 1, title, image: artwork(i), artists: [{ id: i + 1, name: names[i] }], is_various_artists: false }));
   const tracks: Track[] = albums.flatMap((album, i) => ["First Light", "Side Streets", "Drift", "Open Water", "Homeward", "Last Train"].map((name, j) => ({ ...base, id: i * 6 + j + 1, title: `${name} (${album.title})`, image: album.image, artists: album.artists, album_id: album.id })));
+  tracks[30].artists = [...tracks[30].artists, { id: artists[2].id, name: artists[2].name }];
   const duration = (track: Track) => 150 + (track.id * 37) % 210;
   let history: { time: string; track: Track }[] = [];
   for (let d = 450; d >= 0; d--) {
@@ -45,7 +55,7 @@ export function demoDataPlugin(): Plugin {
     }
   });
   // Seed complete, separated runs before the regular fixture window.
-  const repeatSessions: RepeatSession[] = Array.from({ length: 42 }, (_, index) => {
+  for (let index = 0; index < 42; index++) {
     const track = tracks[showcase.length + (29 + index * 17) % (tracks.length - showcase.length)];
     const playCount = [58, 32, 24, 19][index] ?? 3 + (index * 7) % 15;
     const start = now.getTime() - (493 - index) * day;
@@ -53,25 +63,7 @@ export function demoDataPlugin(): Plugin {
     for (let play = 0; play < playCount; play++) {
       history.push({ time: new Date(start + play * step * 1000).toISOString(), track });
     }
-    const elapsed = (playCount - 1) * step;
-    return {
-      track, started_at: new Date(start).toISOString(), ended_at: new Date(start + elapsed * 1000).toISOString(),
-      play_count: playCount, estimated_seconds: playCount * step, elapsed_seconds: elapsed,
-    };
-  });
-  const repeatOverview = repeatSessions.reduce<RepeatSessionPage["overview"]>((overview, session) => {
-    overview.session_count++;
-    if (session.estimated_seconds !== null) {
-      overview.estimated_seconds += session.estimated_seconds;
-      overview.sessions_with_estimates++;
-    }
-    const longest = overview.longest_session;
-    if (!longest || session.play_count > longest.play_count ||
-      (session.play_count === longest.play_count && session.started_at > longest.started_at)) {
-      overview.longest_session = session;
-    }
-    return overview;
-  }, { session_count: 0, estimated_seconds: 0, sessions_with_estimates: 0, longest_session: null });
+  }
   // Historical fixture days outside the normal demo window. Berlin sees
   // 20 + 30 plays on one day, a 49-play day, and 25 plays on either side of midnight.
   const seedDailyPlays = (track: Track, start: string, count: number) => {
@@ -94,7 +86,72 @@ export function demoDataPlugin(): Plugin {
     seedDailyPlays(track, `${date}T12:15:00Z`, 16 + index % 4);
     seedDailyPlays(track, `${date}T17:40:00Z`, 24 + index);
   }
+  // Recent fixtures give annual recaps at least one Daily Loop and long repeat run.
+  const recentLoop = new Date(now.getTime() - 3 * day);
+  recentLoop.setUTCHours(1, 0, 0, 0);
+  const recentTrack = tracks[29];
+  for (let play = 0; play < 58; play++) {
+    history.push({ track: recentTrack, time: new Date(recentLoop.getTime() + play * duration(recentTrack) * 1000).toISOString() });
+  }
+  // Give the recap distinct chart eras, including a late arrival with no earlier history.
+  const recapYear = now.getUTCFullYear();
+  const lateArrival = tracks[42];
+  const forgotten = tracks[35], returned = tracks[16];
+  const debut = Date.UTC(recapYear, 6, 1);
+  const comeback = Date.UTC(recapYear, 3, 1);
+  history = history.filter(row => row.track.id !== lateArrival.id && row.track.id !== forgotten.id &&
+    (row.track.artists[0].id !== lateArrival.artists[0].id || Date.parse(row.time) >= debut) &&
+    (row.track.id !== returned.id || Date.parse(row.time) >= comeback));
+
+  // Vintage rotations, long absences and recurring tracks for the Time Machine.
+  for (let era = 0; era < 5; era++) {
+    const year = recapYear - 5 + era;
+    const favorite = [tracks[13], forgotten, returned, tracks[25], tracks[30]][era];
+    for (let month = 0; month < 12; month++) {
+      for (let index = 0; index < 65 + era * 11; index++) {
+        const track = index % 7 === 0 ? tracks[24] : index % 5 === 0 ? tracks[30] : favorite;
+        const time = new Date(Date.UTC(year, month, 1 + index % 25, 7 + index % 15, index * 13 % 60, era + 32));
+        history.push({ track, time: time.toISOString() });
+      }
+    }
+  }
+  for (const [track, months, plays, skip, offset] of [
+    [tracks[30], [0, 1, 2], 32, 1, 11],
+    [tracks[16], [3, 4], 32, 1, 23],
+    [tracks[24], [3, 4, 5, 6, 7, 8, 9], 18, 2, 37],
+    [lateArrival, [6, 7, 8], 33, 2, 49],
+  ] as const) {
+    for (const month of months) {
+      for (let date = 1; date <= 28; date += skip) {
+        const first = Date.UTC(recapYear, month, date, 3, 8, offset);
+        for (let play = 0; play < plays; play++) {
+          const time = new Date(first + play * (26 + play % 3) * 60_000);
+          if (time <= now) history.push({ track, time: time.toISOString() });
+        }
+      }
+    }
+  }
+  for (let play = 0; play < 43; play++) {
+    const time = new Date(Date.UTC(recapYear, 6, 11, 0, 2, 17) + play * duration(tracks[24]) * 1000);
+    if (time <= now) history.push({ track: tracks[24], time: time.toISOString() });
+  }
+  // Distinct late-night and multi-day patterns, including a run across a month boundary.
+  for (const [index, startDay, count] of [[11, 0, 6], [37, 3, 5], [29, 13, 4]] as const) {
+    for (let d = 0; d < count; d++) {
+      for (let play = 0; play < 5; play++) {
+        const time = new Date(Date.UTC(recapYear, 8, 29 + startDay + d, 22, play * 9, 41 + startDay));
+        if (time <= now) history.push({ track: tracks[index], time: time.toISOString() });
+      }
+    }
+  }
   history.sort((a, b) => b.time.localeCompare(a.time) || a.track.id - b.track.id);
+  const listensByTrack = new Map<number, string[]>();
+  for (const row of [...history].reverse()) {
+    const list = listensByTrack.get(row.track.id) ?? [];
+    if (!listensByTrack.has(row.track.id)) listensByTrack.set(row.track.id, list);
+    list.push(row.time);
+  }
+  const repeatSessions = wrappedRepeats(history);
   type Listen = typeof history[number];
   const matches = (l: Listen, p: URLSearchParams) =>
     (!Number(p.get("artist_id")) || l.track.artists[0].id === Number(p.get("artist_id"))) &&
@@ -131,6 +188,224 @@ export function demoDataPlugin(): Plugin {
       return { item: { ...entity, listen_count: plays.length, time_listened: plays.reduce((sum, l) => sum + duration(l.track), 0), first_listen: plays.length ? Date.parse(plays[plays.length - 1].time) / 1000 : 0 }, rank: 0 };
     }).filter(r => r.item.listen_count > 0).sort((a, b) => (byTime ? b.item.time_listened - a.item.time_listened : b.item.listen_count - a.item.listen_count) || a.item.id - b.item.id).map((r, i) => ({ ...r, rank: i + 1, item: { ...r.item, all_time_rank: i + 1 } }));
   }
+  function dailyLoopCounts(rows: Listen[], timezone: string, format: Intl.DateTimeFormat, minimum = 50): DailyLoop[] {
+    const hourFormat = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", hourCycle: "h23" });
+    const counts = new Map<string, DailyLoop>();
+    for (const { track, time } of rows) {
+      const at = new Date(time);
+      const date = format.format(at);
+      const key = `${track.id}:${date}`;
+      let loop = counts.get(key);
+      if (!loop) {
+        loop = { track, date, play_count: 0, first_play: time, last_play: time, hours: Array<number>(24).fill(0) };
+        counts.set(key, loop);
+      }
+      loop.play_count++;
+      loop.hours[Number(hourFormat.format(at))]++;
+      // History is in descending timestamp order.
+      loop.first_play = time;
+    }
+    return [...counts.values()].filter(loop => loop.play_count >= minimum)
+      .sort((a, b) => b.play_count - a.play_count || b.date.localeCompare(a.date) || a.track.id - b.track.id);
+  }
+  function wrappedRepeats(rows: Listen[], minimum = 3): RepeatSession[] {
+    const sessions: RepeatSession[] = [];
+    let track: Track | undefined, started = 0, ended = 0, count = 0;
+    const finish = () => {
+      if (track && count >= minimum) {
+        sessions.push({
+          track, started_at: new Date(started).toISOString(), ended_at: new Date(ended).toISOString(),
+          play_count: count, estimated_seconds: count * duration(track), elapsed_seconds: (ended - started) / 1000,
+        });
+      }
+      count = 0;
+    };
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const row = rows[i];
+      const at = Math.floor(Date.parse(row.time) / 1000) * 1000;
+      if ([rows[i - 1], rows[i + 1]].some(neighbor => neighbor && Math.floor(Date.parse(neighbor.time) / 1000) * 1000 === at)) {
+        finish();
+        continue;
+      }
+      if (!count || track?.id !== row.track.id || at - ended > (duration(row.track) + 300) * 1000) {
+        finish();
+        track = row.track;
+        started = at;
+      }
+      ended = at;
+      count++;
+    }
+    finish();
+    return sessions.sort((a, b) => b.play_count - a.play_count || b.started_at.localeCompare(a.started_at) || a.track.id - b.track.id);
+  }
+  function summarizeDemoRepeats(sessions: RepeatSession[]): RepeatSessionPage["overview"] {
+    return {
+      session_count: sessions.length, sessions_with_estimates: sessions.length,
+      longest_session: sessions[0] ?? null,
+      estimated_seconds: sessions.reduce((sum, session) => sum + (session.estimated_seconds ?? 0), 0),
+    };
+  }
+  function wrappedAwards(metric: CertificationMetric, start: Date, end: Date, timezone: string, firstPlays: Map<number, number>): WrappedAwards {
+    const months = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, gold: 0, platinum: 0, diamond: 0 }));
+    const fastest: WrappedAwards["fastest"] = { gold: [], platinum: [], diamond: [] };
+    let representative: WrappedAwards["representative"];
+    const tiers = ["gold", "platinum", "diamond"] as const;
+    const monthFormat = new Intl.DateTimeFormat("en", { timeZone: timezone, month: "numeric" });
+    const snapshots = tracks.map(track => trackCertifications(track, metric, end.getTime()));
+    for (const track of snapshots) {
+      const first = firstPlays.get(track.track_id);
+      if (first === undefined) continue;
+      const seen = new Set<Certification["tier"]>();
+      for (const award of track.history) {
+        const at = Date.parse(award.reached_at);
+        if (at >= start.getTime() && at < end.getTime()) {
+          months[Number(monthFormat.format(at)) - 1][award.tier]++;
+          const tier = tiers.indexOf(award.tier), bestTier = representative ? tiers.indexOf(representative.award.tier) : -1;
+          if (!representative || tier > bestTier || (tier === bestTier && award.reached_at > representative.award.reached_at)) {
+            representative = { track_id: track.track_id, title: track.title, award };
+          }
+          if (!seen.has(award.tier)) fastest[award.tier].push({
+            track_id: track.track_id, title: track.title, elapsed_seconds: Math.floor(at / 1000) - Math.floor(first / 1000), award,
+          });
+        }
+        seen.add(award.tier);
+      }
+    }
+    for (const tier of ["gold", "platinum", "diamond"] as const) {
+      fastest[tier] = fastest[tier].sort((a, b) => a.elapsed_seconds - b.elapsed_seconds || a.track_id - b.track_id).slice(0, 5);
+    }
+    return { months, fastest, representative, achievements: demoAchievements(snapshots, tracks, artists, start, timezone, metric).result };
+  }
+  function demoAlbumScores(rows: Listen[]): WrappedAlbumScores["top"] {
+    const counts = new Map<number, number>();
+    for (const { track } of rows) counts.set(track.id, (counts.get(track.id) ?? 0) + 1);
+    // The last fictional album has no verified edition. The first two editions include unheard tracks.
+    return albums.slice(0, -1).flatMap(album => {
+      const editionTracks = album.id <= 2 ? 8 : 6;
+      const played = tracks.filter(track => track.album_id === album.id)
+        .map(track => counts.get(track.id) ?? 0).filter(count => count > 0);
+      if (!played.length) return [];
+      const plays = played.reduce((sum, count) => sum + count, 0);
+      const squares = played.reduce((sum, count) => sum + count * count, 0);
+      const frequency = Math.min(1, plays / (3 * editionTracks));
+      const coverage = played.length / editionTracks;
+      const balance = Math.min(coverage, plays * plays / (squares * editionTracks));
+      return [{ album_id: album.id, name: album.title, image: album.image.large, methodology: "album_score" as const,
+        revision: 1, score: Math.round(10 * (35 * frequency + 40 * coverage + 25 * balance)) / 10,
+        plays, edition_tracks: editionTracks, played_tracks: played.length, frequency, coverage, balance }];
+    }).sort((a, b) => b.score - a.score || b.plays - a.plays || a.album_id - b.album_id);
+  }
+
+  function wrapped(params: URLSearchParams): WrappedYear | null {
+    let timezone = params.get("tz") || "UTC";
+    let yearFormat: Intl.DateTimeFormat;
+    try {
+      yearFormat = new Intl.DateTimeFormat("en", { timeZone: timezone, year: "numeric" });
+    } catch {
+      timezone = "UTC";
+      yearFormat = new Intl.DateTimeFormat("en", { timeZone: timezone, year: "numeric" });
+    }
+    const now = new Date();
+    const currentYear = Number(yearFormat.format(now));
+    const year = Number(params.get("year") || currentYear);
+    const rankBy = params.get("rank_by") || "plays";
+    if (!Number.isInteger(year) || year < 1 || year > currentYear || !["plays", "time"].includes(rankBy)) return null;
+
+    // Locate the first instant of the requested local year in the selected timezone.
+    const yearBoundary = (target: number) => {
+      const pivot = new Date(0);
+      pivot.setUTCFullYear(target, 0, 1);
+      let low = Math.floor(pivot.getTime() / 1000) - 2 * 86400;
+      let high = low + 4 * 86400;
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (Number(yearFormat.format(new Date(mid * 1000))) >= target) high = mid;
+        else low = mid + 1;
+      }
+      return new Date(low * 1000);
+    };
+    const start = yearBoundary(year), end = yearBoundary(year + 1);
+    const rows = history.filter(row => {
+      const at = Date.parse(row.time);
+      return at >= start.getTime() && at < end.getTime() && at <= now.getTime();
+    });
+    const byTime = rankBy === "time";
+    const top = (kind: string): WrappedRanking[] => ranked(kind, rows, byTime).slice(0, 5).map(({ item }) => ({
+      id: item.id, name: "name" in item ? item.name : item.title, image: item.image.large,
+      plays: item.listen_count, estimated_seconds: item.time_listened,
+    }));
+    const dateFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short" });
+    const runs = wrappedRepeats(rows, 2);
+    const sessions = runs.filter(row => row.play_count >= 3);
+    const songDays = dailyLoopCounts(rows, timezone, dateFormat, 1);
+    const loops = songDays.filter(row => row.play_count >= 50);
+    const firstPlays = new Map<number, number>();
+    for (const row of history) firstPlays.set(row.track.id, Date.parse(row.time));
+    const { charts, bookends, monthsForTrack, topTracks, topArtists } = wrappedDemoCharts(
+      rows, tracks, artists, year, now, dateFormat, byTime ? "time" : "plays", duration,
+    );
+    const songDetails: WrappedYear["song_details"] = {};
+    for (const row of topTracks) {
+      const track = tracks.find(track => track.id === row.id)!;
+      const repeat = runs.filter(run => run.track.id === row.id)
+        .sort((a, b) => b.play_count - a.play_count || a.started_at.localeCompare(b.started_at))[0];
+      const biggest = songDays.filter(day => day.track.id === row.id)
+        .sort((a, b) => b.play_count - a.play_count || a.date.localeCompare(b.date))[0];
+      const awards = (metric: CertificationMetric) => {
+        const events = trackCertifications(track, metric).history.filter(award => {
+          const earned = Date.parse(award.reached_at);
+          return earned >= start.getTime() && earned < end.getTime();
+        });
+        const tiers = ["gold", "platinum", "diamond"] as const;
+        const highest = events.reduce<Certification | null>((best, event) =>
+          !best || tiers.indexOf(event.tier) > tiers.indexOf(best.tier) ||
+          (event.tier === best.tier && event.multiple > best.multiple) ? event : best, null);
+        return { count: events.length, latest: events.at(-1) ?? null, highest };
+      };
+      songDetails[row.id] = {
+        track_id: row.id, months: monthsForTrack(row.id),
+        first_recorded_at: new Date(firstPlays.get(row.id)!).toISOString(),
+        longest_repeat: repeat ? { plays: repeat.play_count, started_at: repeat.started_at } : null,
+        biggest_day: biggest ? { plays: biggest.play_count, date: biggest.date } : null,
+        awards: { plays: awards("plays"), time: awards("time") },
+      };
+    }
+    const memories = buildWrappedDemoMemories({
+      rows: history, tracks, artists, albums, year, start, end, asOf: now, localDates: dateFormat,
+      rankBy: byTime ? "time" : "plays", duration, topTracks, topArtists,
+    });
+    const albumScores = demoAlbumScores(rows);
+    return {
+      schema_version: 1, dataset: "synthetic", history_coverage: "unknown", duration_basis: "catalog_duration_estimate",
+      rank_by: byTime ? "time" : "plays",
+      period: { year, current_year: currentYear, timezone, start: start.toISOString(), end_exclusive: end.toISOString(), as_of: now.toISOString(),
+        calendar_year_complete: now >= end },
+      totals: {
+        plays: rows.length, plays_with_known_duration: rows.length,
+        estimated_seconds: rows.reduce((sum, row) => sum + duration(row.track), 0),
+        active_days: new Set(rows.map(row => dateFormat.format(new Date(row.time)))).size,
+        unique_tracks: new Set(rows.map(row => row.track.id)).size,
+        unique_artists: new Set(rows.flatMap(row => row.track.artists.map(artist => artist.id))).size,
+        unique_albums: new Set(rows.map(row => row.track.album_id)).size,
+      },
+      top_tracks: topTracks, top_artists: topArtists, top_albums: top("albums"),
+      album_scores: albumScores.length ? { eligible_albums: albumScores.length, top: albumScores.slice(0, 5) } : undefined,
+      historical_charts: charts, bookends, song_details: songDetails,
+      memories,
+      musical_profile: buildDemoProfile(rows,new URLSearchParams({range:"year",year:String(year),tz:timezone,rank_by:rankBy}),duration,now) ?? undefined,
+      musical_identity: demoIdentity(rows, history, tracks, artists, duration, year, now, dateFormat, byTime ? "time" : "plays", sessions, memories),
+      listening_evolution: {
+        repeat_minimum_plays: 3, daily_minimum_plays: 50,
+        repeat_overview: summarizeDemoRepeats(sessions),
+        daily_overview: { total_loops: loops.length, unique_songs: new Set(loops.map(loop => loop.track.id)).size, record: loops[0] ?? null },
+        top_repeat_sessions: sessions.slice(0, 5), top_daily_loops: loops.slice(0, 5),
+      },
+      certifications: {
+        plays: wrappedAwards("plays", start, end, timezone, firstPlays),
+        time: wrappedAwards("time", start, end, timezone, firstPlays),
+      },
+    };
+  }
   function page<T>(items: T[], p: URLSearchParams) {
     const limit = Math.max(1, Math.min(100, Number(p.get("limit")) || 20));
     const currentPage = Math.max(1, Number(p.get("page")) || 1);
@@ -154,8 +429,9 @@ export function demoDataPlugin(): Plugin {
     const tier = threshold % 1000 === 0 ? "diamond" : threshold % 400 === 0 ? "platinum" : "gold";
     return { tier, multiple: threshold / (tier === "diamond" ? 1000 : tier === "platinum" ? 400 : 200), plays: threshold, reached_at: time };
   }
-  function trackCertifications(track: Track, metric: CertificationMetric): TrackCertifications {
-    const listens = history.filter(listen => listen.track.id === track.id).sort((a, b) => a.time.localeCompare(b.time));
+  function trackCertifications(track: Track, metric: CertificationMetric, end = Infinity): TrackCertifications {
+    const all = listensByTrack.get(track.id) ?? [];
+    const listens = end === Infinity ? all : all.filter(at => Date.parse(at) < end);
     if (metric === "time") {
       const length = duration(track);
       const seconds = listens.length * length;
@@ -167,14 +443,14 @@ export function demoDataPlugin(): Plugin {
       }));
       const ladder = [...targets, ...diamonds];
       const awards = ladder.filter(target => seconds >= target.seconds).map(target => ({
-        ...target, reached_at: listens[Math.ceil(target.seconds / length) - 1].time,
+        ...target, reached_at: listens[Math.ceil(target.seconds / length) - 1],
       }));
       return {
         track_id: track.id, title: track.title, plays: listens.length, seconds,
         current: awards.at(-1) ?? null, next: ladder[awards.length], history: awards,
       };
     }
-    const awards = listens.flatMap((listen, index) => (index + 1) % 200 === 0 ? [awardAt(index + 1, listen.time)] : []);
+    const awards = listens.flatMap((at, index) => (index + 1) % 200 === 0 ? [awardAt(index + 1, at)] : []);
     return { track_id: track.id, title: track.title, plays: listens.length, current: awards.at(-1) ?? null, next: awardAt((Math.floor(listens.length / 200) + 1) * 200), history: awards };
   }
   function milestoneHistory(): MilestoneHistory {
@@ -189,6 +465,7 @@ export function demoDataPlugin(): Plugin {
     }
     return { plays: count, minutes: Math.floor(seconds / 60), play_milestones: plays, minute_milestones: minutes };
   }
+  const archiveDemo = syntheticWrappedArchive(wrapped);
   return {
     name: "koito-synthetic-history", apply: "serve",
     configureServer(server) {
@@ -196,8 +473,37 @@ export function demoDataPlugin(): Plugin {
         const url = new URL(req.url ?? "/", "http://localhost");
         if (!url.pathname.startsWith("/apis/web/v1/")) return next();
         const send = (body: unknown, status = 200) => { res.statusCode = status; res.setHeader("Content-Type", "application/json"); res.setHeader("Cache-Control", "no-store"); res.end(JSON.stringify(body)); };
-        if (req.method !== "GET") return send({ error: "Synthetic demo is read-only. Disable demo mode to edit local data." }, 403);
         const path = url.pathname.slice("/apis/web/v1/".length), p = url.searchParams;
+        if (/^wrapped\/editions(?:\/[^/]+)?$/.test(path)) {
+          void archiveDemo(path, p, req, send);
+          return;
+        }
+        if (req.method !== "GET") return send({ error: "Synthetic demo is read-only. Disable demo mode to edit local data." }, 403);
+        if (path === "wrapped/soundtrack") { res.statusCode = 204; return res.end(); }
+        const soundtrackID = /^wrapped\/soundtrack\/([0-9]+)$/.exec(path);
+        if (soundtrackID) {
+          const track = tracks.find(track => track.id === Number(soundtrackID[1]));
+          if (!track || track.id === 1) return send({ error: "No demo recording" }, 404);
+          const wave = wrappedDemoAudio(track.id);
+          res.setHeader("Content-Type", "audio/wav");
+          res.setHeader("Content-Length", wave.length);
+          res.setHeader("Cache-Control", "no-store");
+          return res.end(wave);
+        }
+        if (path === "musical-profile") {
+          const report = buildDemoProfile(history,p,duration);
+          return report ? send(report) : send({ error: "Invalid profile calendar or ranking filters." },400);
+        }
+        if (path === "wrapped") {
+          const report = wrapped(p);
+          return report ? send(report) : send({ error: "invalid calendar year or ranking metric" }, 400);
+        }
+        const albumScoreID = /^album\/([0-9]+)\/score$/.exec(path);
+        if (albumScoreID) {
+          const id = Number(albumScoreID[1]);
+          if (!albums.some(album => album.id === id)) return send({ error: "Album not found" }, 404);
+          return send(demoAlbumScores(history).find(score => score.album_id === id) ?? null);
+        }
         if (path === "daily-loops") {
           const minimum = 50;
           let format: Intl.DateTimeFormat;
@@ -207,24 +513,7 @@ export function demoDataPlugin(): Plugin {
             format = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: "UTC" });
           }
           const timezone = format.resolvedOptions().timeZone;
-          const hourFormat = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", hourCycle: "h23" });
-          const counts = new Map<string, DailyLoop>();
-          for (const { track, time } of history) {
-            const at = new Date(time);
-            const date = format.format(at);
-            const key = `${track.id}:${date}`;
-            let loop = counts.get(key);
-            if (!loop) {
-              loop = { track, date, play_count: 0, first_play: time, last_play: time, hours: Array<number>(24).fill(0) };
-              counts.set(key, loop);
-            }
-            loop.play_count++;
-            loop.hours[Number(hourFormat.format(at))]++;
-            // History is in descending timestamp order.
-            loop.first_play = time;
-          }
-          const all = [...counts.values()].filter(loop => loop.play_count >= minimum)
-            .sort((a, b) => b.play_count - a.play_count || b.date.localeCompare(a.date) || a.track.id - b.track.id);
+          const all = dailyLoopCounts(history, timezone, format);
           const overview = { total_loops: all.length, unique_songs: new Set(all.map(loop => loop.track.id)).size, record: all[0] ?? null };
           const query = p.get("q")?.trim().toLowerCase() || "";
           const from = p.get("from") || "", to = p.get("to") || "";
@@ -267,10 +556,20 @@ export function demoDataPlugin(): Plugin {
           const params = new URLSearchParams(p);
           params.set("limit", "20");
           params.set("page", String(Math.min(Math.max(1, Math.ceil(items.length / 20)), Number(p.get("page")) || 1)));
-          return send({ ...page(items, params), minimum_plays: 3, overview: repeatOverview } satisfies RepeatSessionPage);
+          return send({ ...page(items, params), minimum_plays: 3, overview: summarizeDemoRepeats(repeatSessions) } satisfies RepeatSessionPage);
         }
         const rows = select(p);
         const metric = p.get("metric") === "time" ? "time" : "plays";
+        if (path === "hall-of-fame/history") {
+          const period = demoAchievementPeriod(p, new Date());
+          if (!period) return send({ error: "Invalid certification history filters" }, 400);
+          const { start, end, history: fields } = period;
+          const snapshots = tracks.map(track => trackCertifications(track, fields.metric, end.getTime()));
+          const { result, events } = demoAchievements(snapshots, tracks, artists, start, fields.timezone, fields.metric);
+          const offset = (fields.page - 1) * fields.items_per_page;
+          return send({ ...result, ...fields, timeline: events.slice(offset, offset + fields.items_per_page),
+            has_next_page: events.length > offset + fields.items_per_page });
+        }
         if (path === "hall-of-fame") {
           const songs = tracks.flatMap(track => {
             const certificate = trackCertifications(track, metric);

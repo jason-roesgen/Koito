@@ -125,12 +125,16 @@ func (s *Sqlite) GetRepeatSessions(ctx context.Context, opts db.RepeatSessionOpt
 }
 
 func scanRepeatRuns(ctx context.Context, tx *sql.Tx, opts db.RepeatSessionOpts, matches map[int32]bool) ([]repeatRun, db.RepeatSessionOverview, error) {
+	return scanRepeatRunsBetween(ctx, tx, opts, matches, -1<<63, time.Now().Unix()+1, nil)
+}
+
+func scanRepeatRunsBetween(ctx context.Context, tx *sql.Tx, opts db.RepeatSessionOpts, matches map[int32]bool, start, end int64, observe func(repeatRun)) ([]repeatRun, db.RepeatSessionOverview, error) {
 	var overview db.RepeatSessionOverview
 	rows, err := tx.QueryContext(ctx, `
 		SELECT l.user_id, l.track_id, l.listened_at, t.duration
 		FROM listens l JOIN tracks t ON t.id = l.track_id
-		WHERE l.listened_at <= ?
-		ORDER BY l.listened_at`, time.Now().Unix())
+		WHERE l.listened_at >= ? AND l.listened_at < ?
+		ORDER BY l.listened_at`, start, end)
 	if err != nil {
 		return nil, overview, err
 	}
@@ -140,6 +144,9 @@ func scanRepeatRuns(ctx context.Context, tx *sql.Tx, opts db.RepeatSessionOpts, 
 	var runs []repeatRun
 	var longest repeatRun
 	finish := func(run repeatRun) {
+		if observe != nil && run.count > 1 {
+			observe(run)
+		}
 		if run.count < db.RepeatSessionMinimumPlays {
 			return
 		}

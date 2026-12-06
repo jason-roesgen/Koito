@@ -1,26 +1,9 @@
-import { useEffect, useState } from "react";
 import { useAppContext } from "~/providers/AppProvider";
 import { ExternalLink } from "lucide-react";
 import { Link } from "react-router";
 
-type VersionInfo = {
-  html_url: string;
-  name: string;
-  body: string;
-};
-
 export default function About() {
-  const { updateAvailable, currentVersion } = useAppContext();
-  const [latestVersionInfo, setLatestVersionInfo] = useState<
-    VersionInfo | undefined
-  >();
-
-  useEffect(() => {
-    fetch("https://api.github.com/repos/gabehf/koito/releases/latest")
-      .then((r) => r.json())
-      .then((r) => setLatestVersionInfo(r))
-      .catch((err) => console.log(err));
-  }, []);
+  const { update, currentVersion } = useAppContext();
 
   return (
     <div>
@@ -31,24 +14,27 @@ export default function About() {
             alt="koito logo"
             style={{ width: 70 }}
           />
-          <h5 className="text-6xl font-semibold">Koito</h5>
+          <h5 className="text-6xl font-semibold">Koito JR</h5>
         </div>
         <div className="px-2 py-1 rounded-sm bg-secondary">
-          Koito {currentVersion}
+          Koito JR {currentVersion}
         </div>
-        {updateAvailable && latestVersionInfo && (
+        {update && (
           <Link
             className="text-(--color-info) text-sm mt-1 hover:cursor-pointer"
-            to={latestVersionInfo.html_url}
+            to={update.url}
             target="_blank"
+            rel="noreferrer"
           >
             <span className="inline-flex items-center gap-1">
-              🛈 Update available - click to view release
+              Update available ({update.version})
               <ExternalLink size={14} />
             </span>
           </Link>
         )}
-        {!latestVersionInfo && <div>Loading...</div>}
+        <Link to="https://github.com/gabehf/Koito" target="_blank" rel="noreferrer" className="text-sm">
+          Upstream Koito
+        </Link>
       </div>
     </div>
   );

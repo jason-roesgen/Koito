@@ -1,0 +1,93 @@
+.wrapped-stage[data-theme="achievement-timeline"] {
+  --wrapped-base: #23180f;
+  --wrapped-halo: #734629;
+  --wrapped-glow: #593237;
+  --wrapped-accent: #ffda96;
+}
+.wrapped-stage[data-theme="achievement-collectible"] {
+  --wrapped-base: #1b1629;
+  --wrapped-halo: #504354;
+  --wrapped-glow: #523552;
+  --wrapped-accent: #ffe8bb;
+}
+.wrapped-stage[data-theme="award-progress"] {
+  --wrapped-base: #12232b;
+  --wrapped-halo: #184954;
+  --wrapped-glow: #26426c;
+  --wrapped-accent: #9ef5f0;
+}
+.wrapped-achievement-timeline, .wrapped-achievement-collection {
+  display: grid;
+  gap: 1rem;
+}
+.wrapped-achievement-grid {
+  display: grid;
+  gap: 1rem 1.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+}
+.wrapped-achievement-grid .wrapped-caption { grid-column: 1 / -1; }
+.wrapped-achievement-months {
+  display: grid;
+  gap: .35rem;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.wrapped-achievement-months button {
+  display: flex;
+  flex-direction: column;
+  justify-content: end;
+  align-items: center;
+  gap: .35rem;
+  height: 5rem;
+  padding: .2rem 0;
+  border: 1px solid #ffffff30;
+  border-radius: .35rem;
+  font-size: .8rem;
+}
+.wrapped-achievement-months button[aria-pressed="true"] {
+  border-color: var(--wrapped-accent);
+  background: #ffffff18;
+}
+.wrapped-achievement-bar {
+  width: 45%;
+  height: var(--award-height);
+  max-height: 3rem;
+  min-height: 2px;
+  background: var(--wrapped-accent);
+  border-radius: .3rem;
+  opacity: .55;
+  transform-origin: bottom;
+}
+.wrapped-achievement-months button[aria-pressed="true"] .wrapped-achievement-bar {
+  opacity: 1;
+  animation: wrapped-award-grow .35s ease-out both;
+}
+.wrapped-achievement-card {
+  --metal: #f5cc79;
+  display: grid;
+  align-items: center;
+  gap: 1.4rem;
+  justify-self: center;
+  width: min(100%, 42rem);
+  min-width: 0;
+  padding: clamp(1rem, 4vw, 2.6rem);
+  border: 1px solid var(--metal);
+  border-radius: 1rem;
+  background: linear-gradient(132deg, #181722f2 18%, color-mix(in srgb, var(--metal) 29%, #161423) 51%, #171624 78%);
+  box-shadow: inset 0 0 2rem color-mix(in srgb, var(--metal) 26%, transparent);
+  animation: wrapped-collectible-reveal .38s ease-out both;
+}
+.wrapped-achievement-card[data-tier="platinum"] { --metal: #dcd8f6; }
+.wrapped-achievement-card[data-tier="diamond"] { --metal: #a3f9ef; }
+.wrapped-achievement-card img, .wrapped-achievement-card svg { width: min(100%, 13rem); aspect-ratio: 1; border-radius: .55rem; object-fit: cover; }
+.wrapped-achievement-card h3 { font-size: clamp(1.3rem, 4vw, 2.5rem); line-height: 1.12; margin: .35rem 0; }
+.wrapped-achievement-card strong { color: var(--metal); }
+.wrapped-achievement-card p { max-width: 36ch; }
+@media (min-width: 48rem) {
+  .wrapped-achievement-months { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .wrapped-achievement-card { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+}
+@keyframes wrapped-award-grow { from { transform: scaleY(.2); } to { transform: scaleY(1); } }
+@keyframes wrapped-collectible-reveal { from { opacity: .65; transform: rotateY(-12deg); } to { opacity: 1; transform: rotateY(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .wrapped-achievement-card, .wrapped-achievement-months button[aria-pressed="true"] .wrapped-achievement-bar { animation: none; }
+}

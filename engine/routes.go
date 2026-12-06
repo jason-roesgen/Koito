@@ -25,6 +25,7 @@ func bindRoutes(
 	ready *atomic.Bool,
 	db db.DB,
 	mbz mbz.MusicBrainzCaller,
+	version string,
 ) {
 	if !(len(cfg.AllowedOrigins()) == 0) && !(cfg.AllowedOrigins()[0] == "") {
 		r.Use(cors.Handler(cors.Options{
@@ -60,6 +61,7 @@ func bindRoutes(
 			r.Get("/album/{id}/artists", handlers.GetArtistsForAlbumHandler(db)) // done
 			r.Get("/album/{id}/aliases", handlers.GetAlbumAliasesHandler(db))    // done
 			r.Get("/album/{id}/interest", handlers.GetAlbumInterestHandler(db))  // done
+			r.Get("/album/{id}/score", handlers.GetAlbumScoreHandler(db))
 
 			r.Get("/track/{id}", handlers.GetTrackHandler(db))                   // done
 			r.Get("/track/{id}/artists", handlers.GetArtistsForTrackHandler(db)) // done
@@ -74,8 +76,11 @@ func bindRoutes(
 			r.Get("/listen-activity", handlers.GetListenActivityHandler(db))
 			r.Get("/listening-by-hour", handlers.GetHourlyListeningHandler(db))
 			r.Get("/hall-of-fame", handlers.GetHallOfFameHandler(db))
+			r.Get("/hall-of-fame/history", handlers.GetAchievementHistoryHandler(db))
 			r.Get("/repeat-sessions", handlers.GetRepeatSessionsHandler(db))
 			r.Get("/daily-loops", handlers.GetDailyLoopsHandler(db))
+			r.Get("/musical-profile", handlers.GetMusicalProfileHandler(db))
+			r.Get("/wrapped", handlers.GetWrappedHandler(db))
 			r.Get("/milestones", handlers.GetCertificationsHandler(db, "milestones"))
 			r.Get("/track/{id}/certifications", handlers.GetCertificationsHandler(db, "track"))
 			r.Get("/artist/{id}/certifications", handlers.GetCertificationsHandler(db, "artist"))
@@ -109,6 +114,10 @@ func bindRoutes(
 
 		r.Group(func(r chi.Router) {
 			r.Use(middleware.Authenticate(db, middleware.AuthModeSessionCookie))
+			handlers.NavidromeMetadataRoutes(r, db)
+			r.Get("/wrapped/soundtrack", handlers.WrappedSoundtrackStatus())
+			r.Get("/wrapped/soundtrack/{id}", handlers.WrappedSoundtrack(db))
+			handlers.WrappedArchiveRoutes(r, db, version)
 
 			r.Delete("/artist/{id}", handlers.DeleteArtistHandler(db))
 			r.Delete("/artist/{id}/aliases", handlers.DeleteArtistAliasHandler(db))
