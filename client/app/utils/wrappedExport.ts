@@ -1,7 +1,7 @@
 import { measure, profileNumber, profileShare, type ProfileSection } from "api/musicalProfile";
 import { profileChapterSelection, profileWorldKeys, type ProfileChapter } from "../components/wrapped/MusicalWorld";
 import { identityMonth, identityPercent, identityValue, type IdentityPattern } from "../components/wrapped/Identity";
-import { durationLabel } from "../components/wrapped/Highlights";
+import { durationLabel, listeningMinutesLabel } from "../components/wrapped/Highlights";
 import { certificationLabel, type CertificationMetric } from "api/certifications";
 import type { WrappedRanking, WrappedYear } from "api/wrapped";
 import { albumScoreLabel } from "api/albumScore";
@@ -116,7 +116,8 @@ export function wrappedScene(report: WrappedYear, chapter: ExportChapter, storie
     label: `#${index + 1}  ${item.name}`, value: report.rank_by === "time" ? duration(item.estimated_seconds) : plays(item.plays), image: item.image,
   }));
   const counts: Line[] = [
-    { label: "Recorded plays", value: number(totals.plays) }, { label: "Estimated listening", value: duration(totals.estimated_seconds) },
+    { label: "Recorded plays", value: number(totals.plays) },
+    { label: "Estimated listening", value: totals.plays_with_known_duration ? listeningMinutesLabel(totals.estimated_seconds) : "Unavailable" },
     { label: "Active days", value: number(totals.active_days) }, { label: "Unique songs", value: number(totals.unique_tracks) },
     { label: "Unique artists", value: number(totals.unique_artists) }, { label: "Unique albums", value: number(totals.unique_albums) },
   ];

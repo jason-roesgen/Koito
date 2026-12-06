@@ -4,7 +4,7 @@ import { Form, Link, useLoaderData, useNavigation, useSearchParams, type LoaderF
 import type { WrappedRanking, WrappedYear } from "api/wrapped";
 import { albumScoreLabel, type WrappedAlbumScores } from "api/albumScore";
 import { AlbumScoreBreakdown } from "../components/AlbumScore";
-import { AwardHighlights, durationLabel, EvolutionHighlights } from "../components/wrapped/Highlights";
+import { AwardHighlights, durationLabel, EvolutionHighlights, listeningMinutesLabel } from "../components/wrapped/Highlights";
 import { ChartRace } from "../components/wrapped/ChartRace";
 import { BookendSongs, SongReveal } from "../components/wrapped/SongReveal";
 import { wrappedSongStories } from "../utils/wrappedStories";
@@ -146,7 +146,7 @@ export function createWrappedChapters(data: WrappedYear, stories: ReturnType<typ
     slides.push({ theme: "totals", name: "Totals", title: "Time well played", content: (
       <>
         <div className="wrapped-total-hero">
-          <strong>{totals.plays_with_known_duration ? <Count value={totals.estimated_seconds} format={durationLabel} /> : "Unavailable"}</strong>
+          <strong>{totals.plays_with_known_duration ? <Count value={totals.estimated_seconds} format={listeningMinutesLabel} /> : "Unavailable"}</strong>
           <p>Estimated listening time</p>
         </div>
         <dl className="wrapped-totals">

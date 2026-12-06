@@ -14,6 +14,10 @@ export function durationLabel(seconds: number) {
   return hours ? `${hours.toLocaleString()}h ${minutes}m` : minutes ? `${minutes}m` : `${seconds}s`;
 }
 
+export function listeningMinutesLabel(seconds: number) {
+  return `${Math.floor(seconds / 60).toLocaleString()} min`;
+}
+
 function speedLabel(seconds: number) {
   const days = Math.floor(seconds / 86400);
   return days ? `${days.toLocaleString()}d ${Math.floor(seconds / 3600) % 24}h` : durationLabel(seconds);
