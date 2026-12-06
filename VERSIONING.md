@@ -44,7 +44,9 @@ The published baseline is [v0.4.0](https://github.com/jason-roesgen/Koito/releas
 
 For a supported upgrade, specify source versions, migrations and defaults. Back up the database and relevant configuration and local assets. Use a consistent SQLite snapshot with WAL handled correctly. Rehearse on a disposable copy, check listening counts, IDs, timestamps, auth, imports and exports, and document recovery before publishing. The conservative rollback is the prior image digest with its compatible backup. Restoring that backup can omit writes after the upgrade, so preserve the newer database and plan reconciliation. Treat a tested, explicitly documented Down migration as a separate option and disclose what it discards.
 
-For v0.5.0, run the disposable rehearsal against both migrations and smoke-test the exact release image on native ARM64. Live Navidrome interoperability and Pi workload measurements require separate validation.
+The disposable v0.5.0 migration rehearsal and AMD64 Navidrome interoperability checks passed. Smoke-test the exact release image on native ARM64 and measure workloads on Pi-class hardware before making production performance claims. [Release candidate testing](docs/src/content/docs/guides/release-candidate-testing.md)
+
+An RC may be published after candidate CI passes so it can be pulled by digest for isolated Pi testing. Successful Pi validation is required before publishing the final production release. If the tested code changes, publish and validate a new RC version.
 
 The [ARM64 publishing workflow](.github/workflows/publish-ghcr-arm64.yml) is manual on this fork's `main`. Create the Git tag at the exact `main` commit the run will build, then supply that tag at dispatch. A valid `v0.5.0-rc.1` becomes image tag `jr-v0.5.0-rc.1`, with `v0.5.0-rc.1` as the application and OCI version. Stable tags keep the same `jr-v` prefix. Build metadata is rejected because `+` cannot appear in a Docker tag. The complete image tag is capped at 128 ASCII characters.
 

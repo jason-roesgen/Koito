@@ -47,6 +47,8 @@ Check startup, sign in using the existing credentials, verify your listening cou
 
 The disposable AMD64 rehearsal upgraded 1,202 synthetic listens from the released v0.4.0 binary to the v0.5.0 development build. It checked catalog relationships, users, password, an existing session, API key, configuration, certifications and rankings. Both versions imported the other's general JSON v1 export. Restoring the backup recovered the pre-upgrade data and login. The older binary also read history from a separate migrated clone in this test. Use backup-based rollback, since that probe does not establish write safety or preservation of newer features under the older binary.
 
+The [release candidate testing guide](/guides/release-candidate-testing/) covers the isolated Pi 4 Docker rehearsal, live Navidrome results and desktop latency measurements.
+
 To reproduce, build the v0.4.0 `cmd/api` binary from `f0fddb5` and the candidate binary from the source under review, then run the following from the repository root. The script creates its own loopback installations and SQLite data.
 
 ```sh

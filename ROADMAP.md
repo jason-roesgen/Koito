@@ -53,17 +53,18 @@ Koito Wrapped is the next major focus, with a target of 31 December 2026. The [W
 
 The separate Wrapped project can use the annual contract independently of the Koito slides. Existing Rewind and its summary engine remain available. [Annual contract](internal/db/wrapped.go) · [Rewind](client/app/routes/RewindPage.tsx)
 
-### Release engineering before v0.5.0 publication
+### Release gates for v0.5.0
 
 - [x] Accept SemVer prereleases in the manual GHCR workflow and bind each build to its Git tag and selected main commit.
 - [x] Serialize image publication and block reused or unverifiable GHCR tags in the release workflow.
 - [x] Compare the installed version with the fork's stable GitHub release using SemVer precedence.
 - [x] Add compatibility tests for general JSON v1, annual Wrapped JSON v1 and archive v1.
 - [x] Rehearse v0.4.0 to v0.5.0 upgrade and backup-based rollback with disposable SQLite data on AMD64.
-- [ ] Run native ARM64 image CI against the exact release candidate source. Confirm authenticated GHCR tag checks, publish only after smoke testing, and retain source and digest evidence.
-- [ ] Validate metadata sync and soundtrack against a disposable Navidrome instance. Measure Wrapped and export workloads on Pi-class hardware before claiming production performance.
+- [ ] Pass native ARM64 build and smoke CI on the candidate. After review and merge, verify the exact tagged commit on native ARM64 before manually publishing `v0.5.0-rc.1`. Retain source and digest evidence.
+- [x] Validate metadata sync and soundtrack against disposable Navidrome on AMD64. Benchmark 9,000 library tracks and 260,000 listens on desktop.
+- [ ] Use the published RC digest for the isolated Pi 4 rehearsal. Successful Pi validation is required before the final production release. If candidate code changes, validate a new RC. Measure Wrapped and export workloads on Pi-class hardware before claiming production performance.
 
-[Compatibility policy](VERSIONING.md) · [Upgrade and rollback](docs/src/content/docs/guides/installation.md#upgrade-from-koito-jr-v040-to-v050)
+[Compatibility policy](VERSIONING.md) · [Upgrade and rollback](docs/src/content/docs/guides/installation.md#upgrade-from-koito-jr-v040-to-v050) · [Integration evidence and Pi rehearsal](docs/src/content/docs/guides/release-candidate-testing.md)
 
 ## v0.6.0 — Listening Sources
 
