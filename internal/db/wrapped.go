@@ -83,6 +83,7 @@ type WrappedAwards struct {
 type WrappedYear struct {
 	Identity         WrappedIdentity              `json:"musical_identity"`
 	Profile          *MusicalProfile              `json:"musical_profile,omitempty"`
+	AlbumScores      *WrappedAlbumScores          `json:"album_scores,omitempty"`
 	Memories         WrappedMemories              `json:"memories"`
 	HistoricalCharts WrappedCharts                `json:"historical_charts"`
 	Bookends         WrappedBookends              `json:"bookends"`

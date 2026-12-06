@@ -8,6 +8,7 @@ import type { Plugin } from "vite";
 import type { DailyLoop, DailyLoopPage, RepeatSession, RepeatSessionPage } from "./api/repeatSessions";
 import type { Album, Artist, Track, ImageList } from "./api/api";
 import type { WrappedYear, WrappedRanking, WrappedAwards } from "./api/wrapped";
+import type { WrappedAlbumScores } from "./api/albumScore";
 import type { Certification, CertificationMetric, TrackCertifications, MilestoneHistory } from "./api/certifications";
 import { minuteMilestones, playMilestones } from "./app/utils/milestones";
 
@@ -265,6 +266,26 @@ export function demoDataPlugin(): Plugin {
     }
     return { months, fastest, representative };
   }
+  function demoAlbumScores(rows: Listen[]): WrappedAlbumScores["top"] {
+    const counts = new Map<number, number>();
+    for (const { track } of rows) counts.set(track.id, (counts.get(track.id) ?? 0) + 1);
+    // The last fictional album has no verified edition. The first two editions include unheard tracks.
+    return albums.slice(0, -1).flatMap(album => {
+      const editionTracks = album.id <= 2 ? 8 : 6;
+      const played = tracks.filter(track => track.album_id === album.id)
+        .map(track => counts.get(track.id) ?? 0).filter(count => count > 0);
+      if (!played.length) return [];
+      const plays = played.reduce((sum, count) => sum + count, 0);
+      const squares = played.reduce((sum, count) => sum + count * count, 0);
+      const frequency = Math.min(1, plays / (3 * editionTracks));
+      const coverage = played.length / editionTracks;
+      const balance = Math.min(coverage, plays * plays / (squares * editionTracks));
+      return [{ album_id: album.id, name: album.title, image: album.image.large, methodology: "album_score" as const,
+        revision: 1, score: Math.round(10 * (35 * frequency + 40 * coverage + 25 * balance)) / 10,
+        plays, edition_tracks: editionTracks, played_tracks: played.length, frequency, coverage, balance }];
+    }).sort((a, b) => b.score - a.score || b.plays - a.plays || a.album_id - b.album_id);
+  }
+
   function wrapped(params: URLSearchParams): WrappedYear | null {
     let timezone = params.get("tz") || "UTC";
     let yearFormat: Intl.DateTimeFormat;
@@ -343,6 +364,7 @@ export function demoDataPlugin(): Plugin {
       rows: history, tracks, artists, albums, year, start, end, asOf: now, localDates: dateFormat,
       rankBy: byTime ? "time" : "plays", duration, topTracks, topArtists,
     });
+    const albumScores = demoAlbumScores(rows);
     return {
       schema_version: 1, dataset: "synthetic", history_coverage: "unknown", duration_basis: "catalog_duration_estimate",
       rank_by: byTime ? "time" : "plays",
@@ -357,6 +379,7 @@ export function demoDataPlugin(): Plugin {
         unique_albums: new Set(rows.map(row => row.track.album_id)).size,
       },
       top_tracks: topTracks, top_artists: topArtists, top_albums: top("albums"),
+      album_scores: albumScores.length ? { eligible_albums: albumScores.length, top: albumScores.slice(0, 5) } : undefined,
       historical_charts: charts, bookends, song_details: songDetails,
       memories,
       musical_profile: buildDemoProfile(rows,new URLSearchParams({range:"year",year:String(year),tz:timezone,rank_by:rankBy}),duration,now) ?? undefined,
@@ -458,6 +481,12 @@ export function demoDataPlugin(): Plugin {
         if (path === "wrapped") {
           const report = wrapped(p);
           return report ? send(report) : send({ error: "invalid calendar year or ranking metric" }, 400);
+        }
+        const albumScoreID = /^album\/([0-9]+)\/score$/.exec(path);
+        if (albumScoreID) {
+          const id = Number(albumScoreID[1]);
+          if (!albums.some(album => album.id === id)) return send({ error: "Album not found" }, 404);
+          return send(demoAlbumScores(history).find(score => score.album_id === id) ?? null);
         }
         if (path === "daily-loops") {
           const minimum = 50;

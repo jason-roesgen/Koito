@@ -50,6 +50,10 @@ func (s *Sqlite) GetWrappedYear(ctx context.Context, period db.WrappedPeriod, ra
 		if err != nil {
 			return nil, err
 		}
+		report.AlbumScores, err = loadWrappedAlbumScores(ctx, tx, period.MetadataSource, tracks, albums)
+		if err != nil {
+			return nil, err
+		}
 	}
 	artists := aggregateWrappedArtists(tracks, credits)
 	report.Totals.UniqueTracks, report.Totals.UniqueArtists, report.Totals.UniqueAlbums = len(tracks), len(artists), len(albums)

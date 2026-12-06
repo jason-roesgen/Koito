@@ -4,6 +4,7 @@ import { identityMonth, identityPercent, identityValue, type IdentityPattern } f
 import { durationLabel } from "../components/wrapped/Highlights";
 import { certificationLabel, type CertificationMetric } from "api/certifications";
 import type { WrappedRanking, WrappedYear } from "api/wrapped";
+import { albumScoreLabel } from "api/albumScore";
 import type { WrappedArtistCard } from "api/wrappedMemories";
 import type { SongStory } from "./wrappedStories";
 
@@ -91,6 +92,13 @@ export function wrappedScene(report: WrappedYear, chapter: ExportChapter, storie
       monthly: months && [{ label: report.rank_by === "time" ? "Monthly estimated listening" : "Monthly plays",
         values: months.map(month => report.rank_by === "time" ? month.estimated_seconds : month.plays) }],
       note: story?.evidence, lines: [{ label: "Recorded plays", value: number(track.plays) }, { label: "Estimated listening", value: duration(track.estimated_seconds) }] };
+  }
+  if (chapter.theme === "album-score" && report.album_scores?.top.length) {
+    const { top, eligible_albums } = report.album_scores;
+    return { ...scene, artwork: top[0].image,
+      lines: top.map(item => ({ label: item.name, value: albumScoreLabel(item.score), image: item.image })),
+      note: `${number(eligible_albums)} of ${number(totals.unique_albums)} listened albums scored · Methodology revision ${top[0].revision}`,
+    };
   }
   if (chapter.theme.startsWith("profile-") && report.musical_profile) {
     const profile = report.musical_profile;

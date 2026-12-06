@@ -22,7 +22,7 @@ I want a musical year-in-review that feels like an experience and shows me what 
 
 - **Implemented locally:** Top five songs, artists and albums by plays or estimated listening time. Songs count down individually from #5 to #1 (or from the lowest available rank), then appear together. The reveals use cover art and individually selected facts.
 - **Planned:** Individual artist reveals, artwork collages, artist and album detail distributions, and album completion. Separate albums, EPs and singles when release data supports it.
-- **Planned:** A transparent Koito Album Score based on listening frequency, track coverage and distribution of plays across tracks. Publish the formula and handle unknown track lists before comparing scores.
+- **Implemented locally:** Album Score uses listening frequency, track coverage and distribution of plays across tracks. Album pages show all-time scores and Wrapped shows the annual top five. [Methodology](#album-score)
 - **Inspiration:** Spotify Wrapped, stats.fm, Last.fm Album Quilt and ListenBrainz.
 
 ### Listening Evolution
@@ -104,6 +104,7 @@ The [versioning policy](VERSIONING.md#methodologies-and-roadmap-compatibility) d
 | Plays and active days | Stored listens in the window and distinct local calendar dates with at least one listen. Existing instance visibility rules apply. |
 | Estimated listening | Sum of positive catalog track durations, once per recorded play. `plays_with_known_duration` shows coverage. Missing durations contribute zero and are omitted from time rankings. |
 | Unique counts and rankings | Distinct Koito track, release and credited artist IDs. Each credited artist gets the full play in artist rankings. Total plays count the event once. Tied ranks sort by entity ID for a stable top five. |
+| Album Score | Optional `album_scores` contains `eligible_albums` and up to five `top` entries with Koito album IDs, names, artwork and score components. It uses the same annual window regardless of `rank_by`. The field is omitted if no albums can be scored. [Methodology](#album-score) |
 | Listening Evolution | The recap detects runs using only listens inside its annual window. A run crossing New Year can appear as separate pieces if each qualifies for three consecutive plays. Daily Loops require 50 plays of one track on the same local date by one listener. Both use the standalone detection rules within that window. |
 | Certification events | Count every threshold crossing in its local calendar month for each metric and tier, including upgrades. Fastest awards rank one result per track and tier if its first crossing of that tier occurred in the selected year. Speed starts at the first stored listen, including earlier years. Ties use track ID. Time awards use current catalog duration, so later metadata or history corrections can change historical results. |
 | Historical charts | `historical_charts` contains monthly and weekly top-ten frames for songs and artists and deduplicated name and artwork catalogs keyed by ID. Period dates are local, with an exclusive end date. Weekly frames start on Monday and clip at the selected year boundaries. Current-year charts stop at the current period and flag it as partial, including its standings through `as_of`. Both rankings use the selected metric, break ties by lower entity ID, and credit every artist on a track. |
@@ -125,6 +126,22 @@ The [versioning policy](VERSIONING.md#methodologies-and-roadmap-compatibility) d
 | Sources and artwork | `dataset` distinguishes recorded from synthetic history. Artwork paths are Koito references. A consumer of the JSON resolves relative artwork against its Koito instance or supplies its own assets. |
 
 The [annual contract](internal/db/wrapped.go) and [SQLite reader](internal/db/sqlite/wrapped.go) use one read transaction. Totals, chart buckets, bookends and identity activity share the annual scan. Identity adds occupied track/day and track/daypart buckets, and reuses the repeat-session observer and the existing shared historical pass for first recorded encounters. The archive, memories, artist cards and annual award crossings also use that pass, ordered by track with the existing track/timestamp index. Identity loads names and artwork for the published results in batches. The report includes `musical_identity.track_catalog` and `artist_catalog` so clients can resolve those IDs. Slides use the returned report. Large archives can increase request time and memory use, and Pi 4 performance remains to be measured. The additive JSON fields retain schema version 1 and require no database migration.
+
+## Album Score
+
+Methodology `album_score`, revision **1**, reports engagement with a verified album edition on a 0–100 scale. Existing plays, estimated listening time and album ranks keep their original meanings.
+
+| Component | Weight | Calculation |
+|---|---:|---|
+| Frequency | 35% | Recorded plays divided by three times the edition track count, capped at 1. |
+| Coverage | 40% | Distinct edition tracks played divided by the edition track count. |
+| Balance | 25% | Effective tracks divided by the edition track count. Effective tracks is total plays squared divided by the sum of squared per-track play counts. It reaches the edition size when every track has the same play count. |
+
+Add the weighted components and round the score to the nearest tenth. For example, a four-track edition with three plays per track scores 100. The same 12 plays concentrated on one track score 51.3. Equal annual scores sort by more recorded plays, then lower Koito album ID.
+
+Eligibility requires at least one play and a complete tracklist from the active Navidrome metadata source. The edition includes tracks with no recorded plays. Every played Koito track for that album must map to a distinct member of the same edition. Conflicting edition links, editions shared across Koito album IDs and incomplete or ambiguous tracklists leave the album unscored. Unknown track duration still receives play credit. A valid single-track edition can receive a score.
+
+`GET /apis/web/v1/album/{id}/score` returns the all-time score through the request time under the standard web login gate. An existing unscored album returns JSON `null`. A scored response includes `methodology`, `revision`, `score`, `plays`, `edition_tracks`, `played_tracks`, and the three components as fractions from 0 to 1. Wrapped reuses its annual play counts and reads local metadata in the same SQLite transaction. No new database migration or live Navidrome call is required. Corrections to recorded listens or synchronized edition metadata can change live scores. Future saved recaps should preserve the results, revision and metadata snapshot that produced them.
 
 ## Musical Profile
 
@@ -152,7 +169,7 @@ Recording matching prefers a unique compatible MusicBrainz recording ID. Otherwi
 
 Coverage reports library outcomes and usable field coverage across the entire Koito catalog, weighted by its recorded plays and by estimated listening seconds. The time denominator uses Koito's stored positive durations. Missing duration contributes zero estimated seconds. Missing-field totals among matched tracks and examples of unmatched and ambiguous records are also available. Placeholder tags such as “unknown”, “other” and “uncategorized” are marked generic. A track counts as covered when it has a usable tag alongside a placeholder. Dates retain the year, month or day precision supplied by Navidrome. Missing or invalid values stay missing.
 
-Migration 003 adds three SQLite tables for source/report observations, album editions and track metadata links. Existing catalog fields and listens are preserved. Automatic upgrade from version 2 and explicit downgrade of disposable databases were tested. Downgrading removes the enrichment tables and saved reports. Snapshot timestamps mark the last successful observation, and row timestamps mark when the stored metadata last changed. The sync reads Navidrome metadata only. It does not stream audio, send scrobbles or write to the library. Live library coverage, Pi 4 performance and actual Navidrome version compatibility remain unverified. Musical Profile and Wrapped use this enrichment. Album Score remains planned.
+Migration 003 adds three SQLite tables for source/report observations, album editions and track metadata links. Existing catalog fields and listens are preserved. Automatic upgrade from version 2 and explicit downgrade of disposable databases were tested. Downgrading removes the enrichment tables and saved reports. Snapshot timestamps mark the last successful observation, and row timestamps mark when the stored metadata last changed. The sync reads Navidrome metadata only. It does not stream audio, send scrobbles or write to the library. Live library coverage, Pi 4 performance and actual Navidrome version compatibility remain unverified. Musical Profile, Album Score and Wrapped use this enrichment.
 
 The local AMD64 benchmark averaged about 351 ms per preview and apply across three iterations with 9,000 synthetic tracks, 900 editions and 9,000 recorded plays. It made 42 loopback mock requests per preview. The entire test process peaked at about 92 MiB RSS, including the mock server, fixtures and SQLite. That figure does not isolate Koito memory or predict Pi performance for a larger listening history.
 

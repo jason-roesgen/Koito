@@ -47,8 +47,17 @@ Koito Wrapped is the next major focus, with a target of 31 December 2026. The [W
 | Interactive artist collectibles | **Implemented locally in Wrapped** | Top-five cards with artwork, annual stats, and lifetime highlights through the selected recap cutoff. Swipe, keyboard control, reduced motion and award finishes are included. |
 | Optional Navidrome soundtrack | **Implemented locally in Wrapped** | Session-only streaming through a server-side recording match, with explicit play, contextual track selection, volume, mute and fades. Live interoperability remains to be verified on a disposable Navidrome instance. [Navidrome Subsonic API](https://navidrome.org/docs/developers/subsonic-api/) |
 | Static Wrapped exports | **Implemented locally** | Browser-rendered portrait, landscape and square PNGs, artist card faces, summary compositions and a collection ZIP. Saved recap versions remain planned. |
+| Album Score | **Implemented locally** | An independent, revisioned score for verified album editions. Uses recorded plays, track coverage and play balance. Available on album pages and in Wrapped. [Methodology](WRAPPED.md#album-score) |
 
 The separate Wrapped project can use the annual contract independently of the Koito slides. Existing Rewind and its summary engine remain available. [Annual contract](internal/db/wrapped.go) · [Rewind](client/app/routes/RewindPage.tsx)
+
+### Release engineering before v0.5.0 publication
+
+- [ ] Support SemVer pre-release versions in the manual GHCR workflow.
+- [ ] Prevent overwrites of published release tags.
+- [ ] Make update checking fork-specific and compare versions using SemVer precedence.
+- [ ] Automate compatibility tests for the general JSON export and the annual Wrapped JSON export.
+- [ ] Rehearse v0.4.0 to v0.5.0 upgrade and backup-based rollback with a disposable database.
 
 ## v0.6.0 — Listening Sources
 
@@ -102,7 +111,7 @@ Treat multi-value tags as lists. For share charts, divide each listen's weight a
 
 **Implemented locally.** The admin Metadata tab inventories the visible Navidrome library, previews conservative matches and field coverage, and applies the reviewed snapshot on request. Koito keeps source IDs, metadata and refresh timestamps separate from existing tracks and listens. [Setup and matching rules](WRAPPED.md#navidrome-metadata-foundation)
 
-**Next:** Verify field coverage and runtime cost on a representative staging library. Musical Profile and Wrapped now read the saved metadata. Album Score is the next implementation increment. Manual match overrides and queued refresh remain follow-ups.
+**Next:** Verify field coverage and runtime cost on a representative staging library. Musical Profile, Album Score and Wrapped now read the saved metadata. Manual match overrides and queued refresh remain follow-ups.
 
 ## Proposed v1.0.0 readiness
 

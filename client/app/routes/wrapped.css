@@ -243,6 +243,7 @@
 .wrapped-stage[data-theme="track"] { --wrapped-base: #221229; --wrapped-halo: #66324d; --wrapped-glow: #472347; --wrapped-accent: #ffbce1; }
 .wrapped-stage[data-theme="artist"] { --wrapped-base: #151a35; --wrapped-halo: #334b84; --wrapped-glow: #352b62; --wrapped-accent: #b7d8ff; }
 .wrapped-stage[data-theme="album"] { --wrapped-base: #2a1b13; --wrapped-halo: #654025; --wrapped-glow: #502b28; --wrapped-accent: #ffd6a2; }
+.wrapped-stage[data-theme="album-score"] { --wrapped-base: #1d251c; --wrapped-halo: #3a5b38; --wrapped-glow: #50512a; --wrapped-accent: #dbefa8; }
 .wrapped-stage[data-theme="evolution"] { --wrapped-base: #121b2c; --wrapped-halo: #28495d; --wrapped-glow: #2e2f5c; --wrapped-accent: #a4edf2; }
 .wrapped-stage[data-theme="awards"] { --wrapped-base: #28182d; --wrapped-halo: #634146; --wrapped-glow: #452c55; --wrapped-accent: #ffdb91; }
 .wrapped-stage[data-theme="speed"] { --wrapped-base: #1d2225; --wrapped-halo: #405757; --wrapped-glow: #302d4d; --wrapped-accent: #99f0d7; }

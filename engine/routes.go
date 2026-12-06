@@ -60,6 +60,7 @@ func bindRoutes(
 			r.Get("/album/{id}/artists", handlers.GetArtistsForAlbumHandler(db)) // done
 			r.Get("/album/{id}/aliases", handlers.GetAlbumAliasesHandler(db))    // done
 			r.Get("/album/{id}/interest", handlers.GetAlbumInterestHandler(db))  // done
+			r.Get("/album/{id}/score", handlers.GetAlbumScoreHandler(db))
 
 			r.Get("/track/{id}", handlers.GetTrackHandler(db))                   // done
 			r.Get("/track/{id}/artists", handlers.GetArtistsForTrackHandler(db)) // done

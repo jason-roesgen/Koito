@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { ArrowDownToLine, ArrowLeft, ArrowRight, Maximize, Minimize, Music } from "lucide-react";
 import { Form, Link, useLoaderData, useNavigation, type LoaderFunctionArgs } from "react-router";
 import type { WrappedRanking, WrappedYear } from "api/wrapped";
+import { albumScoreLabel, type WrappedAlbumScores } from "api/albumScore";
+import { AlbumScoreBreakdown } from "../components/AlbumScore";
 import { AwardHighlights, durationLabel, EvolutionHighlights } from "../components/wrapped/Highlights";
 import { ChartRace } from "../components/wrapped/ChartRace";
 import { BookendSongs, SongReveal } from "../components/wrapped/SongReveal";
@@ -70,7 +72,7 @@ function Count({ value, format = formatNumber }: { value: number; format?: (valu
   return <><span className="wrapped-sr-only">{format(value)}</span><span aria-hidden="true" ref={visual}>{format(value)}</span></>;
 }
 
-function Art({ item }: { item: WrappedRanking }) {
+function Art({ item }: { item: Pick<WrappedRanking, "image"> }) {
   return item.image ? <img src={item.image} alt="" className="wrapped-art" /> :
     <div className="wrapped-art wrapped-art-empty" aria-hidden="true"><Music /></div>;
 }
@@ -101,6 +103,29 @@ function RankingSlide({ items, kind, byTime }: {
         </ol>
       )}
     </div>
+  );
+}
+
+function AlbumScoresSlide({ scores, listened }: { scores: WrappedAlbumScores; listened: number }) {
+  const [first, ...rest] = scores.top;
+  return (
+    <>
+      <div className="wrapped-rankings">
+        <div className="wrapped-leader">
+          <Art item={first} />
+          <div className="wrapped-leader-copy">
+            <Link to={`/album/${first.album_id}`} className="wrapped-leader-name">{first.name}</Link>
+            <p className="text-xl font-bold">{albumScoreLabel(first.score)}</p>
+            <AlbumScoreBreakdown score={first} />
+          </div>
+        </div>
+        {rest.length > 0 && <ol start={2} className="wrapped-ranking-list">
+          {rest.map(item => <li key={item.album_id}><Link to={`/album/${item.album_id}`}>{item.name}</Link>
+            <span>{albumScoreLabel(item.score)}</span></li>)}
+        </ol>}
+      </div>
+      <p className="wrapped-caption">{formatNumber(scores.eligible_albums)} of {formatNumber(listened)} listened albums scored · Methodology revision {first.revision}</p>
+    </>
   );
 }
 
@@ -182,6 +207,10 @@ function Presentation({ data }: { data: WrappedYear }) {
       ["album", "Albums", data.top_albums],
     ] as const) {
       if (items.length) slides.push({ theme: kind, name, title: `Your top ${name.toLowerCase()}`, content: <RankingSlide items={items} kind={kind} byTime={byTime} /> });
+    }
+    if (data.album_scores?.top.length) {
+      slides.push({ theme: "album-score", name: "Album Score", title: "The albums you explored", content:
+        <AlbumScoresSlide scores={data.album_scores} listened={totals.unique_albums} /> });
     }
     if (data.memories.artist_cards.length) {
       slides.push({ theme: "artist-collection", name: "Artist collection", title: "Your artist collection",
