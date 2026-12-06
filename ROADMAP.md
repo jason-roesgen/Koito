@@ -55,11 +55,15 @@ The separate Wrapped project can use the annual contract independently of the Ko
 
 ### Release engineering before v0.5.0 publication
 
-- [ ] Support SemVer pre-release versions in the manual GHCR workflow.
-- [ ] Prevent overwrites of published release tags.
-- [ ] Make update checking fork-specific and compare versions using SemVer precedence.
-- [ ] Automate compatibility tests for the general JSON export and the annual Wrapped JSON export.
-- [ ] Rehearse v0.4.0 to v0.5.0 upgrade and backup-based rollback with a disposable database.
+- [x] Accept SemVer prereleases in the manual GHCR workflow and bind each build to its Git tag and selected main commit.
+- [x] Serialize image publication and block reused or unverifiable GHCR tags in the release workflow.
+- [x] Compare the installed version with the fork's stable GitHub release using SemVer precedence.
+- [x] Add compatibility tests for general JSON v1, annual Wrapped JSON v1 and archive v1.
+- [x] Rehearse v0.4.0 to v0.5.0 upgrade and backup-based rollback with disposable SQLite data on AMD64.
+- [ ] Run native ARM64 image CI against the exact release candidate source. Confirm authenticated GHCR tag checks, publish only after smoke testing, and retain source and digest evidence.
+- [ ] Validate metadata sync and soundtrack against a disposable Navidrome instance. Measure Wrapped and export workloads on Pi-class hardware before claiming production performance.
+
+[Compatibility policy](VERSIONING.md) · [Upgrade and rollback](docs/src/content/docs/guides/installation.md#upgrade-from-koito-jr-v040-to-v050)
 
 ## v0.6.0 — Listening Sources
 

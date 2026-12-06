@@ -217,6 +217,8 @@ Archive CRUD uses the browser session and checks the edition owner on every read
 
 Additive migration 004 adds `wrapped_editions`. Its down migration drops saved editions and preserves existing listening history and migration 003 metadata. Back up SQLite before upgrade. Keep a pre-upgrade backup for rollback and export important editions separately before downgrading. Edition JSON is portable for inspection, with archive import outside the current scope.
 
+The [export contract tests](internal/db/sqlite/export_contract_test.go) cover the original annual v1 fields and units, optional metadata chapters, and archive v1 schema, cutoff, thresholds and methodology revisions. The [disposable upgrade and restore rehearsal](docs/src/content/docs/guides/installation.md#upgrade-from-koito-jr-v040-to-v050) exercised migrations 003 and 004 and saved an edition after upgrade. Native ARM64 candidate packaging and Pi-class workload measurements remain release checks.
+
 Generation runs one request at a time per server. Each owner can save up to 32 editions or 64 MiB compressed, and each uncompressed snapshot is limited to 32 MiB. SQLite can retain freed pages and WAL space after deletion. The ZIP renders one image at a time, keeps a bounded artwork cache, and retains compressed PNGs until download. Production-sized Pi 4 performance remains unverified. Synthetic editions live in memory and reset when the development server restarts.
 
 ## Listening Sources compatibility

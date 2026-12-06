@@ -1,12 +1,7 @@
 import { getCfg, type User } from "api/api";
 import { createContext, useContext, useEffect, useState } from "react";
-import pkg from "../../package.json";
-import semver from "semver";
 import { useDashboardPreferences } from "~/hooks/useDashboardPreferences";
-
-function isNewerVersion(current: string, latest: string): boolean {
-  return semver.gt(latest, current);
-}
+import { checkKoitoUpdate, type KoitoUpdate } from "~/utils/koitoUpdates";
 
 interface AppContextType {
   dashboard: ReturnType<typeof useDashboardPreferences>;
@@ -16,6 +11,7 @@ interface AppContextType {
   defaultTheme: string;
   currentVersion: string;
   updateAvailable: boolean;
+  update: KoitoUpdate | null;
   firstActivity: Date | undefined;
   setConfigurableHomeActivity: (value: boolean) => void;
   setHomeItems: (value: number) => void;
@@ -49,9 +45,9 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     setUser({ ...user, username: value });
   };
 
-  const currentVersion = import.meta.env.VITE_KOITO_VERSION || pkg.version;
+  const currentVersion = import.meta.env.VITE_KOITO_VERSION || "dev";
 
-  const [updateAvailable, setUpdateAvailable] = useState<boolean>(false);
+  const [update, setUpdate] = useState<KoitoUpdate | null>(null);
   const [firstActivity, setFirstActivity] = useState<Date | undefined>();
 
   useEffect(() => {
@@ -85,13 +81,17 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   }, []);
 
   useEffect(() => {
-    fetch("https://api.github.com/repos/gabehf/koito/releases/latest")
-      .then((r) => r.json())
-      .then((r) => {
-        setUpdateAvailable(isNewerVersion(currentVersion, r.tag_name));
-      })
-      .catch((err) => console.log(err));
-  }, []);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 5000);
+    void checkKoitoUpdate(currentVersion, controller.signal).then((result) => {
+      window.clearTimeout(timeout);
+      if (!controller.signal.aborted) setUpdate(result);
+    });
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [currentVersion]);
 
   // Block rendering the app until config is loaded
   if (user === undefined || defaultTheme === undefined) {
@@ -105,7 +105,8 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     homeItems,
     defaultTheme,
     currentVersion,
-    updateAvailable,
+    updateAvailable: update !== null,
+    update,
     firstActivity,
     setConfigurableHomeActivity,
     setHomeItems,
