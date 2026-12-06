@@ -73,14 +73,14 @@ I want a musical year-in-review that feels like an experience and shows me what 
 ### Export and archival
 
 - **In the first slice:** Versioned annual JSON download for the separate 2026 Wrapped project.
-- **Implemented locally:** Export images renders the current chapter, the listener identity card, two annual summaries, or either artist card face at 1080 × 1920, 1920 × 1080, or 1080 × 1080. The collection ZIP includes the identity card as its Musical Identity scene, plus the other chapters, both faces of every available artist card, and both summaries. The browser renders static layouts with chapter colors, artwork and loaded fonts. Missing artwork gets a fallback, and long labels wrap or end with an ellipsis.
+- **Implemented locally:** Studio and the presentation export images at 1080 × 1920, 1920 × 1080, or 1080 × 1080. The ZIP includes each available chapter, the identity card, both faces of every available artist and achievement collectible, plus both annual summaries. Song reveal images are included as chapters. Missing artwork gets a fallback, and long labels wrap or end with an ellipsis.
 - The ZIP keeps the generated PNGs in browser memory until the download is ready. Allow extra time for full collections on slower devices.
-- **Planned:** Historical archive with explicit regeneration after imports or corrections. Store the schema and metric definitions, thresholds, timezone, generation metadata and data coverage with each archived recap.
+- **Implemented locally:** Wrapped Studio and private editions, including explicit regeneration, comparison, archive JSON and annual JSON. [Archive format](#wrapped-studio-and-archives)
 
 ## Validation and release checks
 
 - The full Go suite, frontend tests, typecheck and production builds passed locally. Chromium verified the three identity chapters at 320, 390, 768 and 1440 px, including reduced motion and synthetic soundtrack switching.
-- The 2026 synthetic collection ZIP passed integrity checks with 34 images in fresh desktop and 390 px Chromium sessions. All three PNG dimensions passed. A combined headless test that repeatedly resized the viewport and used the soundtrack before exporting timed out at the harness’s 70-second limit while the ZIP was still rendering. Export duration after repeated viewport changes and on slower devices remains unverified.
+- An earlier 34-image ZIP passed in fresh Chromium sessions, but one resize-and-soundtrack test timed out while rendering. ZIP exports previously fetched and decoded the same artwork for several scenes. The current exporter reuses up to 16 decoded assets while rendering one image at a time. On desktop Chromium, the latest 2026 synthetic edition passed the resize-and-soundtrack scenario at 390 px with 59 valid portrait PNGs in 3.9 seconds, in a 65,857,231-byte ZIP. The earlier timeout’s precise cause and performance on slower devices remain unverified.
 - The full annual report averaged about 252 ms on an AMD64 desktop with a disposable SQLite history of 120,000 listens. The Wrapped release candidate still needs a native ARM64 image build and smoke test, representative recap latency and memory measurements on a Pi 4 or equivalent staging device, and a live soundtrack check against a disposable Navidrome instance. Verify playback and seeking with the configured transcoding options and confirm playback leaves listening history unchanged.
 
 ## Optional Navidrome soundtrack
@@ -140,7 +140,7 @@ Methodology `certification_analytics`, revision **1**, uses the [existing award 
 | Highest Diamond | The Hall of Fame ranks up to five tracks by their highest Diamond multiplier newly earned in the window. Wrapped highlights the leader. Ties favor the earliest crossing, then lower track ID. |
 | Most decorated artists | Rank by distinct songs with new awards, then number of new crossing events and lower artist ID. A collaboration credits each artist once for the song and its qualifying events. Global totals count each crossing once. Artist totals can therefore exceed global totals when added together. |
 | Progress | Rank the five closest tracks by accumulated plays or estimated seconds divided by the relevant cumulative target, with ties by lower track ID. Road to Diamond tracks the first Diamond only. The upcoming list uses the next eligible award, including repeat tiers. Zero-credit tracks are excluded from the respective metric. |
-| Timeline and exports | Hall of Fame paginates all crossings newest first, with lower track ID and threshold for same-second ties. Wrapped keeps three chronological examples per month plus full counts. Each story card face exports individually, and the ZIP includes both faces of the leading card per metric when available. |
+| Timeline and exports | Hall of Fame paginates all crossings newest first, with lower track ID and threshold for same-second ties. Wrapped keeps three chronological examples per month plus full counts. Each available story card face exports individually and in the collection ZIP. |
 
 Wrapped shares the existing ordered history scan for these calculations. The separate Hall of Fame History endpoint streams recorded listens through the selected month before loading artwork in batches. The directory keeps its existing indexed all-time queries. Imports, deletions, duration edits and changes to artist credits can update earlier results. No additional database schema is required. Performance on a production-sized Pi 4 database remains unverified.
 
@@ -192,6 +192,28 @@ The local AMD64 benchmark averaged about 351 ms per preview and apply across thr
 
 [Navidrome API support](https://www.navidrome.org/docs/developers/subsonic-api/#searching) · [OpenSubsonic song fields](https://opensubsonic.github.io/docs/responses/child/) · [OpenSubsonic album fields](https://opensubsonic.github.io/docs/responses/albumid3/)
 
+## Wrapped Studio and Archives
+
+Open `/wrapped/studio` using the link in Wrapped. Select a year and ranking metric for a live recap or a partial-year preview. Studio provides direct chapter links, collectible and summary galleries, PNG and ZIP exports, and annual JSON. Multiple named editions can share a year. Compare saved headline totals with their cutoffs side by side. Rename changes the display name only. Regenerate creates a new edition from current history. Deletion is a separate explicit action.
+
+Archive format **1** packages the edition manifest and the stored snapshot. It records generation time, application and annual schema versions, timezone, ranking metric, exact exclusive annual cutoff, observation time and calendar completion status. The report contains the original statistics, rankings, display labels and story inputs, plus metadata coverage where available. The snapshot adds methodology revisions, certification and Listening Evolution thresholds, raw client breakdown, catalog durations of annually played tracks, their matching enrichment records and the referenced editions. Navidrome’s last observed sync time is recorded when available. The report and evidence are read in one SQLite snapshot. The original annual JSON remains schema **1** as a separate download.
+
+Saved results replay without rerunning statistical calculations. New listens, imports, threshold changes and metadata corrections affect live recaps and explicitly regenerated editions. Presentation, narrative formatting, live catalog links, artwork, and soundtrack availability can evolve as the app and library change. Store exported PNGs separately to preserve a specific rendering. The edition stores references, without copying music or artwork.
+
+Archive CRUD uses the browser session and checks the edition owner on every read or mutation. Each edition captures the same instance-wide history permitted by the current live Wrapped contract. Edition ownership does not isolate the underlying listens between accounts. Deleting live history leaves archived reports available until their owner explicitly deletes them. Deleting an account removes its archives through the database foreign key.
+
+`GET /apis/web/v1/wrapped/editions` lists the session owner’s manifests. `POST` creates an edition using `name`, `year`, `rank_by` and optional `tz` query. `GET /apis/web/v1/wrapped/editions/{id}` returns the full archive. `PATCH` accepts a new `name`, and `DELETE` removes that edition. Responses are private and not cached. An unknown or unowned edition returns 404.
+
+Additive migration 004 adds `wrapped_editions`. Its down migration drops saved editions and preserves existing listening history and migration 003 metadata. Back up SQLite before upgrade. Keep a pre-upgrade backup for rollback and export important editions separately before downgrading. Edition JSON is portable for inspection, with archive import outside the current scope.
+
+Generation runs one request at a time per server. Each owner can save up to 32 editions or 64 MiB compressed, and each uncompressed snapshot is limited to 32 MiB. SQLite can retain freed pages and WAL space after deletion. The ZIP renders one image at a time, keeps a bounded artwork cache, and retains compressed PNGs until download. Production-sized Pi 4 performance remains unverified. Synthetic editions live in memory and reset when the development server restarts.
+
+## Listening Sources compatibility
+
+v0.6.0 should offer Navidrome-only, Spotify-only and combined views across the dashboard, rankings, certifications, Listening Evolution, Musical Profile, historical analytics and Wrapped. Studio should save the exact selected source scope and source breakdown alongside the methodology revisions and cutoff. Archive v1 stores the current scope as `legacy_instance_all_recorded` and its raw client-label breakdown, with unlabeled listens still visible. A raw client label is evidence, not a verified source identity. An older snapshot lacking source fields retains the all-recorded meaning it had when saved. Future source-aware editions must never silently relabel or recalculate it as a new combined edition.
+
+Before importing the complete Spotify history beginning in 2019 into production, validate source separation and safe deduplication on disposable data. Confirm that the existing Navidrome history remains independently accessible and that reimports, legitimate overlaps, ambiguous recording matches and unknown provenance behave as documented.
+
 ## Spotify history and data quality
 
 The [current importer](internal/importer/spotify.go) reads an entire JSON file into memory, keeps `trackdone` rows, and uses whole seconds from `ms_played` as catalog duration input. Koito stores a client label on the listen, but the listen has no measured-duration field. The [ingest key](internal/db/sqlite/listen.go) currently ignores a second row with the same Koito track and Unix second.
@@ -203,6 +225,6 @@ Keep the initial Wrapped work independent of the requested Spotify archive. The 
 1. **Foundation, implemented locally.** Contract v1, annual totals and top rankings, reusable chapters, synthetic demo and responsive navigation.
 2. **More listening stories, in progress.** Evolution highlights, annual award events, the timeline, Musical Identity, Listening Rhythm, Listening Patterns and year-over-year comparisons are implemented locally. Additional certification stories and standalone history views remain planned. Measure query cost on Pi 4 before release.
 3. **Interactive expansion, in progress.** Historical charts, the interactive race, song stories, Time Machine and artist collectibles are implemented locally. Optional contextual Navidrome audio is implemented locally.
-4. **Static export and archive, in progress.** Client-side PNG and ZIP exports are implemented locally. Saved recap versions and explicit regeneration remain planned.
+4. **Static export and archive, implemented locally.** Studio provides live recaps, private snapshots, explicit regeneration, comparisons and galleries with client-side exports.
 
 Keep v0.5.0 focused on a usable private recap. The full catalogue is the longer-term direction. Private comparisons use your own history. Configurable Listening Evolution thresholds are a separate roadmap follow-up.

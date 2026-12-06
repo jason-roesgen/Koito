@@ -21,6 +21,14 @@ func (s *Sqlite) GetWrappedYear(ctx context.Context, period db.WrappedPeriod, ra
 	}
 	defer tx.Rollback()
 
+	report, err := readWrappedYear(ctx, tx, period, rankBy)
+	if err != nil {
+		return nil, err
+	}
+	return report, tx.Commit()
+}
+
+func readWrappedYear(ctx context.Context, tx *sql.Tx, period db.WrappedPeriod, rankBy string) (*db.WrappedYear, error) {
 	report := &db.WrappedYear{
 		SchemaVersion: db.WrappedSchemaVersion, Period: period, Dataset: "recorded",
 		DurationBasis: "catalog_duration_estimate", HistoryCoverage: "unknown", RankBy: rankBy,
@@ -28,6 +36,7 @@ func (s *Sqlite) GetWrappedYear(ctx context.Context, period db.WrappedPeriod, ra
 	history := newWrappedChartHistory(period.Year)
 	identity := newWrappedIdentityBuilder()
 	var musicalProfile *profile.Builder
+	var err error
 	if period.MetadataSource != "" {
 		musicalProfile, err = newProfile(ctx, tx, db.ProfileOptions{
 			Source: period.MetadataSource, Metric: rankBy, Credit: "fractional",
@@ -83,9 +92,6 @@ func (s *Sqlite) GetWrappedYear(ctx context.Context, period db.WrappedPeriod, ra
 		FROM releases r WHERE r.id = ?`); err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
 	return report, nil
 }
 
@@ -99,7 +105,7 @@ func minTime(a, b time.Time) time.Time {
 func scanWrappedListens(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, history *wrappedChartHistory, identity *wrappedIdentityBuilder, musicalProfile *profile.Builder) (map[int32]wrappedCounts, map[int32]wrappedCounts, error) {
 	period, totals := report.Period, &report.Totals
 	bookends := &report.Bookends
-	end := min(period.EndExclusive.Unix(), period.AsOf.Unix()+1)
+	end := period.CutoffExclusive().Unix()
 	rows, err := tx.QueryContext(ctx, `
 		SELECT l.track_id, t.release_id, t.duration, l.listened_at
 		FROM listens l JOIN tracks t ON t.id = l.track_id

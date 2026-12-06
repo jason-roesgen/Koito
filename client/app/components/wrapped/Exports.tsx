@@ -2,15 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDownToLine } from "lucide-react";
 import type { WrappedYear } from "api/wrapped";
 import type { SongStory } from "../../utils/wrappedStories";
-import { exportSizes, renderWrappedPNG, wrappedCollection, wrappedScene, type ExportChapter, type ExportSelection, type ExportShape } from "../../utils/wrappedExport";
+import { createWrappedArtworkCache, exportSizes, renderWrappedPNG, wrappedCollection, wrappedScene, type ExportChapter, type ExportScene, type ExportSelection, type ExportShape } from "../../utils/wrappedExport";
 import { WrappedZip } from "../../utils/wrappedZip";
 
 const rankings: ExportChapter = { theme: "summary-rankings", name: "Summary rankings" };
 const identity: ExportChapter = { theme: "identity", name: "Listener identity card" };
 const awards: ExportChapter = { theme: "summary-awards", name: "Summary awards" };
 
-export function WrappedExports({ report, chapters, current, stories, selection }: {
+export function WrappedExports({ report, chapters, current, stories, selection, preview }: {
   report: WrappedYear; chapters: ExportChapter[]; current: ExportChapter; stories: Map<number, SongStory>; selection: ExportSelection;
+  preview?: ExportScene;
 }) {
   const [shape, setShape] = useState<ExportShape>("portrait");
   const [subject, setSubject] = useState("current");
@@ -18,7 +19,10 @@ export function WrappedExports({ report, chapters, current, stories, selection }
   const [busy, setBusy] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const twoFaces = ["artist-collection", "achievement-collectible"].includes(current.theme);
-  useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => () => {
+    controller.current?.abort();
+    controller.current = null;
+  }, []);
 
   async function save(zip: boolean) {
     if (controller.current) return;
@@ -28,21 +32,24 @@ export function WrappedExports({ report, chapters, current, stories, selection }
     setProgress("Rendering…");
     const year = report.period.year;
     const prefix = `koito-wrapped-${year}-${shape}`;
+    const cache = zip ? createWrappedArtworkCache(job.signal) : undefined;
     try {
       let file: Blob, name: string;
       if (zip) {
         const archive = new WrappedZip();
         const scenes = wrappedCollection(report, [...chapters, rankings, awards], stories);
         for (const [i, scene] of scenes.entries()) {
+          job.signal.throwIfAborted();
           setProgress(`Rendering ${i + 1} of ${scenes.length} images…`);
-          const png = await renderWrappedPNG(scene, shape, year, job.signal, report.dataset === "synthetic");
+          const png = await renderWrappedPNG(scene, shape, year, job.signal, report.dataset === "synthetic", cache?.load);
+          cache?.trim();
           await archive.add(`${String(i + 1).padStart(2, "0")}-${scene.name}.png`, png);
         }
         file = archive.finish();
         name = `${prefix}.zip`;
       } else {
         const chapter = subject === "rankings" ? rankings : subject === "awards" ? awards : subject === "identity" ? identity : current;
-        const scene = wrappedScene(report, chapter, stories, twoFaces && subject === "other-face"
+        const scene = preview && subject === "current" ? preview : wrappedScene(report, chapter, stories, twoFaces && subject === "other-face"
           ? { ...selection, back: !selection.back } : selection);
         file = await renderWrappedPNG(scene, shape, year, job.signal, report.dataset === "synthetic");
         name = `${prefix}-${scene.name}.png`;
@@ -58,8 +65,12 @@ export function WrappedExports({ report, chapters, current, stories, selection }
     } catch {
       if (!job.signal.aborted) setProgress("Couldn’t render the export. Try again.");
     } finally {
-      controller.current = null;
-      if (!job.signal.aborted) setBusy(false);
+      cache?.dispose();
+      if (controller.current === job) {
+        controller.current = null;
+        setBusy(false);
+        if (job.signal.aborted) setProgress("Export canceled.");
+      }
     }
   }
 
@@ -76,7 +87,7 @@ export function WrappedExports({ report, chapters, current, stories, selection }
       </select></label>
       <label>Image<select value={subject === "other-face" && !twoFaces ? "current" : subject}
         onChange={event => setSubject(event.target.value)}>
-        <option value="current">Current chapter</option>
+        <option value="current">{preview ? "Selected gallery card" : "Current chapter"}</option>
         {twoFaces && <option value="other-face">Other face of this card</option>}
         <option value="rankings">Rankings summary</option>
         <option value="awards">Awards summary</option>
@@ -84,6 +95,7 @@ export function WrappedExports({ report, chapters, current, stories, selection }
       </select></label>
       <button type="button" className="wrapped-action" disabled={busy} onClick={() => save(false)}>Download PNG</button>
       <button type="button" className="wrapped-action" disabled={busy} onClick={() => save(true)}>Download collection ZIP</button>
+      {busy && <button type="button" className="wrapped-action" onClick={() => controller.current?.abort()}>Cancel export</button>}
       <p className="wrapped-caption" aria-live="polite">{progress}</p>
     </div>
   </details>;

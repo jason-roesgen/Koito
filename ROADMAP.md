@@ -46,7 +46,8 @@ Koito Wrapped is the next major focus, with a target of 31 December 2026. The [W
 | Listening Rhythm and Patterns | **Implemented locally in Wrapped** | Annual activity and records, multi-day Obsession Periods, most obsessive month, songs played on the most distinct days, emerging favorites and rediscovery suggestions. |
 | Interactive artist collectibles | **Implemented locally in Wrapped** | Top-five cards with artwork, annual stats, and lifetime highlights through the selected recap cutoff. Swipe, keyboard control, reduced motion and award finishes are included. |
 | Optional Navidrome soundtrack | **Implemented locally in Wrapped** | Session-only streaming through a server-side recording match, with explicit play, contextual track selection, volume, mute and fades. Live interoperability remains to be verified on a disposable Navidrome instance. [Navidrome Subsonic API](https://navidrome.org/docs/developers/subsonic-api/) |
-| Static Wrapped exports | **Implemented locally** | Browser-rendered portrait, landscape and square PNGs, artist card faces, summary compositions and a collection ZIP. Saved recap versions remain planned. |
+| Static Wrapped exports | **Implemented locally** | Browser-rendered portrait, landscape and square PNGs, song and award collectibles, artist card faces, summary compositions and a collection ZIP. |
+| Wrapped Studio and saved editions | **Implemented locally** | Studio opens live recaps and private saved editions, links to chapters, compares saved totals and provides galleries and downloads. Additive migration 004 stores immutable report snapshots. [Archive format and limits](WRAPPED.md#wrapped-studio-and-archives) |
 | Album Score | **Implemented locally** | An independent, revisioned score for verified album editions. Uses recorded plays, track coverage and play balance. Available on album pages and in Wrapped. [Methodology](WRAPPED.md#album-score) |
 
 The separate Wrapped project can use the annual contract independently of the Koito slides. Existing Rewind and its summary engine remain available. [Annual contract](internal/db/wrapped.go) · [Rewind](client/app/routes/RewindPage.tsx)
@@ -70,6 +71,10 @@ The separate Wrapped project can use the annual contract independently of the Ko
 | Automatic Spotify scrobbling for a friend | **Research** | Check whether a user-authorized scrobbler or relay can send real plays through Koito’s existing ListenBrainz-compatible endpoint. Spotify has a Recently Played endpoint, and its developer policy restricts transfers and derived listening analytics. Confirm permission for the exact use case, API access, and consent before choosing an integration. [Spotify Recently Played](https://developer.spotify.com/documentation/web-api/reference/get-recently-played) · [Spotify Developer Policy](https://developer.spotify.com/policy) |
 
 [Spotify importer](internal/importer/spotify.go) · [Listen storage](internal/db/sqlite/listen.go) · [SQLite schema](db/migrations_sqlite/001_initial_schema.sql)
+
+**Production import prerequisite.** Implement and validate source separation and safe, repeatable deduplication before importing the complete Spotify history dating back to 2019. The original Navidrome listening statistics must remain available independently. Verify source-specific counts, unknown legacy provenance, same-second legitimate plays, ambiguous recordings, repeated import, and backup-based rollback with disposable data first.
+
+Provide Navidrome-only, Spotify-only and combined perspectives through a consistent source selector across the dashboard, rankings, certifications, Listening Evolution, Musical Profile, historical analytics and Wrapped. Studio should save editions separately for each scope. Preserve the selected scope, breakdown, cutoff and methodology. Treat archives without typed source information as legacy all-recorded snapshots with the meaning they had when saved. [Wrapped source compatibility](WRAPPED.md#listening-sources-compatibility)
 
 ## v0.7.0 — Extended Listening Evolution
 

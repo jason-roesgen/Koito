@@ -239,7 +239,7 @@ func Run(
 	mux.Use(middleware.WithRequestID)
 	mux.Use(middleware.Logger(l))
 	mux.Use(chimiddleware.Recoverer)
-	bindRoutes(mux, &ready, store, mbzC)
+	bindRoutes(mux, &ready, store, mbzC, version)
 
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr(),

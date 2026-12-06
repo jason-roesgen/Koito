@@ -6,8 +6,9 @@ import (
 )
 
 const (
-	CertificationPlayStep     = 200
-	certificationDiamondPlays = 1000
+	CertificationPlayStep      = 200
+	certificationPlatinumPlays = 400
+	certificationDiamondPlays  = 1000
 )
 
 const (
@@ -54,8 +55,8 @@ func CertificationTarget(plays int64) Certification {
 	award := Certification{Plays: threshold, Tier: "gold", Multiple: threshold / CertificationPlayStep}
 	if threshold > 0 && threshold%certificationDiamondPlays == 0 {
 		award.Tier, award.Multiple = "diamond", threshold/certificationDiamondPlays
-	} else if threshold > 0 && threshold%400 == 0 {
-		award.Tier, award.Multiple = "platinum", threshold/400
+	} else if threshold > 0 && threshold%certificationPlatinumPlays == 0 {
+		award.Tier, award.Multiple = "platinum", threshold/certificationPlatinumPlays
 	}
 	return award
 }

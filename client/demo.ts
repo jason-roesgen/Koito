@@ -4,6 +4,7 @@ import { wrappedDemoAudio } from "./wrappedDemoAudio";
 import { buildWrappedDemoMemories } from "./wrappedDemoMemories";
 import { wrappedDemoCharts } from "./wrappedDemoCharts";
 import { demoAchievementPeriod, demoAchievements } from "./wrappedDemoAchievements";
+import { syntheticWrappedArchive } from "./wrappedDemoArchive";
 import { demoHallOfFame } from "./app/utils/hallOfFame";
 import type { Plugin } from "vite";
 import type { DailyLoop, DailyLoopPage, RepeatSession, RepeatSessionPage } from "./api/repeatSessions";
@@ -464,6 +465,7 @@ export function demoDataPlugin(): Plugin {
     }
     return { plays: count, minutes: Math.floor(seconds / 60), play_milestones: plays, minute_milestones: minutes };
   }
+  const archiveDemo = syntheticWrappedArchive(wrapped);
   return {
     name: "koito-synthetic-history", apply: "serve",
     configureServer(server) {
@@ -471,8 +473,12 @@ export function demoDataPlugin(): Plugin {
         const url = new URL(req.url ?? "/", "http://localhost");
         if (!url.pathname.startsWith("/apis/web/v1/")) return next();
         const send = (body: unknown, status = 200) => { res.statusCode = status; res.setHeader("Content-Type", "application/json"); res.setHeader("Cache-Control", "no-store"); res.end(JSON.stringify(body)); };
-        if (req.method !== "GET") return send({ error: "Synthetic demo is read-only. Disable demo mode to edit local data." }, 403);
         const path = url.pathname.slice("/apis/web/v1/".length), p = url.searchParams;
+        if (/^wrapped\/editions(?:\/[^/]+)?$/.test(path)) {
+          void archiveDemo(path, p, req, send);
+          return;
+        }
+        if (req.method !== "GET") return send({ error: "Synthetic demo is read-only. Disable demo mode to edit local data." }, 403);
         if (path === "wrapped/soundtrack") { res.statusCode = 204; return res.end(); }
         const soundtrackID = /^wrapped\/soundtrack\/([0-9]+)$/.exec(path);
         if (soundtrackID) {

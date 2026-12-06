@@ -112,6 +112,7 @@ type ExportStore interface {
 
 type DB interface {
 	WrappedStore
+	WrappedArchiveStore
 	AlbumScoreStore
 	AchievementHistoryStore
 	WrappedSoundtrackStore

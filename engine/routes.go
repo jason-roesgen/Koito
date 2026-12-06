@@ -25,6 +25,7 @@ func bindRoutes(
 	ready *atomic.Bool,
 	db db.DB,
 	mbz mbz.MusicBrainzCaller,
+	version string,
 ) {
 	if !(len(cfg.AllowedOrigins()) == 0) && !(cfg.AllowedOrigins()[0] == "") {
 		r.Use(cors.Handler(cors.Options{
@@ -116,6 +117,7 @@ func bindRoutes(
 			handlers.NavidromeMetadataRoutes(r, db)
 			r.Get("/wrapped/soundtrack", handlers.WrappedSoundtrackStatus())
 			r.Get("/wrapped/soundtrack/{id}", handlers.WrappedSoundtrack(db))
+			handlers.WrappedArchiveRoutes(r, db, version)
 
 			r.Delete("/artist/{id}", handlers.DeleteArtistHandler(db))
 			r.Delete("/artist/{id}/aliases", handlers.DeleteArtistAliasHandler(db))

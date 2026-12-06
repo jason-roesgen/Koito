@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowDownToLine, ArrowLeft, ArrowRight, Maximize, Minimize, Music } from "lucide-react";
-import { Form, Link, useLoaderData, useNavigation, type LoaderFunctionArgs } from "react-router";
+import { Form, Link, useLoaderData, useNavigation, useSearchParams, type LoaderFunctionArgs } from "react-router";
 import type { WrappedRanking, WrappedYear } from "api/wrapped";
 import { albumScoreLabel, type WrappedAlbumScores } from "api/albumScore";
 import { AlbumScoreBreakdown } from "../components/AlbumScore";
@@ -16,6 +16,7 @@ import { awardTrack, type ExportSelection } from "../utils/wrappedExport";
 import { ListeningPatterns, ListeningRhythm, MusicalIdentity } from "../components/wrapped/Identity";
 import { AchievementStories } from "../components/wrapped/AchievementStories";
 import { achievementCards } from "api/achievements";
+import { downloadWrappedJSON, loadWrappedView, wrappedJSONName, wrappedViewQuery } from "api/wrappedArchive";
 import "./wrapped.css";
 import "./wrapped-stories.css";
 import "./wrapped-memories.css";
@@ -26,21 +27,7 @@ import "./wrapped-achievements.css";
 import { profileChapterSelection, profileStoryReady, profileWorldKeys, WrappedProfileChapter, type ProfileChapter } from "../components/wrapped/MusicalWorld";
 
 export async function clientLoader({ request }: LoaderFunctionArgs) {
-  const params = new URL(request.url).searchParams;
-  params.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
-  const response = await fetch(`/apis/web/v1/wrapped?${params}`, { signal: request.signal });
-  if (!response.ok) throw new Response("Couldn’t load this Wrapped year.", { status: response.status });
-  const report: WrappedYear = await response.json();
-  return report;
-}
-
-function exportWrapped(data: WrappedYear) {
-  const objectURL = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
-  const link = document.createElement("a");
-  link.href = objectURL;
-  link.download = `koito-wrapped-${data.period.year}-${data.rank_by}.json`;
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
+  return loadWrappedView(request);
 }
 
 const formatNumber = (value: number) => value.toLocaleString();
@@ -132,42 +119,18 @@ function AlbumScoresSlide({ scores, listened }: { scores: WrappedAlbumScores; li
   );
 }
 
-function Presentation({ data }: { data: WrappedYear }) {
-  const [index, setIndex] = useState(0);
-  const [immersive, setImmersive] = useState(false);
-  const [backward, setBackward] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const stage = useRef<HTMLDivElement>(null);
-  const presentationButton = useRef<HTMLButtonElement>(null);
-  const touchStart = useRef<{ x: number; y: number } | null>(null);
+type ChapterActions = {
+  soundtrackAvailable?: boolean;
+  selectDetails: (details: ExportSelection) => void;
+  chooseSoundtrack?: (track: SoundtrackTrack) => void;
+  changeChapter: (index: number) => void;
+};
+
+export function createWrappedChapters(data: WrappedYear, stories: ReturnType<typeof wrappedSongStories>, {
+  soundtrackAvailable, selectDetails, chooseSoundtrack, changeChapter,
+}: ChapterActions = { selectDetails: () => {}, changeChapter: () => {} }) {
   const { totals, period } = data;
   const byTime = data.rank_by === "time";
-  const stories = useMemo(() => wrappedSongStories(data), [data]);
-  const [selection, setSelection] = useState<ExportSelection>({});
-  const [chosenSoundtrack, chooseSoundtrack] = useState<SoundtrackTrack>();
-  const soundtrackAvailable = useSoundtrackAvailability();
-  const selectDetails = useCallback((details: ExportSelection) => {
-    setSelection(previous => ({ ...previous, ...details }));
-    if (details.identityPattern !== undefined) chooseSoundtrack(undefined);
-  }, []);
-
-  function changeChapter(next: number) {
-    if (next === index) return;
-    setSelection({});
-    chooseSoundtrack(undefined);
-    setBackward(next < index);
-    setIndex(next);
-  }
-  function togglePresentation() {
-    const surface = dialog.current;
-    if (!surface) return;
-    surface.close();
-    if (immersive) surface.show();
-    else surface.showModal();
-    setImmersive(!immersive);
-    presentationButton.current?.focus();
-  }
-
   const slides: { theme: string; name: string; title?: string; content: ReactNode }[] = [
     { theme: "intro", name: "Intro", title: `Your ${period.year} in music`, content: (
       <>
@@ -175,7 +138,6 @@ function Presentation({ data }: { data: WrappedYear }) {
         <p className="wrapped-intro">{totals.plays ? "The songs, artists and albums that stayed with you." : "There are no recorded plays for this year."}</p>
         {(totals.plays > 0 || data.memories.years.length > 0) && <button className="wrapped-action wrapped-action-primary" onClick={() => {
           changeChapter(1);
-          stage.current?.focus();
         }}>{totals.plays > 0 ? "Start recap" : "Explore your timeline"} <ArrowRight size={17} /></button>}
       </>
     ) },
@@ -269,8 +231,7 @@ function Presentation({ data }: { data: WrappedYear }) {
           <p>Days with music in your listening history</p>
           <button type="button" className="wrapped-action" onClick={() => {
             changeChapter(0);
-            stage.current?.focus();
-          }}>Replay recap</button>
+            }}>Replay recap</button>
         </div>
       ) },
     );
@@ -279,7 +240,51 @@ function Presentation({ data }: { data: WrappedYear }) {
     slides.push({ theme: "time-machine", name: "Time Machine", title: "Your listening time machine",
       content: <TimeMachine report={data} onSelect={selectDetails} /> });
   }
-  const active = Math.min(index, slides.length - 1);
+  return slides;
+}
+
+function Presentation({ data, initialChapter }: { data: WrappedYear; initialChapter?: string }) {
+  const [index, setIndex] = useState<number>();
+  const [immersive, setImmersive] = useState(false);
+  const [backward, setBackward] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const presentationButton = useRef<HTMLButtonElement>(null);
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const stories = useMemo(() => wrappedSongStories(data), [data]);
+  const [selection, setSelection] = useState<ExportSelection>({});
+  const [chosenSoundtrack, chooseSoundtrack] = useState<SoundtrackTrack>();
+  const soundtrackAvailable = useSoundtrackAvailability();
+  const selectDetails = useCallback((details: ExportSelection) => {
+    setSelection(previous => ({ ...previous, ...details }));
+    if (details.identityPattern !== undefined) chooseSoundtrack(undefined);
+  }, []);
+
+  function changeChapter(next: number) {
+    if (next === active) return;
+    setSelection({});
+    chooseSoundtrack(undefined);
+    setBackward(next < active);
+    setIndex(next);
+  }
+  function togglePresentation() {
+    const surface = dialog.current;
+    if (!surface) return;
+    surface.close();
+    if (immersive) surface.show();
+    else surface.showModal();
+    setImmersive(!immersive);
+    presentationButton.current?.focus();
+  }
+
+  const slides = createWrappedChapters(data, stories, {
+    soundtrackAvailable, selectDetails, chooseSoundtrack, changeChapter: next => {
+      changeChapter(next);
+      stage.current?.focus();
+    },
+  });
+  const initial = Math.max(0, slides.findIndex(slide => slide.theme === initialChapter));
+  const active = Math.min(index ?? initial, slides.length - 1);
   const current = slides[active];
   const soundtrack = chapterSoundtrack(data, current.theme, selection, chosenSoundtrack);
   const move = (offset: number) => changeChapter(Math.min(slides.length - 1, Math.max(0, active + offset)));
@@ -409,28 +414,33 @@ function chapterSoundtrack(data: WrappedYear, theme: string, selection: ExportSe
 }
 
 export default function WrappedPage() {
-  const report = useLoaderData<typeof clientLoader>();
+  const { report, saved } = useLoaderData<typeof clientLoader>();
   const navigation = useNavigation();
+  const [params] = useSearchParams();
   const { period } = report;
+  const chapter = params.get("chapter") ?? undefined;
   return (
     <main className="wrapped-page">
       <header className="wrapped-header">
         <div>
           <h1 className="wrapped-brand">Koito Wrapped</h1>
           <p className="wrapped-caption">
-            {period.calendar_year_complete ? "Full calendar year" : "Year in progress"} · {period.timezone} · {report.dataset === "synthetic" ? "Synthetic history" : "Recorded history"}
+            {saved ? `Saved edition · ${saved.edition.name}` : period.calendar_year_complete ? "Live recap" : "Live preview"}
+            {" · "}{period.calendar_year_complete ? "Full calendar year" : "Year in progress"} · {period.timezone} · {report.dataset === "synthetic" ? "Synthetic history" : "Recorded history"}
           </p>
         </div>
+        {saved ? <Link className="wrapped-action" to={`/wrapped${wrappedViewQuery(report)}`}>Open live recap</Link> :
         <Form method="get" className="wrapped-controls" key={`${period.year}:${report.rank_by}`}>
           <label>Year <input name="year" type="number" min={1} max={period.current_year} required defaultValue={period.year} /></label>
           <label>Rank by <select name="rank_by" defaultValue={report.rank_by}><option value="plays">Plays</option><option value="time">Listening time</option></select></label>
           <button type="submit" className="wrapped-action" disabled={navigation.state !== "idle"}>Go</button>
-        </Form>
+        </Form>}
+        <Link className="wrapped-action" to={`/wrapped/studio${wrappedViewQuery(report, saved?.edition)}`}>Wrapped Studio</Link>
       </header>
-      <Presentation key={`${period.year}:${report.rank_by}`} data={report} />
+      <Presentation key={`${saved?.edition.id ?? period.year}:${report.rank_by}:${chapter ?? ""}`} data={report} initialChapter={chapter} />
       <div className="wrapped-footer">
         <p className="wrapped-caption">Totals reflect the listens recorded in Koito. Historical coverage can be incomplete.</p>
-        <button type="button" className="wrapped-action" onClick={() => exportWrapped(report)}><ArrowDownToLine size={17} /> Download annual JSON</button>
+        <button type="button" className="wrapped-action" onClick={() => downloadWrappedJSON(report, wrappedJSONName(report, saved?.edition))}><ArrowDownToLine size={17} /> Download annual JSON</button>
       </div>
     </main>
   );

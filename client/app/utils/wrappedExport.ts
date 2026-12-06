@@ -316,12 +316,31 @@ export function wrappedCollection(report: WrappedYear, chapters: ExportChapter[]
     if (chapter.theme === "artist-collection") return [...report.memories.artist_cards].reverse()
       .flatMap(card => [artistScene(report, card, false), artistScene(report, card, true)]);
     if (chapter.theme === "achievement-collectible") {
-      // Keep the ZIP bounded while either face of every card is available individually.
-      return (["plays", "time"] as const).flatMap(metric => report.certifications[metric].achievements?.first
-        ? [wrappedScene(report, chapter, stories, { metric }), wrappedScene(report, chapter, stories, { metric, back: true })] : []);
+      return achievementExportCards(report, chapter, stories);
     }
     return [wrappedScene(report, chapter, stories)];
   });
+}
+
+function achievementExportCards(report: WrappedYear, chapter: ExportChapter, stories: Map<number, SongStory>) {
+  return (["plays", "time"] as const).flatMap(metric => {
+    const data = report.certifications[metric].achievements;
+    return data ? achievementCards(data).flatMap((_, achievementCard) => [false, true].map(back =>
+      wrappedScene(report, chapter, stories, { metric, achievementCard, back }))) : [];
+  });
+}
+
+export function wrappedStudioGallery(report: WrappedYear, chapters: ExportChapter[], stories: Map<number, SongStory>) {
+  const awards = chapters.find(chapter => chapter.theme === "achievement-collectible");
+  const scenes = (themes: string[]) => chapters.filter(chapter => themes.includes(chapter.theme)).map(chapter => wrappedScene(report, chapter, stories));
+  return {
+    songs: chapters.filter(chapter => chapter.theme.startsWith("song-")).map(chapter => wrappedScene(report, chapter, stories)),
+    artists: [...report.memories.artist_cards].reverse().flatMap(card => [artistScene(report, card, false), artistScene(report, card, true)]),
+    achievements: awards ? achievementExportCards(report, awards, stories) : [],
+    identity: scenes(["identity"]),
+    summaries: [{ theme: "summary-rankings", name: "Summary rankings" }, { theme: "summary-awards", name: "Summary awards" }]
+      .map(chapter => wrappedScene(report, chapter, stories)),
+  };
 }
 
 function palette(theme: string) {
@@ -414,7 +433,38 @@ function wrap(ctx: CanvasRenderingContext2D, value: string, width: number, maxLi
   return lines;
 }
 
-export async function renderWrappedPNG(scene: ExportScene, shape: ExportShape, year: number, signal: AbortSignal, synthetic = false): Promise<Blob> {
+type ExportArtworkLoader = (source: string | undefined) => ReturnType<typeof artwork>;
+
+export function createWrappedArtworkCache(signal: AbortSignal) {
+  const images = new Map<string, ReturnType<typeof artwork>>();
+  const close = (value: ReturnType<typeof artwork>) => void value.then(image => {
+    if (image && "close" in image) image.close();
+  });
+  return {
+    load(source: string | undefined) {
+      if (!source) return Promise.resolve(null);
+      const image = images.get(source) ?? artwork(source, signal);
+      images.delete(source);
+      images.set(source, image);
+      return image;
+    },
+    trim() {
+      // Evict between renders so a bitmap stays valid until the current PNG is encoded.
+      for (const [source, value] of images) {
+        if (images.size <= 16) break;
+        images.delete(source);
+        close(value);
+      }
+    },
+    dispose() {
+      for (const value of images.values()) close(value);
+      images.clear();
+    },
+  };
+}
+
+export async function renderWrappedPNG(scene: ExportScene, shape: ExportShape, year: number, signal: AbortSignal, synthetic = false,
+  cachedArtwork?: ExportArtworkLoader): Promise<Blob> {
   const [width, height] = exportSizes[shape];
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -423,7 +473,8 @@ export async function renderWrappedPNG(scene: ExportScene, shape: ExportShape, y
   if (!ctx) throw new Error("Image rendering is unavailable.");
   const colors = palette(scene.theme);
   const family = getComputedStyle(document.body).fontFamily;
-  const images = await Promise.all([scene.artwork, ...scene.lines.map(line => line.image)].map(image => artwork(image, signal)));
+  const images = await Promise.all([scene.artwork, ...scene.lines.map(line => line.image)]
+    .map(cachedArtwork ?? (image => artwork(image, signal))));
   try {
     await document.fonts.ready;
     signal.throwIfAborted();
@@ -565,7 +616,7 @@ export async function renderWrappedPNG(scene: ExportScene, shape: ExportShape, y
     signal.throwIfAborted();
     return blob;
   } finally {
-    for (const image of images) if (image && "close" in image) image.close();
+    if (!cachedArtwork) for (const image of images) if (image && "close" in image) image.close();
     canvas.width = 0;
   }
 }

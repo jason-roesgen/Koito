@@ -14,5 +14,6 @@ export default [
   route("/rewind", "routes/RewindPage.tsx"),
   route("/musical-profile", "routes/MusicalProfile.tsx"),
   route("/wrapped", "routes/WrappedPage.tsx"),
+  route("/wrapped/studio", "routes/WrappedStudio.tsx"),
   route("/theme-helper", "routes/ThemeHelper.tsx"),
 ] satisfies RouteConfig;
