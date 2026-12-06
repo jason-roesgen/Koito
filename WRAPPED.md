@@ -93,6 +93,8 @@ Koito only sends `search3` and `stream`. Navidrome documents that streaming does
 
 ## Annual contract and architecture
 
+The [versioning policy](VERSIONING.md#methodologies-and-roadmap-compatibility) defines statistical revisions and the provenance saved Wrapped editions will need.
+
 `GET /apis/web/v1/wrapped?year=2026&tz=Europe/Berlin&rank_by=plays` returns schema version **1**. The year defaults to the current year in the selected timezone, and a forced server timezone takes precedence. The supported ranking metrics are `plays` and `time`. The endpoint shares the existing web analytics login gate and sends `Cache-Control: no-store`. The same report feeds the slides and JSON download.
 
 | Metric or field | Definition |

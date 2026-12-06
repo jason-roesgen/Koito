@@ -3,6 +3,8 @@
 Hey everyone! It's my first fork. I wanted to add some features in there that are missing in the original one. I'm using it in combination with my local Navidrome instance.
 I’m new to Go, so I’ve used AI assistance while working on this fork.
 
+Koito JR documents its release, compatibility and upgrade policy in [VERSIONING.md](VERSIONING.md).
+
 ### What I’ve added
 
 - [x] Listening milestones and play-count certifications

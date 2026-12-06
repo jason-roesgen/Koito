@@ -104,6 +104,16 @@ Treat multi-value tags as lists. For share charts, divide each listen's weight a
 
 **Next:** Verify field coverage and runtime cost on a representative staging library. Musical Profile and Wrapped now read the saved metadata. Album Score is the next implementation increment. Manual match overrides and queued refresh remain follow-ups.
 
+## Proposed v1.0.0 readiness
+
+- Publish the supported API, authentication, UI, config, export and statistical contracts. Version changes to definitions and verify both export formats against release fixtures.
+- Demonstrate supported upgrades and recovery on representative disposable SQLite databases. Verify preservation of listening events and user ownership, and document exactly what rollback retains.
+- Validate session and integration authentication, permissions, export isolation, metadata access and recovery. Close release-blocking security findings and document remaining limitations.
+- Smoke-test the tagged build on native ARM64 and measure representative workloads on Pi 4 or equivalent staging hardware. Validate live Navidrome integration and browser flows against disposable data.
+- Publish operator documentation for supported versions, migrations, backup and rollback, deprecation and immutable image references. Verify release provenance and the digest of each supported image.
+
+Base stabilization on these gates. Album Score, saved recaps and other roadmap features can ship once their own contracts are ready. [Versioning policy](VERSIONING.md)
+
 ## Future backlog
 
 | Feature | Status and dependencies |
