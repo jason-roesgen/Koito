@@ -5,7 +5,10 @@ import (
 	"time"
 )
 
-const CertificationPlayStep = 200
+const (
+	CertificationPlayStep     = 200
+	certificationDiamondPlays = 1000
+)
 
 const (
 	CertificationPlays       = "plays"
@@ -49,8 +52,8 @@ type Certification struct {
 func CertificationTarget(plays int64) Certification {
 	threshold := plays / CertificationPlayStep * CertificationPlayStep
 	award := Certification{Plays: threshold, Tier: "gold", Multiple: threshold / CertificationPlayStep}
-	if threshold > 0 && threshold%1000 == 0 {
-		award.Tier, award.Multiple = "diamond", threshold/1000
+	if threshold > 0 && threshold%certificationDiamondPlays == 0 {
+		award.Tier, award.Multiple = "diamond", threshold/certificationDiamondPlays
 	} else if threshold > 0 && threshold%400 == 0 {
 		award.Tier, award.Multiple = "platinum", threshold/400
 	}

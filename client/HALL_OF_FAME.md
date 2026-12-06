@@ -28,6 +28,17 @@ time switch selects which award category the lists, counts, filters and historie
   returning one song opens its history automatically. History loads on demand
   from the existing track certification endpoint.
 
+The **History** tab adds a monthly calendar and a paginated timeline for both
+award metrics. Monthly totals, previously held awards, the most decorated
+artists and fastest first upgrades use the selected month. Progress lists use
+recorded listening through that month’s cutoff. The combined dashboard counts
+the award events once, while each credited collaborator receives artist credit.
+[Methodology and tie-breaking](../WRAPPED.md#certification-analytics)
+
+The read-only `GET /apis/web/v1/hall-of-fame/history` endpoint accepts
+`month=YYYY-MM`, `tz`, `metric=plays|time` and `page`. It defaults to the
+current local month, plays and page one, and uses the standard web login gate.
+
 The read-only `GET /apis/web/v1/hall-of-fame` endpoint is protected by the existing
 login gate. Query parameters: `metric=plays|time` (defaults to plays),
 `view=artists|songs`, `q` (up to 200 Unicode code points),

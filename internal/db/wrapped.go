@@ -75,6 +75,7 @@ type WrappedAwardHighlight struct {
 }
 
 type WrappedAwards struct {
+	Achievements   *AchievementSummary              `json:"achievements,omitempty"`
 	Representative *WrappedAwardHighlight           `json:"representative,omitempty"`
 	Months         [12]WrappedAwardMonth            `json:"months"`
 	Fastest        map[string][]WrappedFastestAward `json:"fastest"`

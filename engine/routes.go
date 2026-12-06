@@ -75,6 +75,7 @@ func bindRoutes(
 			r.Get("/listen-activity", handlers.GetListenActivityHandler(db))
 			r.Get("/listening-by-hour", handlers.GetHourlyListeningHandler(db))
 			r.Get("/hall-of-fame", handlers.GetHallOfFameHandler(db))
+			r.Get("/hall-of-fame/history", handlers.GetAchievementHistoryHandler(db))
 			r.Get("/repeat-sessions", handlers.GetRepeatSessionsHandler(db))
 			r.Get("/daily-loops", handlers.GetDailyLoopsHandler(db))
 			r.Get("/musical-profile", handlers.GetMusicalProfileHandler(db))

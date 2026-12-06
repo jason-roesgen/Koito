@@ -5,13 +5,14 @@ import { durationLabel } from "../components/wrapped/Highlights";
 import { certificationLabel, type CertificationMetric } from "api/certifications";
 import type { WrappedRanking, WrappedYear } from "api/wrapped";
 import { albumScoreLabel } from "api/albumScore";
+import { achievementAmount, achievementCards, achievementDate, achievementDuration, achievementKey, achievementMonth, tierTotal, type AchievementSummary } from "api/achievements";
 import type { WrappedArtistCard } from "api/wrappedMemories";
 import type { SongStory } from "./wrappedStories";
 
 export const exportSizes = { portrait: [1080, 1920], landscape: [1920, 1080], square: [1080, 1080] } as const;
 export type ExportShape = keyof typeof exportSizes;
 export type ExportChapter = { name: string; theme: string; title?: string };
-export type ExportSelection = { profileSection?: ProfileSection; profileCategory?: string; identityPart?: number; identityPattern?: IdentityPattern; artistID?: number; back?: boolean; year?: number; metric?: CertificationMetric; tier?: "gold" | "platinum" | "diamond"; chartStart?: string; chartKind?: "tracks" | "artists"; chartFrequency?: "monthly" | "weekly"; memoryView?: "encounters" | "favorites"; memoryKind?: "track" | "artist"; memoryCategory?: "rediscovered" | "evergreens" | "in_rotation" | "forgotten" };
+export type ExportSelection = { profileSection?: ProfileSection; profileCategory?: string; identityPart?: number; identityPattern?: IdentityPattern; artistID?: number; back?: boolean; year?: number; metric?: CertificationMetric; tier?: "gold" | "platinum" | "diamond"; chartStart?: string; chartKind?: "tracks" | "artists"; chartFrequency?: "monthly" | "weekly"; memoryView?: "encounters" | "favorites"; memoryKind?: "track" | "artist"; memoryCategory?: "rediscovered" | "evergreens" | "in_rotation" | "forgotten"; achievementMonth?: number; achievementCard?: number; achievementTrack?: number };
 type Line = { label: string; value: string; image?: string };
 type MonthSeries = { label: string; values: number[] };
 export type ExportScene = { theme: string; title: string; lead?: string; note?: string; artwork?: string; lines: Line[]; name: string; monthly?: MonthSeries[] };
@@ -63,6 +64,48 @@ function artistScene(report: WrappedYear, card: WrappedArtistCard, back: boolean
   };
 }
 
+function achievementScene(report: WrappedYear, scene: ExportScene, data: AchievementSummary, metric: CertificationMetric, selection: ExportSelection): ExportScene {
+  const song = (id: number) => data.track_catalog[id];
+  const label = metric === "plays" ? "Play-count awards" : "Listening-time awards";
+  if (scene.theme === "achievement-collectible") {
+    const card = achievementCards(data)[selection.achievementCard ?? 0];
+    if (!card) return { ...scene, lead: "No new awards to collect" };
+    const { event } = card;
+    const award = certificationLabel(event.award);
+    return { ...scene, theme: `collectible-${event.award.tier}`, title: song(event.track_id)?.name ?? "Song collectible",
+      name: `${metric}-${selection.back ? "achievement" : "song"}-${achievementKey(event).replaceAll(":", "-")}`,
+      lead: `${card.story} · ${award}`, artwork: song(event.track_id)?.image,
+      lines: selection.back ? [
+        { label: label, value: achievementAmount(metric === "plays" ? event.award.plays : event.award.seconds ?? 0, metric) },
+        { label: "Reached", value: achievementDate(event.award.reached_at, report.period.timezone) },
+        ...(card.elapsed === undefined ? [] : [{ label: "Upgrade time", value: achievementDuration(card.elapsed) }]),
+      ] : [{ label: "Recap", value: String(report.period.year) }],
+    };
+  }
+  if (scene.theme === "award-progress") {
+    return { ...scene, lead: label, lines: [
+      ...data.road_to_diamond.slice(0, 3).map(item => ({
+        label: song(item.track_id)?.name ?? "Track",
+        value: `${achievementAmount((metric === "plays" ? item.target.plays : item.target.seconds ?? 0) - item.current, metric)} to Diamond`,
+      })),
+      ...data.upcoming.slice(0, 2).map(item => ({
+        label: song(item.track_id)?.name ?? "Track",
+        value: `${certificationLabel(item.target)} · ${(100 * item.ratio).toFixed(1)}%`,
+      })),
+    ] };
+  }
+  const month = data.months[(selection.achievementMonth ?? data.gold_rush_month ?? 1) - 1];
+  const artist = data.artists[0];
+  const highlight = data.highest_diamond ?? data.first;
+  return { ...scene, lead: `${label} · ${achievementMonth(month.month)}`, artwork: highlight && song(highlight.track_id)?.image,
+    lines: [
+      { label: "Earned this year", value: `${data.earned.gold} Gold · ${data.earned.platinum} Platinum · ${data.earned.diamond} Diamond` },
+      ...(data.gold_rush_month ? [{ label: "Gold Rush", value: achievementMonth(data.gold_rush_month) }] : []),
+      ...(artist ? [{ label: "Most decorated artist", value: data.artist_catalog[artist.artist_id]?.name ?? "Unknown artist" }] : []),
+      ...month.events.map(event => ({ label: song(event.track_id)?.name ?? "Track", value: certificationLabel(event.award) })),
+    ], monthly: [{ label, values: data.months.map(row => tierTotal(row.counts)) }] };
+}
+
 export function wrappedScene(report: WrappedYear, chapter: ExportChapter, stories: Map<number, SongStory>, selection: ExportSelection = {}): ExportScene {
   const scene: ExportScene = { name: chapter.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/-$/, ""), theme: chapter.theme,
     title: chapter.title ?? chapter.name, lines: [] };
@@ -77,6 +120,11 @@ export function wrappedScene(report: WrappedYear, chapter: ExportChapter, storie
     { label: "Active days", value: number(totals.active_days) }, { label: "Unique songs", value: number(totals.unique_tracks) },
     { label: "Unique artists", value: number(totals.unique_artists) }, { label: "Unique albums", value: number(totals.unique_albums) },
   ];
+  if (["achievement-timeline", "achievement-collectible", "award-progress"].includes(chapter.theme)) {
+    const metric = selection.metric ?? (chapter.theme === "achievement-collectible" && !report.certifications.plays.achievements?.first ? "time" : "plays");
+    const data = report.certifications[metric].achievements;
+    if (data) return achievementScene(report, scene, data, metric, selection);
+  }
   const awardLines = (metric: CertificationMetric) => (["gold", "platinum", "diamond"] as const).map(tier => ({
     label: `${certificationLabel({ tier, multiple: 1 })} · ${metric === "plays" ? "play count" : "listening time"}`,
     value: number(report.certifications[metric].months.reduce((sum, month) => sum + month[tier], 0)),
@@ -264,9 +312,16 @@ export function wrappedScene(report: WrappedYear, chapter: ExportChapter, storie
 }
 
 export function wrappedCollection(report: WrappedYear, chapters: ExportChapter[], stories: Map<number, SongStory>) {
-  return chapters.flatMap(chapter => chapter.theme === "artist-collection"
-    ? [...report.memories.artist_cards].reverse().flatMap(card => [artistScene(report, card, false), artistScene(report, card, true)])
-    : [wrappedScene(report, chapter, stories)]);
+  return chapters.flatMap(chapter => {
+    if (chapter.theme === "artist-collection") return [...report.memories.artist_cards].reverse()
+      .flatMap(card => [artistScene(report, card, false), artistScene(report, card, true)]);
+    if (chapter.theme === "achievement-collectible") {
+      // Keep the ZIP bounded while either face of every card is available individually.
+      return (["plays", "time"] as const).flatMap(metric => report.certifications[metric].achievements?.first
+        ? [wrappedScene(report, chapter, stories, { metric }), wrappedScene(report, chapter, stories, { metric, back: true })] : []);
+    }
+    return [wrappedScene(report, chapter, stories)];
+  });
 }
 
 function palette(theme: string) {

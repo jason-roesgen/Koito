@@ -38,7 +38,7 @@ Koito Wrapped is the next major focus, with a target of 31 December 2026. The [W
 
 | Feature | Status | Inspiration and dependencies |
 |---|---|---|
-| Monthly certification history | **Implemented locally in Wrapped** | Monthly events for play-count and listening-time awards, using existing threshold-crossing dates and the recap timezone. An independent Hall of Fame view remains planned. |
+| Monthly certification history | **Implemented locally** | Hall of Fame calendar navigation, paginated crossings, period leaders and cutoff-based progress for both metrics. Wrapped adds Gold Rush, first and highest awards, tier upgrades, an animated timeline and collectible exports. [Definitions](WRAPPED.md#certification-analytics) |
 | Annual statistics and JSON export | **Implemented locally** | Versioned totals, rankings, Repeat Sessions, Daily Loops, awards, historical charts, year bookends and featured-song details. The export can feed my separate 2026 Wrapped project. |
 | Interactive annual Wrapped | **In development** | Themed chapters, immersive mode, a five-song countdown with verified stories, and an interactive monthly and weekly chart race. The presentation and export use the same annual report. |
 | Musical Memories and Time Machine | **Implemented locally in Wrapped** | Multi-year archive with defining favorites, first recorded encounters, favorite returns and year-over-year comparisons. Standalone history and comparison views remain planned. |
@@ -85,7 +85,7 @@ The separate Wrapped project can use the annual contract independently of the Ko
 |---|---|---|
 | Telegram certification notifications | **Planned** | Send optional alerts for newly earned awards. Needs server-side credentials, persistent delivery tracking to prevent repeated alerts, and a way to handle historical imports without sending a backlog. Scrobble ingestion should succeed independently of notification delivery. |
 | Personal listening records | **Annual records implemented locally in Wrapped** | Inspired by stats.fm. Build a standalone all-time view for listening days, runs and other personal bests using the existing metrics and calendar rules. |
-| Global progress toward upcoming certifications | **Planned extension** | Track pages already show the next award. Add a cross-track view of approaching milestones, with separate play-count and listening-time modes and clear progress ordering. |
+| Global progress toward upcoming certifications | **Implemented locally in Hall of Fame and Wrapped** | Cross-track next-award and first-Diamond rankings in both metrics, as of the selected period cutoff. An independent dashboard view remains optional. |
 
 ## v0.9.0 — Advanced Listening Intelligence
 

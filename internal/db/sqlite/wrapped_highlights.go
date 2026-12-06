@@ -13,7 +13,7 @@ import (
 
 var wrappedTiers = [...]string{"gold", "platinum", "diamond"}
 
-func loadWrappedHighlights(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, tracks, artists map[int32]wrappedCounts, credits map[int32][]int32) error {
+func loadWrappedHighlights(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, artists map[int32]wrappedCounts, credits map[int32][]int32) error {
 	period := report.Period
 	start, end := period.Start.Unix(), min(period.EndExclusive.Unix(), period.AsOf.Unix()+1)
 
@@ -25,7 +25,7 @@ func loadWrappedHighlights(ctx context.Context, tx *sql.Tx, report *db.WrappedYe
 		db.CertificationPlays: newWrappedAwards(),
 		db.CertificationTime:  newWrappedAwards(),
 	}
-	if err := scanWrappedHistory(ctx, tx, report, start, end, tracks, artists, credits); err != nil {
+	if err := scanWrappedHistory(ctx, tx, report, start, end, artists, credits); err != nil {
 		return err
 	}
 	awardTracks := map[int32]*models.SimpleTrack{}
@@ -142,25 +142,23 @@ func newWrappedAwards() *db.WrappedAwards {
 }
 
 func scanWrappedHistory(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, start, end int64,
-	tracks, artists map[int32]wrappedCounts, credits map[int32][]int32,
+	artists map[int32]wrappedCounts, credits map[int32][]int32,
 ) error {
 	// Stream each track's history in order through the existing track/time
 	// index. The archive, memories and annual crossing dates share this pass.
-	rows, err := tx.QueryContext(ctx, `
-		SELECT t.id, t.release_id, t.duration, l.listened_at
-		FROM tracks t CROSS JOIN listens l ON l.track_id = t.id
-		WHERE l.listened_at < ?
-		ORDER BY t.id, l.listened_at`, report.Period.AsOf.Unix()+1)
+	rows, err := tx.QueryContext(ctx, achievementListensSQL, report.Period.AsOf.Unix()+1)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 
 	memory := newWrappedMemoryBuilder(report, credits)
+	playAchievements := newAchievements(db.CertificationPlays, report.Period.Start, credits, 0)
+	timeAchievements := newAchievements(db.CertificationTime, report.Period.Start, credits, 0)
 	var history memoryTrackHistory
 	var detail *db.WrappedSongDetail
 	var plays, timed *db.TrackCertifications
-	var seenPlays, seenTime map[string]bool
+	seenPlays, seenTime := make(map[string]bool, 3), make(map[string]bool, 3)
 	for rows.Next() {
 		var track, album int32
 		var at, duration int64
@@ -172,6 +170,8 @@ func scanWrappedHistory(ctx context.Context, tx *sql.Tx, report *db.WrappedYear,
 			if history.id != 0 {
 				memory.finishTrack(history)
 			}
+			playAchievements.finishTrack(plays)
+			timeAchievements.finishTrack(timed)
 			history = memoryTrackHistory{id: track, first: stamp, years: map[int]int64{}}
 			if at >= start && at < end {
 				report.Identity.FirstPlays++
@@ -181,9 +181,10 @@ func scanWrappedHistory(ctx context.Context, tx *sql.Tx, report *db.WrappedYear,
 				detail.FirstRecordedAt = &stamp
 			}
 			plays, timed = nil, nil
-			if _, active := tracks[track]; active {
+			if at < end {
 				plays, timed = db.NewTrackCertifications(track, ""), db.NewTrackTimeCertifications(track, "")
-				seenPlays, seenTime = map[string]bool{}, map[string]bool{}
+				clear(seenPlays)
+				clear(seenTime)
 			}
 		}
 		memory.add(&history, album, stamp, max(duration, 0))
@@ -193,6 +194,8 @@ func scanWrappedHistory(ctx context.Context, tx *sql.Tx, report *db.WrappedYear,
 		plays.AddListen(stamp)
 		timed.AddTimedListen(stamp, duration)
 		if len(plays.History)+len(timed.History) > 0 {
+			playAchievements.add(track, plays.History)
+			timeAchievements.add(track, timed.History)
 			month := int(stamp.In(report.Period.Start.Location()).Month())
 			if detail != nil && at >= start {
 				saveWrappedSongAwards(detail.Awards[db.CertificationPlays], plays.History)
@@ -211,6 +214,14 @@ func scanWrappedHistory(ctx context.Context, tx *sql.Tx, report *db.WrappedYear,
 	}
 	if history.id != 0 {
 		memory.finishTrack(history)
+	}
+	playAchievements.finishTrack(plays)
+	timeAchievements.finishTrack(timed)
+	for _, builder := range []*achievementBuilder{playAchievements, timeAchievements} {
+		if err := builder.finish(ctx, tx, nil); err != nil {
+			return err
+		}
+		report.Certifications[builder.metric].Achievements = &builder.result
 	}
 	var returning, credited int64
 	for id, count := range artists {

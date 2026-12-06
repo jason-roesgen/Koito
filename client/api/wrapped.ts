@@ -1,5 +1,6 @@
 import type { MusicalProfile } from "./musicalProfile";
 import type { WrappedAlbumScores } from "./albumScore";
+import type { AchievementSummary } from "./achievements";
 import type { WrappedIdentity } from "./wrappedIdentity";
 import type { WrappedMemories } from "./wrappedMemories";
 import type { WrappedCharts, WrappedSongDetail, WrappedTrackMoment } from "./wrappedCharts";
@@ -14,6 +15,7 @@ export type WrappedFastestAward = {
   award: Certification;
 };
 export type WrappedAwards = {
+  achievements?: AchievementSummary;
   representative?: { track_id: number; title: string; award: Certification };
   months: ({ month: number } & Record<WrappedAwardTier, number>)[];
   fastest: Record<WrappedAwardTier, WrappedFastestAward[]>;

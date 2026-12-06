@@ -14,12 +14,15 @@ import { Soundtrack, useSoundtrackAvailability, type SoundtrackTrack } from "../
 import { WrappedExports } from "../components/wrapped/Exports";
 import { awardTrack, type ExportSelection } from "../utils/wrappedExport";
 import { ListeningPatterns, ListeningRhythm, MusicalIdentity } from "../components/wrapped/Identity";
+import { AchievementStories } from "../components/wrapped/AchievementStories";
+import { achievementCards } from "api/achievements";
 import "./wrapped.css";
 import "./wrapped-stories.css";
 import "./wrapped-memories.css";
 import "./wrapped-media.css";
 import "./wrapped-identity.css";
 import "./wrapped-profile.css";
+import "./wrapped-achievements.css";
 import { profileChapterSelection, profileStoryReady, profileWorldKeys, WrappedProfileChapter, type ProfileChapter } from "../components/wrapped/MusicalWorld";
 
 export async function clientLoader({ request }: LoaderFunctionArgs) {
@@ -236,6 +239,16 @@ function Presentation({ data }: { data: WrappedYear }) {
         content: <ListeningPatterns report={data} onSelect={selectDetails} onSoundtrack={soundtrackAvailable ? chooseSoundtrack : undefined} /> },
     );
     const profile = data.musical_profile;
+    if (Object.values(data.certifications).some(awards => awards.achievements)) {
+      slides.push({ theme: "achievement-timeline", name: "Certification timeline", title: "The year in milestones",
+        content: <AchievementStories report={data} theme="achievement-timeline" onSelect={selectDetails} /> });
+      if (Object.values(data.certifications).some(awards => awards.achievements?.first)) {
+        slides.push({ theme: "achievement-collectible", name: "Award collection", title: "A collection of firsts and records",
+          content: <AchievementStories report={data} theme="achievement-collectible" onSelect={selectDetails} /> });
+      }
+      slides.push({ theme: "award-progress", name: "Road to Diamond", title: "Your next milestone",
+        content: <AchievementStories report={data} theme="award-progress" onSelect={selectDetails} /> });
+    }
     if (profile) {
       const chapter = (theme: ProfileChapter, name: string, title: string) => ({
         theme,name,title,content:<WrappedProfileChapter data={profile} theme={theme} onSelect={selectDetails} />,
@@ -343,6 +356,17 @@ function chapterSoundtrack(data: WrappedYear, theme: string, selection: ExportSe
     return profileChapterSelection(data.musical_profile,theme as ProfileChapter,selection)?.track;
   }
   switch (theme) {
+    case "achievement-timeline":
+    case "achievement-collectible":
+    case "award-progress": {
+      const awards = data.certifications[selection.metric ?? "plays"].achievements;
+      if (!awards) return undefined;
+      const id = theme === "achievement-timeline" ? selection.achievementTrack ??
+        awards.months[(selection.achievementMonth ?? awards.gold_rush_month ?? 1) - 1]?.events[0]?.track_id
+        : theme === "achievement-collectible" ? achievementCards(awards)[selection.achievementCard ?? 0]?.event.track_id
+          : (awards.road_to_diamond[0] ?? awards.upcoming[0])?.track_id;
+      return track(id, awards.track_catalog);
+    }
     case "artist":
     case "artist-collection": {
       const cards = data.memories.artist_cards;

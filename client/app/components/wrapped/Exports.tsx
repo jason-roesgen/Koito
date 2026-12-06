@@ -17,6 +17,7 @@ export function WrappedExports({ report, chapters, current, stories, selection }
   const [progress, setProgress] = useState("");
   const [busy, setBusy] = useState(false);
   const controller = useRef<AbortController | null>(null);
+  const twoFaces = ["artist-collection", "achievement-collectible"].includes(current.theme);
   useEffect(() => () => controller.current?.abort(), []);
 
   async function save(zip: boolean) {
@@ -41,7 +42,7 @@ export function WrappedExports({ report, chapters, current, stories, selection }
         name = `${prefix}.zip`;
       } else {
         const chapter = subject === "rankings" ? rankings : subject === "awards" ? awards : subject === "identity" ? identity : current;
-        const scene = wrappedScene(report, chapter, stories, current.theme === "artist-collection" && subject === "other-face"
+        const scene = wrappedScene(report, chapter, stories, twoFaces && subject === "other-face"
           ? { ...selection, back: !selection.back } : selection);
         file = await renderWrappedPNG(scene, shape, year, job.signal, report.dataset === "synthetic");
         name = `${prefix}-${scene.name}.png`;
@@ -73,10 +74,10 @@ export function WrappedExports({ report, chapters, current, stories, selection }
           <option value={key} key={key}>{key[0].toUpperCase() + key.slice(1)} ({exportSizes[key].join(" × ")})</option>
         ))}
       </select></label>
-      <label>Image<select value={subject === "other-face" && current.theme !== "artist-collection" ? "current" : subject}
+      <label>Image<select value={subject === "other-face" && !twoFaces ? "current" : subject}
         onChange={event => setSubject(event.target.value)}>
         <option value="current">Current chapter</option>
-        {current.theme === "artist-collection" && <option value="other-face">Other face of this card</option>}
+        {twoFaces && <option value="other-face">Other face of this card</option>}
         <option value="rankings">Rankings summary</option>
         <option value="awards">Awards summary</option>
         {report.totals.plays > 0 && <option value="identity">Listener identity card</option>}

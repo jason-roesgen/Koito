@@ -61,7 +61,7 @@ func (s *Sqlite) GetWrappedYear(ctx context.Context, period db.WrappedPeriod, ra
 	report.Artists = wrappedTopFive(artists, rankBy)
 	report.Albums = wrappedTopFive(albums, rankBy)
 	createWrappedSongDetails(report, history)
-	if err := loadWrappedHighlights(ctx, tx, report, tracks, artists, credits); err != nil {
+	if err := loadWrappedHighlights(ctx, tx, report, artists, credits); err != nil {
 		return nil, err
 	}
 	if err := identity.finish(ctx, tx, report, tracks, artists, credits); err != nil {

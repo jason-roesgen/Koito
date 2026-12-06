@@ -40,9 +40,9 @@ I want a musical year-in-review that feels like an experience and shows me what 
 
 ### Hall of Fame and certifications
 
-- **Implemented locally:** Monthly Gold, Platinum and Diamond events for play-count and estimated listening-time awards within Wrapped. Adding monthly history to the existing Hall of Fame page remains planned.
-- **Implemented locally:** Top five fastest songs to first earn each tier in the selected year. **Planned:** Fastest upgrades, newly discovered tracks that earned awards, first award of the year, most decorated artists, highest multipliers and Road to Diamond.
-- **Definition:** Certification speed is elapsed time from the first recorded listen to the actual threshold-crossing event. Use earlier history when a track was first played before the selected year. For upgrades, define and label the interval between awards separately. Reuse the existing [threshold and award engine](internal/db/certifications.go).
+- **Implemented locally:** Calendar-based Hall of Fame history and an animated Wrapped timeline with annual Gold, Platinum and Diamond totals, Gold Rush, first award and highest Diamond earned. Both surfaces support Plays and Listening time.
+- **Implemented locally:** Fastest first-tier upgrades, most decorated artists, next-award progress and Road to first Diamond. Wrapped adds metallic song and achievement cards with contextual soundtrack and PNG export.
+- **Planned:** A dedicated story for newly recorded favorites that also earned awards.
 
 ### Musical memories and Time Machine
 
@@ -107,6 +107,7 @@ The [versioning policy](VERSIONING.md#methodologies-and-roadmap-compatibility) d
 | Album Score | Optional `album_scores` contains `eligible_albums` and up to five `top` entries with Koito album IDs, names, artwork and score components. It uses the same annual window regardless of `rank_by`. The field is omitted if no albums can be scored. [Methodology](#album-score) |
 | Listening Evolution | The recap detects runs using only listens inside its annual window. A run crossing New Year can appear as separate pieces if each qualifies for three consecutive plays. Daily Loops require 50 plays of one track on the same local date by one listener. Both use the standalone detection rules within that window. |
 | Certification events | Count every threshold crossing in its local calendar month for each metric and tier, including upgrades. Fastest awards rank one result per track and tier if its first crossing of that tier occurred in the selected year. Speed starts at the first stored listen, including earlier years. Ties use track ID. Time awards use current catalog duration, so later metadata or history corrections can change historical results. |
+| Achievement stories | Each `certifications.plays` and `certifications.time` entry can include an optional `achievements` summary. It has its own methodology and revision, and leaves legacy monthly totals and fastest first-tier lists intact. [Definitions](#certification-analytics) |
 | Historical charts | `historical_charts` contains monthly and weekly top-ten frames for songs and artists and deduplicated name and artwork catalogs keyed by ID. Period dates are local, with an exclusive end date. Weekly frames start on Monday and clip at the selected year boundaries. Current-year charts stop at the current period and flag it as partial, including its standings through `as_of`. Both rankings use the selected metric, break ties by lower entity ID, and credit every artist on a track. |
 | Chart highlights | Peaks retain the earliest best rank for published and featured entities. Climbs compare the full ranks of the same entity in consecutive periods and keep up to five improvements that land in the top ten. Leader changes compare adjacent periods with leaders. An empty period breaks a reign and has no number one. The earliest equal-length reign wins. |
 | Bookends | `bookends.first` and `bookends.last` identify the first and last stored plays inside the annual window. The lower track ID breaks timestamp ties. Both are null for an empty year. Look up their titles and covers in `historical_charts.track_catalog`. |
@@ -126,6 +127,22 @@ The [versioning policy](VERSIONING.md#methodologies-and-roadmap-compatibility) d
 | Sources and artwork | `dataset` distinguishes recorded from synthetic history. Artwork paths are Koito references. A consumer of the JSON resolves relative artwork against its Koito instance or supplies its own assets. |
 
 The [annual contract](internal/db/wrapped.go) and [SQLite reader](internal/db/sqlite/wrapped.go) use one read transaction. Totals, chart buckets, bookends and identity activity share the annual scan. Identity adds occupied track/day and track/daypart buckets, and reuses the repeat-session observer and the existing shared historical pass for first recorded encounters. The archive, memories, artist cards and annual award crossings also use that pass, ordered by track with the existing track/timestamp index. Identity loads names and artwork for the published results in batches. The report includes `musical_identity.track_catalog` and `artist_catalog` so clients can resolve those IDs. Slides use the returned report. Large archives can increase request time and memory use, and Pi 4 performance remains to be measured. The additive JSON fields retain schema version 1 and require no database migration.
+
+## Certification analytics
+
+Methodology `certification_analytics`, revision **1**, uses the [existing award rules](internal/db/certifications.go). The monthly Hall of Fame window begins at local midnight on the first day and ends at the next month or the current recorded second, whichever comes first. Wrapped uses the same calendar convention for the selected year. Awards and progress in historical reports use only plays before that window’s exclusive cutoff. Estimated listening time uses positive stored catalog duration per play.
+
+| Story | Definition |
+|---|---|
+| Annual totals and held awards | Each reached threshold contributes one event to its assigned tier. A 2× Diamond crossing adds one Diamond event. Play-count steps award one tier even when thresholds coincide. A listen can cross multiple estimated-time thresholds. Plays and time are separate summaries. Held awards count each previously certified track once under its last award before the window. |
+| Gold Rush and first award | Gold Rush is the month with the most new crossings across all three tiers within one metric. The earlier month wins ties. First award uses the earliest timestamp, then lower track ID and threshold. |
+| Fastest upgrades | Measure first Gold to first Platinum and first Platinum to first Diamond, even when the starting award predates the selected window. The destination must occur within it. Ties use lower track ID. Same-listen upgrades can take zero seconds. The original first-tier speed still measures from the first recorded play. |
+| Highest Diamond | The Hall of Fame ranks up to five tracks by their highest Diamond multiplier newly earned in the window. Wrapped highlights the leader. Ties favor the earliest crossing, then lower track ID. |
+| Most decorated artists | Rank by distinct songs with new awards, then number of new crossing events and lower artist ID. A collaboration credits each artist once for the song and its qualifying events. Global totals count each crossing once. Artist totals can therefore exceed global totals when added together. |
+| Progress | Rank the five closest tracks by accumulated plays or estimated seconds divided by the relevant cumulative target, with ties by lower track ID. Road to Diamond tracks the first Diamond only. The upcoming list uses the next eligible award, including repeat tiers. Zero-credit tracks are excluded from the respective metric. |
+| Timeline and exports | Hall of Fame paginates all crossings newest first, with lower track ID and threshold for same-second ties. Wrapped keeps three chronological examples per month plus full counts. Each story card face exports individually, and the ZIP includes both faces of the leading card per metric when available. |
+
+Wrapped shares the existing ordered history scan for these calculations. The separate Hall of Fame History endpoint streams recorded listens through the selected month before loading artwork in batches. The directory keeps its existing indexed all-time queries. Imports, deletions, duration edits and changes to artist credits can update earlier results. No additional database schema is required. Performance on a production-sized Pi 4 database remains unverified.
 
 ## Album Score
 

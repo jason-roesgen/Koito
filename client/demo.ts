@@ -3,6 +3,7 @@ import { demoIdentity } from "./wrappedDemoIdentity";
 import { wrappedDemoAudio } from "./wrappedDemoAudio";
 import { buildWrappedDemoMemories } from "./wrappedDemoMemories";
 import { wrappedDemoCharts } from "./wrappedDemoCharts";
+import { demoAchievementPeriod, demoAchievements } from "./wrappedDemoAchievements";
 import { demoHallOfFame } from "./app/utils/hallOfFame";
 import type { Plugin } from "vite";
 import type { DailyLoop, DailyLoopPage, RepeatSession, RepeatSessionPage } from "./api/repeatSessions";
@@ -27,6 +28,7 @@ export function demoDataPlugin(): Plugin {
   const artists: Artist[] = names.map((name, i) => ({ ...base, id: i + 1, name, image: artwork(i), aliases: [], is_primary: true }));
   const albums: Album[] = titles.map((title, i) => ({ ...base, id: i + 1, title, image: artwork(i), artists: [{ id: i + 1, name: names[i] }], is_various_artists: false }));
   const tracks: Track[] = albums.flatMap((album, i) => ["First Light", "Side Streets", "Drift", "Open Water", "Homeward", "Last Train"].map((name, j) => ({ ...base, id: i * 6 + j + 1, title: `${name} (${album.title})`, image: album.image, artists: album.artists, album_id: album.id })));
+  tracks[30].artists = [...tracks[30].artists, { id: artists[2].id, name: artists[2].name }];
   const duration = (track: Track) => 150 + (track.id * 37) % 210;
   let history: { time: string; track: Track }[] = [];
   for (let d = 450; d >= 0; d--) {
@@ -142,6 +144,12 @@ export function demoDataPlugin(): Plugin {
     }
   }
   history.sort((a, b) => b.time.localeCompare(a.time) || a.track.id - b.track.id);
+  const listensByTrack = new Map<number, string[]>();
+  for (const row of [...history].reverse()) {
+    const list = listensByTrack.get(row.track.id) ?? [];
+    if (!listensByTrack.has(row.track.id)) listensByTrack.set(row.track.id, list);
+    list.push(row.time);
+  }
   const repeatSessions = wrappedRepeats(history);
   type Listen = typeof history[number];
   const matches = (l: Listen, p: URLSearchParams) =>
@@ -242,20 +250,21 @@ export function demoDataPlugin(): Plugin {
     let representative: WrappedAwards["representative"];
     const tiers = ["gold", "platinum", "diamond"] as const;
     const monthFormat = new Intl.DateTimeFormat("en", { timeZone: timezone, month: "numeric" });
-    for (const track of tracks) {
-      const first = firstPlays.get(track.id);
+    const snapshots = tracks.map(track => trackCertifications(track, metric, end.getTime()));
+    for (const track of snapshots) {
+      const first = firstPlays.get(track.track_id);
       if (first === undefined) continue;
       const seen = new Set<Certification["tier"]>();
-      for (const award of trackCertifications(track, metric).history) {
+      for (const award of track.history) {
         const at = Date.parse(award.reached_at);
         if (at >= start.getTime() && at < end.getTime()) {
           months[Number(monthFormat.format(at)) - 1][award.tier]++;
           const tier = tiers.indexOf(award.tier), bestTier = representative ? tiers.indexOf(representative.award.tier) : -1;
           if (!representative || tier > bestTier || (tier === bestTier && award.reached_at > representative.award.reached_at)) {
-            representative = { track_id: track.id, title: track.title, award };
+            representative = { track_id: track.track_id, title: track.title, award };
           }
           if (!seen.has(award.tier)) fastest[award.tier].push({
-            track_id: track.id, title: track.title, elapsed_seconds: Math.floor(at / 1000) - Math.floor(first / 1000), award,
+            track_id: track.track_id, title: track.title, elapsed_seconds: Math.floor(at / 1000) - Math.floor(first / 1000), award,
           });
         }
         seen.add(award.tier);
@@ -264,7 +273,7 @@ export function demoDataPlugin(): Plugin {
     for (const tier of ["gold", "platinum", "diamond"] as const) {
       fastest[tier] = fastest[tier].sort((a, b) => a.elapsed_seconds - b.elapsed_seconds || a.track_id - b.track_id).slice(0, 5);
     }
-    return { months, fastest, representative };
+    return { months, fastest, representative, achievements: demoAchievements(snapshots, tracks, artists, start, timezone, metric).result };
   }
   function demoAlbumScores(rows: Listen[]): WrappedAlbumScores["top"] {
     const counts = new Map<number, number>();
@@ -419,8 +428,9 @@ export function demoDataPlugin(): Plugin {
     const tier = threshold % 1000 === 0 ? "diamond" : threshold % 400 === 0 ? "platinum" : "gold";
     return { tier, multiple: threshold / (tier === "diamond" ? 1000 : tier === "platinum" ? 400 : 200), plays: threshold, reached_at: time };
   }
-  function trackCertifications(track: Track, metric: CertificationMetric): TrackCertifications {
-    const listens = history.filter(listen => listen.track.id === track.id).sort((a, b) => a.time.localeCompare(b.time));
+  function trackCertifications(track: Track, metric: CertificationMetric, end = Infinity): TrackCertifications {
+    const all = listensByTrack.get(track.id) ?? [];
+    const listens = end === Infinity ? all : all.filter(at => Date.parse(at) < end);
     if (metric === "time") {
       const length = duration(track);
       const seconds = listens.length * length;
@@ -432,14 +442,14 @@ export function demoDataPlugin(): Plugin {
       }));
       const ladder = [...targets, ...diamonds];
       const awards = ladder.filter(target => seconds >= target.seconds).map(target => ({
-        ...target, reached_at: listens[Math.ceil(target.seconds / length) - 1].time,
+        ...target, reached_at: listens[Math.ceil(target.seconds / length) - 1],
       }));
       return {
         track_id: track.id, title: track.title, plays: listens.length, seconds,
         current: awards.at(-1) ?? null, next: ladder[awards.length], history: awards,
       };
     }
-    const awards = listens.flatMap((listen, index) => (index + 1) % 200 === 0 ? [awardAt(index + 1, listen.time)] : []);
+    const awards = listens.flatMap((at, index) => (index + 1) % 200 === 0 ? [awardAt(index + 1, at)] : []);
     return { track_id: track.id, title: track.title, plays: listens.length, current: awards.at(-1) ?? null, next: awardAt((Math.floor(listens.length / 200) + 1) * 200), history: awards };
   }
   function milestoneHistory(): MilestoneHistory {
@@ -544,6 +554,16 @@ export function demoDataPlugin(): Plugin {
         }
         const rows = select(p);
         const metric = p.get("metric") === "time" ? "time" : "plays";
+        if (path === "hall-of-fame/history") {
+          const period = demoAchievementPeriod(p, new Date());
+          if (!period) return send({ error: "Invalid certification history filters" }, 400);
+          const { start, end, history: fields } = period;
+          const snapshots = tracks.map(track => trackCertifications(track, fields.metric, end.getTime()));
+          const { result, events } = demoAchievements(snapshots, tracks, artists, start, fields.timezone, fields.metric);
+          const offset = (fields.page - 1) * fields.items_per_page;
+          return send({ ...result, ...fields, timeline: events.slice(offset, offset + fields.items_per_page),
+            has_next_page: events.length > offset + fields.items_per_page });
+        }
         if (path === "hall-of-fame") {
           const songs = tracks.flatMap(track => {
             const certificate = trackCertifications(track, metric);

@@ -90,3 +90,45 @@ func TestWrappedSoundtrackRequiresSessionEvenWhenWrappedIsPublic(t *testing.T) {
 		require.Equal(t, http.StatusNotFound, response.StatusCode) // disabled by default
 	}
 }
+
+func TestAchievementHistoryAPILoginAndValidation(t *testing.T) {
+	login(t)
+	cfg.SetLoginGate(true)
+	t.Cleanup(func() { cfg.SetLoginGate(false) })
+	path := host() + "/apis/web/v1/hall-of-fame/history"
+	anonymous, err := http.Get(path)
+	require.NoError(t, err)
+	require.NoError(t, anonymous.Body.Close())
+	require.Equal(t, http.StatusUnauthorized, anonymous.StatusCode)
+
+	for _, tc := range []struct {
+		query string
+		code  int
+	}{
+		{"?month=2024-03&metric=time&tz=Europe/Berlin", http.StatusOK},
+		{"?month=2024-3", http.StatusBadRequest},
+		{"?month=9999-12", http.StatusBadRequest},
+		{"?metric=both", http.StatusBadRequest},
+		{"?page=0", http.StatusBadRequest},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			request, err := http.NewRequest(http.MethodGet, path+tc.query, nil)
+			require.NoError(t, err)
+			request.AddCookie(&http.Cookie{Name: "koito_session", Value: session})
+			response, err := http.DefaultClient.Do(request)
+			require.NoError(t, err)
+			defer response.Body.Close()
+			require.Equal(t, tc.code, response.StatusCode)
+			if tc.code == http.StatusOK {
+				var history db.AchievementHistory
+				require.NoError(t, json.NewDecoder(response.Body).Decode(&history))
+				require.Equal(t, "private, no-store", response.Header.Get("Cache-Control"))
+				require.Equal(t, "2024-03", history.Month)
+				require.Equal(t, "Europe/Berlin", history.Timezone)
+				require.Equal(t, "time", history.Metric)
+				require.Equal(t, 1, history.Revision)
+				require.NotNil(t, history.Timeline)
+			}
+		})
+	}
+}
