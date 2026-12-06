@@ -205,6 +205,7 @@ export default function WrappedStudio() {
         <button type="submit" className="wrapped-action">Load live recap</button>
       </Form>
       <Link className="wrapped-action" to={`/wrapped${wrappedViewQuery(report, saved?.edition)}`}>Open presentation</Link>
+      <Link className="wrapped-action" to={`/wrapped/playground${wrappedViewQuery(report, saved?.edition)}`}>Presentation playground</Link>
     </header>
     {report.dataset === "synthetic" && <p className="text-sm text-(--color-fg-secondary)">Demo editions are temporary and use fictional history.</p>}
     {saved && <section className="card p-4 space-y-2">

@@ -192,6 +192,17 @@ The local AMD64 benchmark averaged about 351 ms per preview and apply across thr
 
 [Navidrome API support](https://www.navidrome.org/docs/developers/subsonic-api/#searching) · [OpenSubsonic song fields](https://opensubsonic.github.io/docs/responses/child/) · [OpenSubsonic album fields](https://opensubsonic.github.io/docs/responses/albumid3/)
 
+## Presentation playground
+
+Open the presentation playground through Wrapped Studio to compare four experimental directions on the same six sample chapters. It uses the selected live recap or saved edition, and switching directions keeps the selected chapter.
+
+- **Cosmic** layers cover art over orbital paths and a receding star field. The artwork responds subtly to pointer movement.
+- **Kinetic editorial** uses oversized type, a hard-edged color split, and clipped number and text reveals.
+- **Prestige** places artwork in a metallic frame with a moving reflection and subtle pointer tilt.
+- **Digital soundscape** uses a luminous grid and staged bar reveals. Bars show monthly plays, hourly plays for Musical Identity, or monthly certifications for Achievements. Soundtrack playback adds a gentle pulse.
+
+Replay motion restarts the selected chapter. The layouts reflow on smaller screens, and reduced motion shows the finished scene without moving artwork, orbiting paths or animated bars. The playground uses CSS animation and the existing soundtrack control.
+
 ## Wrapped Studio and Archives
 
 Open `/wrapped/studio` using the link in Wrapped. Select a year and ranking metric for a live recap or a partial-year preview. Studio provides direct chapter links, collectible and summary galleries, PNG and ZIP exports, and annual JSON. Multiple named editions can share a year. Compare saved headline totals with their cutoffs side by side. Rename changes the display name only. Regenerate creates a new edition from current history. Deletion is a separate explicit action.

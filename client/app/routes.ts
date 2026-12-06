@@ -15,5 +15,6 @@ export default [
   route("/musical-profile", "routes/MusicalProfile.tsx"),
   route("/wrapped", "routes/WrappedPage.tsx"),
   route("/wrapped/studio", "routes/WrappedStudio.tsx"),
+  route("/wrapped/playground", "routes/WrappedPlayground.tsx"),
   route("/theme-helper", "routes/ThemeHelper.tsx"),
 ] satisfies RouteConfig;
