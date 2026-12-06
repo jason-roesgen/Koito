@@ -5,6 +5,7 @@ import type { WrappedYear } from "api/wrapped";
 import type { IdentitySignal } from "api/wrappedIdentity";
 import { durationLabel } from "./Highlights";
 import { MemoryArtwork } from "./Memories";
+import { ProfileIdentityNotes } from "./MusicalWorld";
 import type { ExportSelection } from "../../utils/wrappedExport";
 import type { SoundtrackTrack } from "./Soundtrack";
 
@@ -49,6 +50,7 @@ export function MusicalIdentity({ report }: { report: WrappedYear }) {
         <div><dt>Plays of top five songs</dt><dd>{identityPercent(data.top_five_track_share)}</dd></div>
         <div><dt>Effective songs / artists</dt><dd>{data.effective_tracks.toFixed(1)} / {data.effective_artists.toFixed(1)}</dd></div>
       </dl>
+      <ProfileIdentityNotes data={report.musical_profile} />
       <details>
         <summary>Profile evidence and definitions</summary>
         {profiles.length > 0 && <ul>{profiles.map(signal => <li key={signal.label}>

@@ -1,0 +1,59 @@
+.musical-profile {
+  --profile-accent: var(--color-accent, var(--color-info, #84cabb));
+  display: grid;
+  gap: 1rem;
+  width: min(100%, 72rem);
+  min-width: 0;
+  margin-inline: auto;
+  padding: clamp(1rem, 3.5vw, 2.5rem);
+}
+.profile-intro { display: flex; align-items: center; gap: 1rem; min-width: 0; }
+.profile-intro svg { color: var(--profile-accent); flex: none; width: 2.5rem; height: 2.5rem; }
+.profile-intro h1 { font-size: clamp(1.8rem, 5vw, 3.1rem); line-height: 1.12; font-weight: 800; }
+.profile-intro p, .profile-panel p { color: var(--color-fg-secondary); }
+.profile-panel, .profile-filters {
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: .85rem;
+  padding: clamp(.8rem, 2vw, 1.35rem);
+  min-width: 0;
+}
+.profile-panel h2 { font-size: 1.35rem; font-weight: 730; margin-bottom: .3rem; }
+.profile-panel h3, .profile-leaders h3 { font-weight: 700; }
+.profile-panel a:hover, .profile-leaders a:hover { text-decoration: underline; }
+.profile-filters, .profile-tabs { display: flex; flex-wrap: wrap; align-items: end; gap: .7rem; }
+.profile-filters label { display: grid; gap: .22rem; font-size: .88rem; max-width: 100%; }
+.profile-filters :is(select,input), .wrapped-profile select {
+  border: 1px solid var(--color-border);
+  border-radius: .4rem;
+  padding: .48rem .65rem;
+  background: var(--color-bg);
+  max-width: 100%;
+}
+.profile-tabs a {
+  display: flex; align-items: center; gap: .45rem; padding: .48rem .72rem; border-radius: .5rem;
+  border: 1px solid var(--color-border); color: var(--color-fg-secondary);
+}
+.profile-tabs a[aria-current] { background: var(--color-bg-secondary); color: var(--color-fg); border-color: var(--profile-accent); }
+.profile-stat { margin: .6rem 0; font-size: clamp(1.5rem, 4vw, 2.6rem); font-weight: 800; }
+.profile-stat span { font-size: .9rem; font-weight: 500; }
+.profile-table-scroll, .profile-trend-scroll { overflow-x: auto; max-width: 100%; }
+.profile-table-scroll table { width: 100%; text-align: left; font-size: .9rem; }
+.profile-table-scroll :is(th,td) { padding: .45rem .3rem; border-bottom: 1px solid var(--color-border); }
+.profile-bars { display: grid; gap: .7rem; margin: .8rem 0; }
+.profile-bars li { overflow-wrap: anywhere; }
+.profile-bars li[data-selected="true"] a { text-decoration: underline; text-underline-offset: 3px; }
+.profile-bars li > div { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
+.profile-bars li span { text-align: right; font-size: .86rem; flex-shrink: 0; }
+.profile-bars i { display: block; margin-top: .25rem; border-radius: 10px; height: .36rem; background: var(--color-border); overflow: hidden; }
+.profile-bars i::before { display: block; content: ""; width: var(--share); height: 100%; background: var(--profile-accent); border-radius: inherit; }
+.profile-trend { width: max(100%, calc(var(--months) * 4rem)); display: grid; grid-template-columns: repeat(var(--months), minmax(0,1fr)); gap: .32rem; margin: .75rem 0; }
+.profile-trend li { display: grid; justify-items: center; font-size: .7rem; gap: .15rem; }
+.profile-trend li > div { height: 4.75rem; width: 72%; display: flex; align-items: end; background: var(--color-border); border-radius: .32rem; overflow: hidden; }
+.profile-trend i { width: 100%; background: var(--profile-accent); }
+.profile-dayparts, .profile-leaders { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fit,minmax(min(100%,15rem),1fr)); margin-top: .75rem; }
+.profile-dayparts > div, .profile-leaders > div { min-width: 0; border: 1px solid var(--color-border); border-radius: .65rem; padding: .65rem; }
+.profile-leaders li { display: flex; justify-content: space-between; gap: .45rem; margin: .35rem 0; }
+.profile-leaders li a { overflow-wrap: anywhere; }
+.profile-leaders li span { flex-shrink: 0; font-size: .84rem; }
+@media(max-width: 360px) { .profile-filters label { flex-grow: 1; } }

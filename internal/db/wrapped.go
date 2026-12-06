@@ -8,13 +8,14 @@ import (
 const WrappedSchemaVersion = 1
 
 type WrappedPeriod struct {
-	Year         int       `json:"year"`
-	CurrentYear  int       `json:"current_year"`
-	Timezone     string    `json:"timezone"`
-	Start        time.Time `json:"start"`
-	EndExclusive time.Time `json:"end_exclusive"`
-	AsOf         time.Time `json:"as_of"`
-	Complete     bool      `json:"calendar_year_complete"`
+	Year           int       `json:"year"`
+	CurrentYear    int       `json:"current_year"`
+	Timezone       string    `json:"timezone"`
+	Start          time.Time `json:"start"`
+	EndExclusive   time.Time `json:"end_exclusive"`
+	AsOf           time.Time `json:"as_of"`
+	Complete       bool      `json:"calendar_year_complete"`
+	MetadataSource string    `json:"-"`
 }
 
 func NewWrappedPeriod(year int, loc *time.Location, now time.Time) WrappedPeriod {
@@ -81,6 +82,7 @@ type WrappedAwards struct {
 
 type WrappedYear struct {
 	Identity         WrappedIdentity              `json:"musical_identity"`
+	Profile          *MusicalProfile              `json:"musical_profile,omitempty"`
 	Memories         WrappedMemories              `json:"memories"`
 	HistoricalCharts WrappedCharts                `json:"historical_charts"`
 	Bookends         WrappedBookends              `json:"bookends"`

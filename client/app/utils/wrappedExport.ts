@@ -1,3 +1,5 @@
+import { measure, profileNumber, profileShare, type ProfileSection } from "api/musicalProfile";
+import { profileChapterSelection, profileWorldKeys, type ProfileChapter } from "../components/wrapped/MusicalWorld";
 import { identityMonth, identityPercent, identityValue, type IdentityPattern } from "../components/wrapped/Identity";
 import { durationLabel } from "../components/wrapped/Highlights";
 import { certificationLabel, type CertificationMetric } from "api/certifications";
@@ -8,7 +10,7 @@ import type { SongStory } from "./wrappedStories";
 export const exportSizes = { portrait: [1080, 1920], landscape: [1920, 1080], square: [1080, 1080] } as const;
 export type ExportShape = keyof typeof exportSizes;
 export type ExportChapter = { name: string; theme: string; title?: string };
-export type ExportSelection = { identityPart?: number; identityPattern?: IdentityPattern; artistID?: number; back?: boolean; year?: number; metric?: CertificationMetric; tier?: "gold" | "platinum" | "diamond"; chartStart?: string; chartKind?: "tracks" | "artists"; chartFrequency?: "monthly" | "weekly"; memoryView?: "encounters" | "favorites"; memoryKind?: "track" | "artist"; memoryCategory?: "rediscovered" | "evergreens" | "in_rotation" | "forgotten" };
+export type ExportSelection = { profileSection?: ProfileSection; profileCategory?: string; identityPart?: number; identityPattern?: IdentityPattern; artistID?: number; back?: boolean; year?: number; metric?: CertificationMetric; tier?: "gold" | "platinum" | "diamond"; chartStart?: string; chartKind?: "tracks" | "artists"; chartFrequency?: "monthly" | "weekly"; memoryView?: "encounters" | "favorites"; memoryKind?: "track" | "artist"; memoryCategory?: "rediscovered" | "evergreens" | "in_rotation" | "forgotten" };
 type Line = { label: string; value: string; image?: string };
 type MonthSeries = { label: string; values: number[] };
 export type ExportScene = { theme: string; title: string; lead?: string; note?: string; artwork?: string; lines: Line[]; name: string; monthly?: MonthSeries[] };
@@ -89,6 +91,32 @@ export function wrappedScene(report: WrappedYear, chapter: ExportChapter, storie
       monthly: months && [{ label: report.rank_by === "time" ? "Monthly estimated listening" : "Monthly plays",
         values: months.map(month => report.rank_by === "time" ? month.estimated_seconds : month.plays) }],
       note: story?.evidence, lines: [{ label: "Recorded plays", value: number(track.plays) }, { label: "Estimated listening", value: duration(track.estimated_seconds) }] };
+  }
+  if (chapter.theme.startsWith("profile-") && report.musical_profile) {
+    const profile = report.musical_profile;
+    const chosen = profileChapterSelection(profile,chapter.theme as ProfileChapter,selection);
+    if (chosen) {
+      const metric = report.rank_by;
+      const covered = measure(metric,chosen.dimension.coverage.covered);
+      const average = chosen.section === "decades" ? profile.release_age[metric] : chosen.section === "tempo" ? profile.tempo[metric] : null;
+      const label = chosen.section === "decades" ? "Average music age at play" : "Average tempo";
+      const lines = chapter.theme === "profile-world"
+        ? profileWorldKeys(profile).map(section=>({label:section, value:profile.dimensions[section].categories[0].label}))
+        : chosen.rows.map(row=>({label:row.label,value:profileShare(measure(metric,row.fractional),covered)}));
+      if (average != null && chapter.theme !== "profile-world") {
+        lines.unshift({label,value:`${profileNumber(average)} ${chosen.section === "decades" ? "years" : "BPM"}`});
+      }
+      const monthly = chapter.theme === "profile-evolution" && chosen.current ? [{
+        label: `${chosen.current.label} · share of covered listening (%)`,
+        values: chosen.dimension.months.map(month=>{
+          const total = measure(metric,month.covered);
+          return total ? 100*measure(metric,month.categories[chosen.current!.key])/total : 0;
+        }),
+      }] : undefined;
+      return { ...scene, lead:chosen.current?.label, artwork:chapter.theme === "profile-evolution" ? undefined : chosen.track?.image,
+        note:`Usable ${chosen.section} coverage · ${profileShare(covered,measure(metric,profile.totals))}`,
+        lines:monthly ? [] : lines,monthly };
+    }
   }
   switch (chapter.theme) {
     case "intro":

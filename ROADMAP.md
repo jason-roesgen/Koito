@@ -42,7 +42,7 @@ Koito Wrapped is the next major focus, with a target of 31 December 2026. The [W
 | Annual statistics and JSON export | **Implemented locally** | Versioned totals, rankings, Repeat Sessions, Daily Loops, awards, historical charts, year bookends and featured-song details. The export can feed my separate 2026 Wrapped project. |
 | Interactive annual Wrapped | **In development** | Themed chapters, immersive mode, a five-song countdown with verified stories, and an interactive monthly and weekly chart race. The presentation and export use the same annual report. |
 | Musical Memories and Time Machine | **Implemented locally in Wrapped** | Multi-year archive with defining favorites, first recorded encounters, favorite returns and year-over-year comparisons. Standalone history and comparison views remain planned. |
-| Musical Identity | **Implemented locally in Wrapped** | Evidence-based profiles, first recorded versus repeat plays, loyalty and concentration, listening diversity, and daypart favorites. Includes a listener identity PNG. Genre, mood, decade and tempo depend on metadata enrichment. |
+| Musical Identity | **Implemented locally in Wrapped** | Evidence-based profiles, first recorded versus repeat plays, loyalty and concentration, listening diversity, and daypart favorites. Includes a listener identity PNG. Adds evidence from Musical Profile where metadata coverage supports it. |
 | Listening Rhythm and Patterns | **Implemented locally in Wrapped** | Annual activity and records, multi-day Obsession Periods, most obsessive month, songs played on the most distinct days, emerging favorites and rediscovery suggestions. |
 | Interactive artist collectibles | **Implemented locally in Wrapped** | Top-five cards with artwork, annual stats, and lifetime highlights through the selected recap cutoff. Swipe, keyboard control, reduced motion and award finishes are included. |
 | Optional Navidrome soundtrack | **Implemented locally in Wrapped** | Session-only streaming through a server-side recording match, with explicit play, contextual track selection, volume, mute and fades. Live interoperability remains to be verified on a disposable Navidrome instance. [Navidrome Subsonic API](https://navidrome.org/docs/developers/subsonic-api/) |
@@ -94,7 +94,7 @@ The features below are **planned**. Calendar rankings, recent history, and Rewin
 
 ## Musical Profile
 
-**Planned · Permanent feature inspired by stats.fm.** Build a standalone profile for listening by genre, mood, release decade and tempo, with period filters and coverage counts. Reuse its analytics in Wrapped for annual slides and musical identity stories once the metadata is reliable.
+**Implemented locally · Inspired by stats.fm.** The permanent Musical Profile page covers genres, moods, release decades and tempo. It includes calendar filters, play/time rankings, fractional shares, optional full credit, tag drill-downs, monthly trends, daypart favorites and weighted coverage. Wrapped reuses the same analytics for six optional chapters and its Musical Identity notes. [Definitions and validation](WRAPPED.md#musical-profile)
 
 Treat multi-value tags as lists. For share charts, divide each listen's weight among its known tags and show an Unknown share. Keep date precision and show whether the decade uses the original release or the specific edition. Put missing BPM in Unknown and show the coverage denominator for every metric.
 
@@ -102,7 +102,7 @@ Treat multi-value tags as lists. For share charts, divide each listen's weight a
 
 **Implemented locally.** The admin Metadata tab inventories the visible Navidrome library, previews conservative matches and field coverage, and applies the reviewed snapshot on request. Koito keeps source IDs, metadata and refresh timestamps separate from existing tracks and listens. [Setup and matching rules](WRAPPED.md#navidrome-metadata-foundation)
 
-**Next:** Verify field coverage and runtime cost on a representative staging library. Musical Profile, Album Score and metadata-driven Wrapped stories can use this shared foundation after coverage is established. Manual match overrides and queued refresh remain follow-ups.
+**Next:** Verify field coverage and runtime cost on a representative staging library. Musical Profile and Wrapped now read the saved metadata. Album Score is the next implementation increment. Manual match overrides and queued refresh remain follow-ups.
 
 ## Future backlog
 

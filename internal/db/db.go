@@ -113,6 +113,7 @@ type ExportStore interface {
 type DB interface {
 	WrappedStore
 	WrappedSoundtrackStore
+	MusicalProfileStore
 	NavidromeMetadataStore
 	HallOfFameStore
 	RepeatSessionStore

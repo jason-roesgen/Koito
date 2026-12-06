@@ -17,6 +17,8 @@ import "./wrapped-stories.css";
 import "./wrapped-memories.css";
 import "./wrapped-media.css";
 import "./wrapped-identity.css";
+import "./wrapped-profile.css";
+import { profileChapterSelection, profileStoryReady, profileWorldKeys, WrappedProfileChapter, type ProfileChapter } from "../components/wrapped/MusicalWorld";
 
 export async function clientLoader({ request }: LoaderFunctionArgs) {
   const params = new URL(request.url).searchParams;
@@ -203,6 +205,22 @@ function Presentation({ data }: { data: WrappedYear }) {
       { theme: "rhythm", name: "Listening rhythm", title: "When music found you", content: <ListeningRhythm report={data} onSelect={selectDetails} /> },
       { theme: "patterns", name: "Listening patterns", title: "The songs you kept coming back to",
         content: <ListeningPatterns report={data} onSelect={selectDetails} onSoundtrack={soundtrackAvailable ? chooseSoundtrack : undefined} /> },
+    );
+    const profile = data.musical_profile;
+    if (profile) {
+      const chapter = (theme: ProfileChapter, name: string, title: string) => ({
+        theme,name,title,content:<WrappedProfileChapter data={profile} theme={theme} onSelect={selectDetails} />,
+      });
+      if (profileStoryReady(profile,"genres")) {
+        slides.push(chapter("profile-genres","Top genres","The sounds you came back to"),
+          chapter("profile-evolution","Genre evolution","Changing frequencies"));
+      }
+      if (profileStoryReady(profile,"moods")) slides.push(chapter("profile-moods","Favorite moods","The moods in your rotation"));
+      if (profileStoryReady(profile,"decades")) slides.push(chapter("profile-decades","Musical decades","Across the decades"));
+      if (profileStoryReady(profile,"tempo")) slides.push(chapter("profile-tempo","Tempo profile","Find your pace"));
+      if (profileWorldKeys(profile).length) slides.push(chapter("profile-world","Musical world","Your Musical World"));
+    }
+    slides.push(
       { theme: "finale", name: "Finale", title: "Until the next track", content: (
         <div className="wrapped-finale">
           <strong><Count value={totals.active_days} /></strong>
@@ -292,6 +310,9 @@ function Presentation({ data }: { data: WrappedYear }) {
 function chapterSoundtrack(data: WrappedYear, theme: string, selection: ExportSelection, chosen?: SoundtrackTrack): SoundtrackTrack | undefined {
   const track = (id?: number, catalog = data.historical_charts.track_catalog) => id && catalog[id] ? { id, name: catalog[id].name } : undefined;
   if (theme.startsWith("song-")) return data.top_tracks[Number(theme.slice(5)) - 1];
+  if (theme.startsWith("profile-") && data.musical_profile) {
+    return profileChapterSelection(data.musical_profile,theme as ProfileChapter,selection)?.track;
+  }
   switch (theme) {
     case "artist":
     case "artist-collection": {

@@ -1,3 +1,4 @@
+import { buildDemoProfile } from "./musicalProfileDemo";
 import { demoIdentity } from "./wrappedDemoIdentity";
 import { wrappedDemoAudio } from "./wrappedDemoAudio";
 import { buildWrappedDemoMemories } from "./wrappedDemoMemories";
@@ -358,6 +359,7 @@ export function demoDataPlugin(): Plugin {
       top_tracks: topTracks, top_artists: topArtists, top_albums: top("albums"),
       historical_charts: charts, bookends, song_details: songDetails,
       memories,
+      musical_profile: buildDemoProfile(rows,new URLSearchParams({range:"year",year:String(year),tz:timezone,rank_by:rankBy}),duration,now) ?? undefined,
       musical_identity: demoIdentity(rows, history, tracks, artists, duration, year, now, dateFormat, byTime ? "time" : "plays", sessions, memories),
       listening_evolution: {
         repeat_minimum_plays: 3, daily_minimum_plays: 50,
@@ -448,6 +450,10 @@ export function demoDataPlugin(): Plugin {
           res.setHeader("Content-Length", wave.length);
           res.setHeader("Cache-Control", "no-store");
           return res.end(wave);
+        }
+        if (path === "musical-profile") {
+          const report = buildDemoProfile(history,p,duration);
+          return report ? send(report) : send({ error: "Invalid profile calendar or ranking filters." },400);
         }
         if (path === "wrapped") {
           const report = wrapped(p);

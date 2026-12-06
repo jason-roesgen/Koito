@@ -1,4 +1,4 @@
-import { ExternalLink, History, Home, Info, Repeat, Sparkles, Trophy } from "lucide-react";
+import { AudioLines, ExternalLink, History, Home, Info, Repeat, Sparkles, Trophy } from "lucide-react";
 import SidebarSearch from "./SidebarSearch";
 import SidebarItem from "./SidebarItem";
 import SidebarSettings from "./SidebarSettings";
@@ -32,7 +32,7 @@ export default function Sidebar() {
             text-(--color-fg-secondary)
         "
     >
-      <div className="flex gap-1 sm:flex-col sm:gap-4">
+      <div className="flex min-w-0 flex-wrap gap-1 sm:flex-col sm:flex-nowrap sm:gap-4">
         <SidebarSearch size={iconSize} />
         <div className="hidden sm:flex"></div>
         <SidebarItem
@@ -60,6 +60,10 @@ export default function Sidebar() {
         <SidebarItem space={10} to="/listening-evolution" name="Listening Evolution" onClick={() => {}} modal={<></>}>
           <Repeat size={iconSize} aria-hidden="true" />
           <span className="sr-only">Listening Evolution</span>
+        </SidebarItem>
+        <SidebarItem space={10} to="/musical-profile" name="Musical Profile" onClick={() => {}} modal={<></>}>
+          <AudioLines size={iconSize} aria-hidden="true" />
+          <span className="sr-only">Musical Profile</span>
         </SidebarItem>
         <SidebarItem space={10} to="/wrapped" name="Wrapped" onClick={() => {}} modal={<></>}>
           <Sparkles size={iconSize} aria-hidden="true" />

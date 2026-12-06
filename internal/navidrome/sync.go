@@ -298,14 +298,23 @@ func disjointISRC(previous, current []string) bool {
 	return true
 }
 
+// TagCategory supplies the same case, whitespace and placeholder rules for
+// the synchronization coverage report and listening analytics.
+func TagCategory(label string) (key string, generic bool) {
+	key = normalize(label)
+	switch key {
+	case "unknown", "other", "misc", "miscellaneous", "uncategorized", "various", "various genres", "none", "n/a", "untagged", "undefined", "not set":
+		return "", true
+	default:
+		return key, false
+	}
+}
+
 func tagCoverage(values []string) (usable, generic bool) {
 	for _, label := range values {
-		switch normalize(label) {
-		case "unknown", "other", "misc", "miscellaneous", "uncategorized", "various", "various genres", "none", "n/a", "untagged", "undefined", "not set":
-			generic = true
-		default:
-			usable = true
-		}
+		key, placeholder := TagCategory(label)
+		usable = usable || key != ""
+		generic = generic || placeholder
 	}
 	return
 }

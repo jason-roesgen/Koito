@@ -34,7 +34,9 @@ func GetWrappedHandler(store db.WrappedStore) http.HandlerFunc {
 			return
 		}
 
-		report, err := store.GetWrappedYear(r.Context(), db.NewWrappedPeriod(year, loc, now), rankBy)
+		period := db.NewWrappedPeriod(year, loc, now)
+		period.MetadataSource = activeProfileSource()
+		report, err := store.GetWrappedYear(r.Context(), period, rankBy)
 		if err != nil {
 			logger.FromContext(r.Context()).Err(err).Msg("Failed to generate Wrapped")
 			utils.WriteError(w, "failed to generate Wrapped", http.StatusInternalServerError)

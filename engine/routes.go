@@ -76,6 +76,7 @@ func bindRoutes(
 			r.Get("/hall-of-fame", handlers.GetHallOfFameHandler(db))
 			r.Get("/repeat-sessions", handlers.GetRepeatSessionsHandler(db))
 			r.Get("/daily-loops", handlers.GetDailyLoopsHandler(db))
+			r.Get("/musical-profile", handlers.GetMusicalProfileHandler(db))
 			r.Get("/wrapped", handlers.GetWrappedHandler(db))
 			r.Get("/milestones", handlers.GetCertificationsHandler(db, "milestones"))
 			r.Get("/track/{id}/certifications", handlers.GetCertificationsHandler(db, "track"))

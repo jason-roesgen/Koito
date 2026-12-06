@@ -7,6 +7,7 @@ import (
 
 	"github.com/gabehf/koito/internal/catalog"
 	"github.com/gabehf/koito/internal/db"
+	"github.com/gabehf/koito/internal/profile"
 )
 
 type wrappedCounts struct {
@@ -26,13 +27,29 @@ func (s *Sqlite) GetWrappedYear(ctx context.Context, period db.WrappedPeriod, ra
 	}
 	history := newWrappedChartHistory(period.Year)
 	identity := newWrappedIdentityBuilder()
-	tracks, albums, err := scanWrappedListens(ctx, tx, report, &history, identity)
+	var musicalProfile *profile.Builder
+	if period.MetadataSource != "" {
+		musicalProfile, err = newProfile(ctx, tx, db.ProfileOptions{
+			Source: period.MetadataSource, Metric: rankBy, Credit: "fractional",
+			Period: db.ProfilePeriod{Start: period.Start, End: minTime(period.EndExclusive, period.AsOf.Add(time.Second)), Timezone: period.Start.Location()},
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	tracks, albums, err := scanWrappedListens(ctx, tx, report, &history, identity, musicalProfile)
 	if err != nil {
 		return nil, err
 	}
 	credits, err := loadWrappedArtistCredits(ctx, tx)
 	if err != nil {
 		return nil, err
+	}
+	if musicalProfile != nil {
+		report.Profile, err = finishProfile(ctx, tx, musicalProfile, credits)
+		if err != nil {
+			return nil, err
+		}
 	}
 	artists := aggregateWrappedArtists(tracks, credits)
 	report.Totals.UniqueTracks, report.Totals.UniqueArtists, report.Totals.UniqueAlbums = len(tracks), len(artists), len(albums)
@@ -68,7 +85,14 @@ func (s *Sqlite) GetWrappedYear(ctx context.Context, period db.WrappedPeriod, ra
 	return report, nil
 }
 
-func scanWrappedListens(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, history *wrappedChartHistory, identity *wrappedIdentityBuilder) (map[int32]wrappedCounts, map[int32]wrappedCounts, error) {
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+func scanWrappedListens(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, history *wrappedChartHistory, identity *wrappedIdentityBuilder, musicalProfile *profile.Builder) (map[int32]wrappedCounts, map[int32]wrappedCounts, error) {
 	period, totals := report.Period, &report.Totals
 	bookends := &report.Bookends
 	end := min(period.EndExclusive.Unix(), period.AsOf.Unix()+1)
@@ -105,6 +129,9 @@ func scanWrappedListens(ctx context.Context, tx *sql.Tx, report *db.WrappedYear,
 		seconds := max(duration, 0)
 		history.add(local, track, seconds)
 		identity.add(local, track, seconds)
+		if musicalProfile != nil {
+			musicalProfile.Add(track, local, seconds)
+		}
 		totals.Plays++
 		totals.EstimatedSeconds += seconds
 		if seconds > 0 {
