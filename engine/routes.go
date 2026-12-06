@@ -110,6 +110,7 @@ func bindRoutes(
 
 		r.Group(func(r chi.Router) {
 			r.Use(middleware.Authenticate(db, middleware.AuthModeSessionCookie))
+			handlers.NavidromeMetadataRoutes(r, db)
 			r.Get("/wrapped/soundtrack", handlers.WrappedSoundtrackStatus())
 			r.Get("/wrapped/soundtrack/{id}", handlers.WrappedSoundtrack(db))
 

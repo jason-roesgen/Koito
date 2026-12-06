@@ -96,18 +96,22 @@ func WrappedSoundtrack(store db.WrappedSoundtrackStore) http.HandlerFunc {
 }
 
 func soundtrackRequest(ctx context.Context, server, auth, endpoint string, query url.Values) (*http.Request, error) {
+	return subsonicRequest(ctx, server, auth, endpoint, query, "koito-wrapped", "Koito Wrapped")
+}
+
+func subsonicRequest(ctx context.Context, server, auth, endpoint string, query url.Values, client, userAgent string) (*http.Request, error) {
 	base, err := url.Parse(server)
 	values, authErr := url.ParseQuery(auth)
 	if err != nil || authErr != nil || base.Hostname() == "" || (base.Scheme != "https" && base.Scheme != "http") ||
 		base.User != nil || base.RawQuery != "" || base.Fragment != "" {
-		return nil, errors.New("invalid soundtrack configuration")
+		return nil, errors.New("invalid Subsonic configuration")
 	}
 	for _, key := range []string{"u", "p", "s", "t", "apiKey"} {
 		if value := values.Get(key); value != "" {
 			query.Set(key, value)
 		}
 	}
-	query.Set("c", "koito-wrapped")
+	query.Set("c", client)
 	query.Set("v", "1.16.1")
 	query.Set("f", "json")
 	base.Path = strings.TrimRight(base.Path, "/") + "/rest/" + endpoint
@@ -115,7 +119,7 @@ func soundtrackRequest(ctx context.Context, server, auth, endpoint string, query
 	base.RawQuery = query.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base.String(), nil)
 	if err == nil {
-		req.Header.Set("User-Agent", "Koito Wrapped")
+		req.Header.Set("User-Agent", userAgent)
 	}
 	return req, err
 }

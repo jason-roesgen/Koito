@@ -210,3 +210,9 @@ func WrappedSoundtrackEnabled() bool {
 	defer lock.RUnlock()
 	return globalConfig.wrappedSoundtrack
 }
+
+func NavidromeMetadataConfig() (enabled bool, server, params, folder string) {
+	lock.RLock()
+	defer lock.RUnlock()
+	return globalConfig.navidromeMetadata, globalConfig.subsonicUrl, globalConfig.subsonicParams, globalConfig.navidromeMetadataFolder
+}
