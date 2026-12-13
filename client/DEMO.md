@@ -10,8 +10,13 @@ Statistics, rankings, activity, detail pages, search, and rewind all derive
 from the same in-memory history. Artwork is generated locally as SVG data URLs.
 The date window is anchored when Vite starts and moves forward on restart.
 
-A banner labels the demo. API mutations are rejected, and demo API requests
-never reach the Go backend. No database or production instance is accessed.
+A banner labels the demo. Most API mutations are rejected. Wrapped archives and the Listening Sources manager simulate changes in Vite memory. Demo requests never reach the Go backend. No database or production instance is accessed.
 The middleware only runs during Vite development; production builds do not
 serve these fixtures. This is a read-only UI fixture, not a backend analytics
 correctness test. Date grouping follows the development server's timezone.
+
+## Listening Sources demo
+
+Open **Settings → Listening Sources**. Review Navidrome, Spotify and Unknown totals. The fixture includes an empty client label, a long label and one client shared by multiple sources. Try a client-group preview, cancel it, confirm a new preview, then correct the group back to Unknown. Try **All unclassified** and the fictional ListenBrainz connection. Restart Vite to reset these simulations.
+
+Run `corepack yarn test:sources` from `client/` to check the simulated API behavior.

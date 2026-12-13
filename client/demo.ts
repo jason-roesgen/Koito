@@ -5,6 +5,7 @@ import { buildWrappedDemoMemories } from "./wrappedDemoMemories";
 import { wrappedDemoCharts } from "./wrappedDemoCharts";
 import { demoAchievementPeriod, demoAchievements } from "./wrappedDemoAchievements";
 import { syntheticWrappedArchive } from "./wrappedDemoArchive";
+import { syntheticListeningSources } from "./listeningSourcesDemo";
 import { demoHallOfFame } from "./app/utils/hallOfFame";
 import type { Plugin } from "vite";
 import type { DailyLoop, DailyLoopPage, RepeatSession, RepeatSessionPage } from "./api/repeatSessions";
@@ -466,6 +467,7 @@ export function demoDataPlugin(): Plugin {
     return { plays: count, minutes: Math.floor(seconds / 60), play_milestones: plays, minute_milestones: minutes };
   }
   const archiveDemo = syntheticWrappedArchive(wrapped);
+  const sourcesDemo = syntheticListeningSources();
   return {
     name: "koito-synthetic-history", apply: "serve",
     configureServer(server) {
@@ -476,6 +478,10 @@ export function demoDataPlugin(): Plugin {
         const path = url.pathname.slice("/apis/web/v1/".length), p = url.searchParams;
         if (/^wrapped\/editions(?:\/[^/]+)?$/.test(path)) {
           void archiveDemo(path, p, req, send);
+          return;
+        }
+        if (path === "listening-sources" || path.startsWith("listening-sources/")) {
+          void sourcesDemo(path, p, req, send);
           return;
         }
         if (req.method !== "GET") return send({ error: "Synthetic demo is read-only. Disable demo mode to edit local data." }, 403);
