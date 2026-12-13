@@ -1,6 +1,6 @@
 # Koito JR roadmap
 
-Last updated 13 December 2026
+Last updated 13 December 2026 · Listening Sources Phase 1.1
 
 Koito JR is my self-hosted Koito fork for exploring my listening history, mainly from Navidrome. This roadmap records where the project stands, what I’d like to add, and what each idea depends on. Version numbers are tentative. The scope is private listening analytics.
 
@@ -68,19 +68,21 @@ The separate Wrapped project can use the annual contract independently of the Ko
 
 ## v0.6.0 — Listening Sources
 
-Phase 1 is implemented locally on `feat/listening-sources` from the Wrapped RC1 baseline `b6d536d`. The RC1 tag is present locally, and the owner reports v0.4.0 in production. Personal Music Charts and soundtrack cue points have independent local branches. Next come owner-scoped classification, Spotify Import Manager, source-aware analytics, versioned exports and archives, then release validation. All-recorded remains the default until a user explicitly selects a source. Native ARM64, isolated Pi 4 and production import validation are outstanding. [Design, approved decisions and integration gates](LISTENING_SOURCES.md)
+Phase 1 and its data-integrity hardening are implemented locally on `feat/listening-sources` from the Wrapped RC1 baseline `b6d536d`. The RC1 tag is present locally, and the owner reports v0.4.0 in production. Personal Music Charts and soundtrack cue points have independent local branches. Next come owner-scoped classification, Spotify Import Manager, source-aware analytics, versioned exports and archives, then release validation. All-recorded remains the default until a user explicitly selects a source. Native ARM64, isolated Pi 4 and production import validation are outstanding. [Design, approved decisions and integration gates](LISTENING_SOURCES.md)
+
+Local hardening covers non-destructive catalog merges, independent concurrent ListenBrainz writes, v1 restore warnings and backup-only rollback. Classification remains a later approval gate. [Recovery and compatibility](LISTENING_SOURCES.md#migration-and-recovery)
 
 | Feature | Status | What exists and what’s needed |
 |---|---|---|
 | Better Spotify Extended Streaming History imports | **Planned extension** | The importer reads Extended Streaming History, accepts `trackdone` rows, and labels them `spotify`. Review supported event types, stable track IDs, timestamp semantics, and repeat imports before expanding coverage. |
-| Actual listening duration | **Storage implemented locally** | The compatibility importer saves nullable per-event milliseconds on new listens. Estimated time still uses catalog duration. Measured and best-available rankings, reconciliation for older imports and lossless export remain planned. |
+| Actual listening duration | **Storage implemented locally** | The compatibility importer saves nullable event milliseconds without populating catalog duration from playback. Estimated time still uses catalog duration. Measured and best-available rankings, reconciliation for older imports and lossless export remain planned. |
 | Source identification and filtering | **Storage implemented locally** | Migration 005 preserves client labels and ownership and adds typed source and provenance. Historic listens begin unclassified. Management and consistent source filters remain planned. |
-| Improved duplicate detection | **Event identity implemented locally** | Stable event IDs, owner- and source-scoped replay and safe same-second deletion are in place. Spotify reconciliation and cross-source overlap review remain planned. |
+| Improved duplicate detection | **Event identity implemented locally** | Stable event IDs, immutable owner-and-origin replay identity and safe same-second deletion are in place. Source assignment leaves replay identity intact. Spotify reconciliation and cross-source overlap review remain planned. |
 | Automatic Spotify scrobbling for a friend | **Research** | Check whether a user-authorized scrobbler or relay can send real plays through Koito’s existing ListenBrainz-compatible endpoint. Spotify has a Recently Played endpoint, and its developer policy restricts transfers and derived listening analytics. Confirm permission for the exact use case, API access, and consent before choosing an integration. [Spotify Recently Played](https://developer.spotify.com/documentation/web-api/reference/get-recently-played) · [Spotify Developer Policy](https://developer.spotify.com/policy) |
 
-[Spotify importer](internal/importer/spotify.go) · [Listen storage](internal/db/sqlite/listen.go) · [Listening event migration](db/migrations_sqlite/005_listening_events.sql)
+[Spotify importer](internal/importer/spotify.go) · [Listen storage](internal/db/sqlite/listen.go) · [Replay identity migration](db/migrations_sqlite/007_listening_replay_identity.sql)
 
-**Production import prerequisite.** Implement and validate source separation and safe, repeatable deduplication before importing the complete Spotify history dating back to 2019. The original Navidrome listening statistics must remain available independently. Verify source-specific counts, unknown legacy provenance, same-second legitimate plays, ambiguous recordings, repeated import, and backup-based rollback with disposable data first.
+**Production import prerequisite.** Implement and validate a lossless portable export/import contract, source separation and safe, repeatable deduplication before importing the complete Spotify history dating back to 2019. The original Navidrome listening statistics must remain available independently. Verify source-specific counts, unknown legacy provenance, same-second legitimate plays, ambiguous recordings, repeated import, and backup-based rollback with disposable data first.
 
 Provide Navidrome-only, Spotify-only and combined perspectives through a consistent source selector across the dashboard, rankings, certifications, Listening Evolution, Musical Profile, historical analytics and Wrapped. Studio should save editions separately for each scope. Preserve the selected scope, breakdown, cutoff and methodology. Treat archives without typed source information as legacy all-recorded snapshots with the meaning they had when saved. [Wrapped source compatibility](WRAPPED.md#listening-sources-compatibility)
 

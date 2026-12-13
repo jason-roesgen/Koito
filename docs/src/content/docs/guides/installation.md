@@ -67,11 +67,20 @@ To reproduce, build the v0.4.0 `cmd/api` binary from `f0fddb5` and the candidate
 PYTHONDONTWRITEBYTECODE=1 python3 .github/scripts/test_wrapped_upgrade.py /path/to/koito-v0.4.0 /path/to/koito-candidate
 ```
 
-### Upgrade to a build with Listening Sources migration 005
+### Upgrade to a build with Listening Sources
 
-For the Listening Sources candidate, keep the previous image digest and a verified pre-upgrade copy of the full stopped data directory. Allow space for a replacement listens table, indexes and the SQLite journal. The startup migration preserves owners, track references, timestamps and client labels while leaving historical source unclassified. Verify history counts, login, scrobbling and SQLite integrity on an isolated copy before considering a production upgrade.
+Keep the previous image digest, Compose configuration and a verified backup of the stopped service's complete data directory. Allow room for a replacement listens table, indexes and the SQLite journal. Migrations 005–007 preserve listens, owners, track references, timestamps and client labels. Rehearse startup, login, scrobbling and SQLite integrity on a disposable copy before upgrading a live instance.
 
-For rollback, stop the candidate, preserve its entire upgraded data directory and restore the pre-upgrade backup to a separate directory. Point the old image at that restored directory. Migration 005 has no supported SQL downgrade, and the old binary can read but may write incorrectly against the new schema. Recover later events separately. Use SQLite backups for lossless recovery. Portable history JSON v1 omits source provenance, measured milliseconds and stable event identity.
+Use backup-based rollback only.
+
+1. Stop the upgraded service and retain its complete data directory, SQLite sidecars and post-upgrade events.
+2. Restore the verified pre-upgrade backup into a separate compatible directory or volume.
+3. Configure the previous image digest and inspect the effective Compose configuration to verify its data mount points at the restored copy. Keep the upgraded directory out of that configuration.
+4. Start the previous image and verify login, scrobbling, event counts, and SQLite integrity and foreign keys. Retain the upgraded copy for later reconciliation.
+
+Do not point an older image at a database upgraded to schema 005 or later. In a disposable test, v0.4.0 started, inserted duplicate events and deleted multiple events via a single legacy delete. A successful health check cannot detect that incompatibility. An older image already shipped cannot be guarded by new startup code.
+
+Use a consistent SQLite backup for lossless recovery. Portable history JSON v1 omits immutable event identity, classification provenance, replay namespace and measured milliseconds. Updated v1 tooling reports those losses and refuses known ambiguous restores.
 
 ## Build from source
 
