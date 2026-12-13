@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"strconv"
 	"strings"
 )
 
@@ -13,7 +14,7 @@ const (
 	SourceSpotify            = "spotify"
 	SourceGroupPageSize      = 24
 	MaxSourceSelectionGroups = 32
-	MaxSourceClientBytes     = 4096
+	MaxSourceLabelBytes      = 256
 )
 
 var ErrStaleSourcePreview = errors.New("listening source preview is stale")
@@ -42,13 +43,22 @@ type SourceSummary struct {
 	ConfiguredKeys int `json:"configured_keys"`
 }
 
-type SourceGroupKey struct {
-	Client string `json:"client"`
-	Source string `json:"source"`
+// A group's representative event ID never identifies another listen. Its source
+// binds the reference to the classification displayed to the owner.
+func ParseSourceGroupID(value string) (int64, string, bool) {
+	raw, source, ok := strings.Cut(value, ":")
+	if !ok || !ValidListeningSource(source) || len(raw) > 19 {
+		return 0, "", false
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	return id, source, err == nil && id > 0 && raw == strconv.FormatInt(id, 10)
 }
 
 type SourceGroup struct {
-	SourceGroupKey
+	ID              string `json:"id"`
+	Client          string `json:"client"`
+	ClientTruncated bool   `json:"client_truncated,omitempty"`
+	Source          string `json:"source"`
 	SourceActivity
 }
 
@@ -68,9 +78,9 @@ type SourceConnection struct {
 }
 
 type SourceSelection struct {
-	Mode        string           `json:"mode"`
-	Destination string           `json:"destination"`
-	Groups      []SourceGroupKey `json:"groups,omitempty"`
+	Mode        string   `json:"mode"`
+	Destination string   `json:"destination"`
+	Groups      []string `json:"groups,omitempty"`
 }
 
 func (o SourceSelection) Valid() bool {
@@ -85,7 +95,8 @@ func (o SourceSelection) Valid() bool {
 			return false
 		}
 		for _, group := range o.Groups {
-			if !ValidListeningSource(group.Source) || group.Source == o.Destination || len(group.Client) > MaxSourceClientBytes {
+			_, source, ok := ParseSourceGroupID(group)
+			if !ok || source == o.Destination {
 				return false
 			}
 		}

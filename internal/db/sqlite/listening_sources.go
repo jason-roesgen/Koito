@@ -7,12 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gabehf/koito/internal/db"
 )
 
-const groupProjection = `SELECT client,source,COUNT(*),COUNT(measured_ms),MIN(listened_at),MAX(listened_at) FROM listens WHERE `
+const groupProjection = `SELECT MIN(event_id),client,source,COUNT(*),COUNT(measured_ms),MIN(listened_at),MAX(listened_at) FROM listens WHERE `
 
 func (s *Sqlite) GetSourceOverview(ctx context.Context, owner int32, page int) (db.SourceOverview, error) {
 	result := db.SourceOverview{Sources: make([]db.SourceSummary, 0, 3), Connections: []db.SourceConnection{}}
@@ -83,8 +85,18 @@ func getSourceGroups(ctx context.Context, tx *sql.Tx, filter string, args []any,
 	groups := make([]db.SourceGroup, 0)
 	for rows.Next() {
 		var group db.SourceGroup
-		if err := rows.Scan(&group.Client, &group.Source, &group.Plays, &group.Measured, &group.First, &group.Latest); err != nil {
+		var representative int64
+		if err := rows.Scan(&representative, &group.Client, &group.Source, &group.Plays, &group.Measured, &group.First, &group.Latest); err != nil {
 			return nil, false, err
+		}
+		group.ID = strconv.FormatInt(representative, 10) + ":" + group.Source
+		if len(group.Client) > db.MaxSourceLabelBytes {
+			end := db.MaxSourceLabelBytes
+			for end > 0 && !utf8.RuneStart(group.Client[end]) {
+				end--
+			}
+			group.Client = group.Client[:end]
+			group.ClientTruncated = true
 		}
 		groups = append(groups, group)
 	}
@@ -94,17 +106,26 @@ func getSourceGroups(ctx context.Context, tx *sql.Tx, filter string, args []any,
 	return groups, false, rows.Err()
 }
 
-func sourceSelectionFilter(owner int32, selection db.SourceSelection) (string, []any) {
+func sourceSelectionFilter(ctx context.Context, tx *sql.Tx, owner int32, selection db.SourceSelection) (string, []any, error) {
 	if selection.Mode == "unclassified" {
-		return "user_id=? AND source='unknown'", []any{owner}
+		return "user_id=? AND source='unknown'", []any{owner}, nil
 	}
 	args := []any{owner}
 	groups := make([]string, 0, len(selection.Groups))
 	for _, group := range selection.Groups {
+		event, source, _ := db.ParseSourceGroupID(group)
+		var client string
+		err := tx.QueryRowContext(ctx, `SELECT client FROM listens WHERE event_id=? AND user_id=? AND source=?`, event, owner, source).Scan(&client)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil, db.ErrStaleSourcePreview
+		}
+		if err != nil {
+			return "", nil, err
+		}
 		groups = append(groups, "(client=? AND source=?)")
-		args = append(args, group.Client, group.Source)
+		args = append(args, client, source)
 	}
-	return "user_id=? AND (" + strings.Join(groups, " OR ") + ")", args
+	return "user_id=? AND (" + strings.Join(groups, " OR ") + ")", args, nil
 }
 
 // Fingerprint the selected rows in ID order without retaining an unbounded preview.
@@ -152,7 +173,10 @@ func (s *Sqlite) PreviewSourceSelection(ctx context.Context, owner int32, select
 		return db.SourcePreview{}, err
 	}
 	defer tx.Rollback()
-	filter, args := sourceSelectionFilter(owner, selection)
+	filter, args, err := sourceSelectionFilter(ctx, tx, owner, selection)
+	if err != nil {
+		return db.SourcePreview{}, err
+	}
 	result, err := sourceSnapshot(ctx, tx, filter, args)
 	if err != nil {
 		return result, err
@@ -179,7 +203,10 @@ func (s *Sqlite) ApplySourceSelection(ctx context.Context, owner int32, selectio
 	if _, err := tx.ExecContext(ctx, `UPDATE listens SET source=source WHERE 0`); err != nil {
 		return 0, err
 	}
-	filter, args := sourceSelectionFilter(owner, selection)
+	filter, args, err := sourceSelectionFilter(ctx, tx, owner, selection)
+	if err != nil {
+		return 0, err
+	}
 	current, err := sourceSnapshot(ctx, tx, filter, args)
 	if err != nil {
 		return 0, err

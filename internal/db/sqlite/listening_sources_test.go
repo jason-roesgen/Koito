@@ -3,6 +3,7 @@ package sqlite
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -103,9 +104,14 @@ func TestSourceGroupsUseExactLabelsAndCurrentSource(t *testing.T) {
 	} {
 		require.NoError(t, s.SaveListen(ctx, listen))
 	}
-	sel := db.SourceSelection{Mode: "groups", Destination: db.SourceNavidrome, Groups: []db.SourceGroupKey{
-		{Client: " raw ", Source: db.SourceUnknown}, {Client: "", Source: db.SourceUnknown},
-	}}
+	initial, err := s.GetSourceOverview(ctx, 1, 1)
+	require.NoError(t, err)
+	sel := db.SourceSelection{Mode: "groups", Destination: db.SourceNavidrome}
+	for _, group := range initial.Groups {
+		if group.Source == db.SourceUnknown && (group.Client == " raw " || group.Client == "") {
+			sel.Groups = append(sel.Groups, group.ID)
+		}
+	}
 	before, err := s.PreviewSourceSelection(ctx, 1, sel)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, before.Plays)
@@ -123,4 +129,50 @@ func TestSourceGroupsUseExactLabelsAndCurrentSource(t *testing.T) {
 	other, err := s.GetSourceOverview(ctx, 2, 1)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, other.Sources[2].Plays)
+}
+
+func TestSourceGroupsCorrectLongLabelsAfterBulkAssignment(t *testing.T) {
+	s := repeatFixture(t)
+	ctx := t.Context()
+	prefix := strings.Repeat("界", 1500)
+	for i, label := range []string{prefix + "A", prefix + "B", ""} {
+		require.NoError(t, s.SaveListen(ctx, db.SaveListenOpts{TrackID: 1, UserID: 1, Time: time.Unix(int64(40+i), 0), Client: label}))
+	}
+	bulk := db.SourceSelection{Mode: "unclassified", Destination: db.SourceNavidrome}
+	p, err := s.PreviewSourceSelection(ctx, 1, bulk)
+	require.NoError(t, err)
+	_, err = s.ApplySourceSelection(ctx, 1, bulk, p.Fingerprint)
+	require.NoError(t, err)
+	overview, err := s.GetSourceOverview(ctx, 1, 1)
+	require.NoError(t, err)
+	var ids []string
+	for _, g := range overview.Groups {
+		if g.ClientTruncated {
+			require.LessOrEqual(t, len(g.Client), db.MaxSourceLabelBytes)
+			ids = append(ids, g.ID)
+		}
+	}
+	require.Len(t, ids, 2)
+	require.NotEqual(t, ids[0], ids[1])
+	correction := db.SourceSelection{Mode: "groups", Destination: db.SourceUnknown, Groups: ids}
+	_, err = s.PreviewSourceSelection(ctx, 2, correction)
+	require.ErrorIs(t, err, db.ErrStaleSourcePreview)
+	p, err = s.PreviewSourceSelection(ctx, 1, correction)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, p.Plays)
+	n, err := s.ApplySourceSelection(ctx, 1, correction, p.Fingerprint)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+	for i, label := range []string{prefix + "A", prefix + "B", ""} {
+		var actual, source string
+		require.NoError(t, s.db.QueryRow("SELECT client,source FROM listens WHERE user_id=1 AND listened_at=?", 40+i).Scan(&actual, &source))
+		require.Equal(t, label, actual)
+		if label == "" {
+			require.Equal(t, db.SourceNavidrome, source)
+		} else {
+			require.Equal(t, db.SourceUnknown, source)
+		}
+	}
+	_, err = s.PreviewSourceSelection(ctx, 1, correction)
+	require.ErrorIs(t, err, db.ErrStaleSourcePreview)
 }

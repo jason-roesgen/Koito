@@ -6,11 +6,12 @@ export interface SourceActivity {
   first: number | null;
   latest: number | null;
 }
-export interface SourceGroupKey {
+export type SourceGroup = SourceActivity & {
+  id: string;
   source: ListeningSource;
   client: string;
-}
-export type SourceGroup = SourceGroupKey & SourceActivity;
+  client_truncated?: boolean;
+};
 export type SourceSummary = SourceActivity & { source: ListeningSource; configured_keys: number };
 export interface SourceConnection {
   id: number;
@@ -28,7 +29,7 @@ export interface SourceOverview {
 export interface SourceSelection {
   mode: "groups" | "unclassified";
   destination: ListeningSource;
-  groups?: SourceGroupKey[];
+  groups?: string[];
 }
 export type SourcePreview = SourceActivity & {
   preview_id: string;

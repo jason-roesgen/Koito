@@ -74,6 +74,10 @@ func ListeningSourcesRoutes(r chi.Router, store db.ListeningSourcesStore) {
 			}
 			owner := middleware.GetUserFromContext(req.Context()).ID
 			preview, err := store.PreviewSourceSelection(req.Context(), owner, selection)
+			if errors.Is(err, db.ErrStaleSourcePreview) {
+				utils.WriteError(w, "client groups changed or are unavailable. Refresh and select again", http.StatusConflict)
+				return
+			}
 			if err != nil {
 				utils.WriteError(w, "could not preview classification", http.StatusInternalServerError)
 				return

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type {
   ListeningSource, SourceActivity, SourceConnection, SourceGroup,
-  SourceGroupKey, SourceOverview, SourceSelection,
+  SourceOverview, SourceSelection,
 } from "./api/listeningSources";
 
 const sourceNames = ["navidrome", "spotify", "unknown"] as const;
@@ -18,10 +18,11 @@ function mergeActivity(rows: SourceActivity[]): SourceActivity {
   }), { plays: 0, measured: 0, first: null, latest: null });
 }
 
-const key = (item: SourceGroupKey) => JSON.stringify([item.client, item.source]);
+type FixtureGroup = Omit<SourceGroup, "id">;
+const key = (item: FixtureGroup) => JSON.stringify([item.client, item.source]);
 
-function combineGroups(rows: SourceGroup[]): SourceGroup[] {
-  const byKey = new Map<string, SourceGroup[]>();
+function combineGroups(rows: FixtureGroup[], fixtures: FixtureGroup[]): SourceGroup[] {
+  const byKey = new Map<string, FixtureGroup[]>();
   for (const row of rows) {
     const id = key(row);
     const same = byKey.get(id);
@@ -29,7 +30,7 @@ function combineGroups(rows: SourceGroup[]): SourceGroup[] {
     else byKey.set(id, [row]);
   }
   return [...byKey.values()].map(items => ({
-    client: items[0].client, source: items[0].source, ...mergeActivity(items),
+    id: `${fixtures.indexOf(items[0]) + 1}:${items[0].source}`, client: items[0].client, source: items[0].source, ...mergeActivity(items),
   }));
 }
 
@@ -38,14 +39,17 @@ function validSelection(body: Record<string, unknown>): body is SourceSelection 
   if (!knownSource(destination) || Object.keys(body).some(field => !["destination", "groups", "mode"].includes(field))) return false;
   if (mode === "unclassified") return destination !== "unknown" && (groups === undefined || Array.isArray(groups) && groups.length === 0);
   return mode === "groups" && Array.isArray(groups) && groups.length > 0 && groups.length <= 32 &&
-    groups.every(group => group && typeof group.client === "string" && Buffer.byteLength(group.client) <= 4096 &&
-      knownSource(group.source) && group.source !== destination &&
-      Object.keys(group).every(field => field === "client" || field === "source"));
+    groups.every(group => typeof group === "string" && validGroupID(group, destination));
+}
+
+function validGroupID(group: string, destination: ListeningSource) {
+  const match = /^([1-9][0-9]{0,18}):(navidrome|spotify|unknown)$/.exec(group);
+  return !!match && match[2] !== destination && BigInt(match[1]) <= 9223372036854775807n;
 }
 
 export function syntheticListeningSources() {
   const base = 1735689600;
-  const groups: SourceGroup[] = [
+  const groups: FixtureGroup[] = [
     { client: "Navidrome", source: "unknown", plays: 236, measured: 0, first: base, latest: base + 45 * 86400 },
     { client: "Shared player", source: "spotify", plays: 18, measured: 0, first: base + 3 * 86400, latest: base + 40 * 86400 },
     { client: "spotify", source: "spotify", plays: 64, measured: 60, first: base, latest: base + 22 * 86400 },
@@ -58,12 +62,12 @@ export function syntheticListeningSources() {
     { id: 1, label: "Fictional home server", revision: "a".repeat(64), source: "unknown" },
     { id: 2, label: "Fictional desktop", revision: "b".repeat(64), source: "unknown" },
   ];
-  let pending: { id: string; destination: ListeningSource; groups: SourceGroup[]; expires: number } | undefined;
+  let pending: { id: string; destination: ListeningSource; groups: FixtureGroup[]; expires: number } | undefined;
   return async (path: string, params: URLSearchParams, req: IncomingMessage, send: (body: unknown, status?: number) => void) => {
     if (path === "listening-sources" && req.method === "GET") {
       const page = Number(params.get("page") || "1");
       if (!Number.isInteger(page) || page < 1 || page > 100000) return send({ error: "Invalid client group page." }, 400);
-      const combined = combineGroups(groups)
+      const combined = combineGroups(groups, groups)
         .sort((a, b) => b.plays - a.plays || a.client.localeCompare(b.client) || a.source.localeCompare(b.source));
       return send({
         total: mergeActivity(groups).plays,
@@ -107,11 +111,18 @@ export function syntheticListeningSources() {
     }
     if (suffix === "preview") {
       if (!validSelection(body)) return send({ error: "Invalid source selection." }, 400);
+      const selected = new Set<string>();
+      for (const id of body.groups ?? []) {
+        const [index, source] = id.split(":");
+        const group = groups[Number(index) - 1];
+        if (!group || group.source !== source) return send({ error: "Client groups changed or are unavailable." }, 409);
+        selected.add(key(group));
+      }
       const targets = groups.filter(group => body.mode === "unclassified"
-        ? group.source === "unknown" : body.groups?.some(selected => key(selected) === key(group)));
+        ? group.source === "unknown" : selected.has(key(group)));
       if (!targets.length) return send({ error: "No eligible events match this selection." }, 409);
       pending = { id: randomUUID(), destination: body.destination, groups: targets, expires: Date.now() + 5 * 60_000 };
-      const combined = combineGroups(targets);
+      const combined = combineGroups(targets, groups);
       return send({ preview_id: pending.id, destination: pending.destination, ...mergeActivity(targets),
         groups: combined.slice(0, 32), groups_more: combined.length > 32 });
     }

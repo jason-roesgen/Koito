@@ -9,7 +9,7 @@ import {
   type ListeningSource,
   type SourceActivity,
   type SourceConnection,
-  type SourceGroupKey,
+  type SourceGroup,
   type SourcePreview,
 } from "api/listeningSources";
 
@@ -24,12 +24,11 @@ const date = (epoch: number | null) => epoch === null
 const range = (activity: SourceActivity) => activity.first === activity.latest
   ? date(activity.first)
   : date(activity.first) + " – " + date(activity.latest);
-const groupID = (group: SourceGroupKey) => JSON.stringify([group.client, group.source]);
 const fieldClass = "rounded-md border bg px-2 py-2 max-w-full";
 
-function ClientLabel({ client }: { client: string }) {
+function ClientLabel({ client, client_truncated, id }: SourceGroup) {
   return client === "" ? <span className="italic">Empty client label</span>
-    : <span className="wrap-anywhere whitespace-pre-wrap">{client}</span>;
+    : <span className="wrap-anywhere whitespace-pre-wrap">{client}{client_truncated && `… (group ${id.split(":")[0]})`}</span>;
 }
 
 function SourceConfirmation({
@@ -59,8 +58,8 @@ function SourceConfirmation({
         This changes grouping for future analytics. Your listening events and all-recorded totals are kept.
       </p>
       <ul className="space-y-2">
-        {preview.groups.map(group => <li key={groupID(group)} className="rounded-md border p-2">
-          <ClientLabel client={group.client} />
+        {preview.groups.map(group => <li key={group.id} className="rounded-md border p-2">
+          <ClientLabel {...group} />
           <span className="block text-(--color-fg-tertiary)">{names[group.source]} → {names[preview.destination]} · {count(group.plays)} plays · {range(group)}</span>
         </li>)}
       </ul>
@@ -78,7 +77,7 @@ export default function ListeningSources({ owner, demo }: { owner?: number; demo
   const [page, setPage] = useState(1);
   const [mode, setMode] = useState<"groups" | "unclassified">("groups");
   const [destination, setDestination] = useState<ListeningSource>("navidrome");
-  const [selected, setSelected] = useState<SourceGroupKey[]>([]);
+  const [selected, setSelected] = useState<SourceGroup[]>([]);
   const [drafts, setDrafts] = useState<Record<number, { source: SourceConnection["source"]; revision: string }>>({});
   const [preview, setPreview] = useState<SourcePreview>();
   const [error, setError] = useState("");
@@ -205,19 +204,17 @@ export default function ListeningSources({ owner, demo }: { owner?: number; demo
               <p className="text-(--color-fg-tertiary)">Client labels come from submitted plays. Choose their source yourself.</p>
               <ul className="space-y-2">
                 {data.groups.map(group => {
-                  const chosen = selected.some(item => groupID(item) === groupID(group));
-                  const labelTooLarge = new TextEncoder().encode(group.client).length > 4096;
-                  return <li key={groupID(group)}>
+                  const chosen = selected.some(item => item.id === group.id);
+                  return <li key={group.id}>
                     <label className="flex items-start gap-2 rounded-md border bg p-3">
                       <input type="checkbox" className="mt-1" checked={chosen}
-                        disabled={busy || labelTooLarge || destination === group.source || (!chosen && selected.length === 32)}
+                        disabled={busy || destination === group.source || (!chosen && selected.length === 32)}
                         onChange={() => setSelected(items => chosen
-                          ? items.filter(item => groupID(item) !== groupID(group))
-                          : [...items, { client: group.client, source: group.source }])} />
+                          ? items.filter(item => item.id !== group.id)
+                          : [...items, group])} />
                       <span className="min-w-0">
-                        <ClientLabel client={group.client} />
+                        <ClientLabel {...group} />
                         <span className="block text-(--color-fg-tertiary)">{names[group.source]} · {count(group.plays)} plays · {range(group)}</span>
-                        {labelTooLarge && <span className="block">This label is too long for individual selection.</span>}
                       </span>
                     </label>
                   </li>;
@@ -232,7 +229,7 @@ export default function ListeningSources({ owner, demo }: { owner?: number; demo
             </>}
             <button className="default" ref={previewButton} type="button"
               disabled={busy || (mode === "groups" ? !selected.length : !unknownCount)}
-              onClick={() => prepare.mutate({ mode, destination, groups: mode === "groups" ? selected : undefined })}>
+              onClick={() => prepare.mutate({ mode, destination, groups: mode === "groups" ? selected.map(group => group.id) : undefined })}>
               {prepare.isPending ? "Preparing preview…" : "Preview assignment"}
             </button>
           </>}

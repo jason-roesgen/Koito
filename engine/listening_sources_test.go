@@ -176,7 +176,17 @@ func TestListeningSourcesAPIAndIngestion(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &result))
 		return result.Updated
 	}
-	spotifyGroup := db.SourceSelection{Mode: "groups", Destination: db.SourceSpotify, Groups: []db.SourceGroupKey{{Client: "spotify", Source: db.SourceUnknown}}}
+	groupID := func(a actor, client, source string) string {
+		for _, group := range sourceOverview(a).Groups {
+			if group.Client == client && group.Source == source {
+				return group.ID
+			}
+		}
+		t.Fatalf("client group not found: %q (%s)", client, source)
+		return ""
+	}
+	request(outsider, "POST", endpoint+"/preview", db.SourceSelection{Mode: "groups", Destination: db.SourceNavidrome, Groups: []string{groupID(owner, "spotify", db.SourceUnknown)}}, 409)
+	spotifyGroup := db.SourceSelection{Mode: "groups", Destination: db.SourceSpotify, Groups: []string{groupID(owner, "spotify", db.SourceUnknown)}}
 	id := preview(spotifyGroup)
 	confirm(outsider, id, 409)
 	confirm(admin, id, 409)
@@ -217,7 +227,7 @@ func TestListeningSourcesAPIAndIngestion(t *testing.T) {
 	}
 	beforeIDs := identity()
 	statsBefore := request(owner, "GET", "/apis/web/v1/stats?period=all_time", nil, 200)
-	correction := db.SourceSelection{Mode: "groups", Destination: db.SourceUnknown, Groups: []db.SourceGroupKey{{Client: "  Fictional client  ", Source: db.SourceNavidrome}}}
+	correction := db.SourceSelection{Mode: "groups", Destination: db.SourceUnknown, Groups: []string{groupID(owner, "  Fictional client  ", db.SourceNavidrome)}}
 	require.EqualValues(t, 3, confirm(owner, preview(correction), 200))
 	ingest(owner, second)
 	reimport()

@@ -22,7 +22,7 @@ test("a preview groups raw labels and changes nothing before explicit confirmati
   assert(initial.groups.some(g => g.client === ""));
   assert.equal(initial.groups.filter(g => g.client === "Shared player").length, 2);
   const { value: pending } = await send("POST", "/preview", {
-    mode: "groups", destination: "navidrome", groups: [{ client: "Shared player", source: "unknown" }],
+    mode: "groups", destination: "navidrome", groups: [initial.groups.find(g => g.client === "Shared player" && g.source === "unknown").id],
   });
   assert.equal(pending.plays, 6);
   assert.deepEqual((await send()).value, initial);
@@ -33,7 +33,7 @@ test("a preview groups raw labels and changes nothing before explicit confirmati
   assert.equal(after.total, initial.total);
   assert(after.groups.some(g => g.client === "Shared player" && g.source === "spotify" && g.plays === 18));
   const { value: correction } = await send("POST", "/preview", {
-    mode: "groups", destination: "unknown", groups: [{ client: "Shared player", source: "navidrome" }],
+    mode: "groups", destination: "unknown", groups: [after.groups.find(g => g.client === "Shared player" && g.source === "navidrome").id],
   });
   assert.equal((await send("POST", "/confirm", { preview_id: correction.preview_id, confirm: true })).status, 200);
   assert.deepEqual((await send()).value, initial);
