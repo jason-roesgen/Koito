@@ -267,6 +267,9 @@ function getAlbum(id: number): Promise<Album> {
 }
 
 function deleteListen(listen: Listen): Promise<Response> {
+  if (listen.event_id) {
+    return fetch(`/apis/web/v1/listens?event_id=${encodeURIComponent(listen.event_id)}`, { method: "DELETE" });
+  }
   const ms = new Date(listen.time).getTime();
   const unix = Math.floor(ms / 1000);
   return fetch(
@@ -369,6 +372,7 @@ type Alias = {
   is_primary: boolean;
 };
 type Listen = {
+  event_id?: string;
   time: string;
   track: SimpleTrack;
 };

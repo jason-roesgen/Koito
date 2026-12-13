@@ -347,7 +347,7 @@ function DailyLoops({ data }: { data: DailyLoopPage }) {
         <ListeningFilters key={params.toString()} params={params} daily />
         {data.items.length ? (
           <ul className="mt-4 grid gap-2.5">
-            {data.items.map(loop => <DailyLoopCard key={`${loop.track.id}-${loop.first_play}`}
+            {data.items.map((loop, index) => <DailyLoopCard key={`${loop.track.id}-${loop.first_play}-${index}`}
               loop={loop} timezone={data.timezone} recordCount={record?.play_count ?? loop.play_count} />)}
           </ul>
         ) : <p className="card mt-4 rounded-xl p-5">{record ? "No daily loops match these filters." : `No song has reached ${data.minimum_plays} plays in a day yet.`}</p>}
@@ -391,7 +391,7 @@ function RepeatSessions({ data }: { data: RepeatSessionPage }) {
           <ListeningFilters key={params.toString()} params={params} />
           {data.items.length ? (
             <ul className="mt-4 grid gap-2.5">
-              {data.items.map((session, index) => <SessionCard key={`${session.track.id}-${session.started_at}`} session={session}
+              {data.items.map((session, index) => <SessionCard key={`${session.track.id}-${session.started_at}-${index}`} session={session}
                 position={(data.current_page - 1) * data.items_per_page + index + 1} longest={longest?.play_count ?? session.play_count} />)}
             </ul>
           ) : <p className="card mt-4 rounded-xl p-5">No repeat sessions match these filters.</p>}

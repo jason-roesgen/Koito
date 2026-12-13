@@ -77,10 +77,16 @@ type SaveApiKeyOpts struct {
 }
 
 type SaveListenOpts struct {
-	TrackID int32
-	Time    time.Time
-	UserID  int32
-	Client  string
+	// Trusted ingress metadata. Empty Source/Provenance/Ingestion use legacy defaults.
+	Source      string
+	Provenance  string
+	Ingestion   string
+	ExternalKey string
+	MeasuredMS  *int64
+	TrackID     int32
+	Time        time.Time
+	UserID      int32
+	Client      string
 }
 
 type UpdateTrackOpts struct {
@@ -157,6 +163,7 @@ type TimeListenedOpts struct {
 }
 
 type GetExportPageOpts struct {
+	EventID    int64
 	UserID     int32
 	ListenedAt time.Time
 	TrackID    int32

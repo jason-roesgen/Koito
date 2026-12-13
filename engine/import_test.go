@@ -2,6 +2,8 @@ package engine_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"github.com/gabehf/koito/engine"
 	"github.com/gabehf/koito/internal/cfg"
 	"github.com/gabehf/koito/internal/db"
+	"github.com/gabehf/koito/internal/importer"
 	"github.com/gabehf/koito/internal/logger"
 	"github.com/gabehf/koito/internal/mbz"
 	"github.com/gabehf/koito/internal/utils"
@@ -64,6 +67,49 @@ func TestImportSpotify(t *testing.T) {
 	// spotify includes duration data, but we only import when reason_end = trackdone
 	// this is the only track with valid duration data
 	assert.EqualValues(t, 181, track.Duration)
+}
+
+func TestSpotifyImportPreservesMeasuredDuration(t *testing.T) {
+	store := newTestDB()
+	name := "Streaming_History_Audio_measured_fixture.json"
+	input := filepath.Join(cfg.ConfigDir(), "import", name)
+	completed := filepath.Join(cfg.ConfigDir(), "import_complete", name)
+	t.Cleanup(func() { _ = os.Remove(input); _ = os.Remove(completed) })
+	makeItem := func(day int, end string, ms any) map[string]any {
+		return map[string]any{
+			"ts": fmt.Sprintf("2024-06-%02dT12:00:00Z", day), "reason_end": end, "ms_played": ms,
+			"master_metadata_track_name": "Fictional Recording", "master_metadata_album_artist_name": "Fixture Artist",
+			"master_metadata_album_album_name": "Fixture Release",
+		}
+	}
+	podcast := makeItem(5, "trackdone", 800)
+	delete(podcast, "master_metadata_track_name")
+	items := []map[string]any{makeItem(1, "trackdone", 181028), makeItem(2, "trackdone", 0),
+		makeItem(3, "trackdone", nil), makeItem(4, "fwdbtn", 800), podcast}
+	run := func(items []map[string]any) error {
+		payload, err := json.Marshal(items)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(input, payload, 0600))
+		return importer.ImportSpotifyFile(context.Background(), store, &mbz.MbzErrorCaller{}, name)
+	}
+	require.NoError(t, run(items))
+	require.NoError(t, run(items))
+	count, err := store.Count("SELECT COUNT(*) FROM listens")
+	require.NoError(t, err)
+	require.Equal(t, 3, count)
+	for day, expected := range []any{int64(181028), int64(0), nil} {
+		var recorded any
+		at := time.Date(2024, time.June, day+1, 12, 0, 0, 0, time.UTC)
+		require.NoError(t, store.QueryRow(`SELECT measured_ms FROM listens WHERE listened_at=?
+			AND source='unknown' AND provenance='unclassified' AND client='spotify' AND ingestion='spotify_import'`,
+			at.Unix()).Scan(&recorded))
+		require.Equal(t, expected, recorded)
+	}
+	require.ErrorContains(t, run([]map[string]any{makeItem(6, "trackdone", -1)}), "invalid spotify playback duration")
+	require.Error(t, run([]map[string]any{makeItem(6, "trackdone", json.Number("9223372036854775808"))}))
+	count, err = store.Count("SELECT COUNT(*) FROM listens")
+	require.NoError(t, err)
+	require.Equal(t, 3, count)
 }
 
 func TestImportLastFM(t *testing.T) {

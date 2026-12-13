@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"strings"
 	"time"
@@ -47,7 +48,8 @@ type KoitoArtist struct {
 }
 
 func ExportData(ctx context.Context, user *models.User, store db.ExportStore, out io.Writer) error {
-	lastTime := time.Unix(0, 0)
+	lastTime := time.Unix(math.MinInt64, 0)
+	var lastEventID int64
 	lastTrackId := int32(0)
 	pageSize := int32(1000)
 
@@ -78,6 +80,7 @@ func ExportData(ctx context.Context, user *models.User, store db.ExportStore, ou
 			UserID:     user.ID,
 			ListenedAt: lastTime,
 			TrackID:    lastTrackId,
+			EventID:    lastEventID,
 			Limit:      pageSize,
 		})
 		if err != nil {
@@ -108,7 +111,7 @@ func ExportData(ctx context.Context, user *models.User, store db.ExportStore, ou
 			}
 		}
 		last := rows[len(rows)-1]
-		lastTime, lastTrackId = last.ListenedAt, last.TrackID
+		lastTime, lastTrackId, lastEventID = last.ListenedAt, last.TrackID, last.EventID
 	}
 
 	// Write closing of the JSON array and object

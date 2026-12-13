@@ -72,7 +72,8 @@ type ListenStore interface {
 	GetListenActivity(ctx context.Context, opts ListenActivityOpts) ([]ListenActivityItem, error)
 	GetInterest(ctx context.Context, opts GetInterestOpts) ([]InterestBucket, error)
 	SaveListen(ctx context.Context, opts SaveListenOpts) error
-	DeleteListen(ctx context.Context, trackId int32, listenedAt time.Time) error
+	DeleteListenByID(ctx context.Context, owner int32, eventID int64) error
+	DeleteListen(ctx context.Context, owner, trackId int32, listenedAt time.Time) error
 	CountListens(ctx context.Context, timeframe Timeframe) (int64, error)
 	CountListensToItem(ctx context.Context, opts TimeListenedOpts) (int64, error)
 	CountTimeListened(ctx context.Context, timeframe Timeframe) (int64, error)

@@ -71,6 +71,7 @@ func ImportMalojaFile(ctx context.Context, store importStore, mbzc mbz.MusicBrai
 			continue
 		}
 		opts := catalog.SubmitListenOpts{
+			Ingestion:      "maloja_import",
 			MbzCaller:      mbzc,
 			Artist:         item.Track.Artists[0],
 			ArtistNames:    artists,

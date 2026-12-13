@@ -1,10 +1,12 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/gabehf/koito/engine/middleware"
 	"github.com/gabehf/koito/internal/db"
 	"github.com/gabehf/koito/internal/logger"
 	"github.com/gabehf/koito/internal/utils"
@@ -15,46 +17,43 @@ func DeleteListenHandler(store db.ListenStore) http.HandlerFunc {
 		ctx := r.Context()
 		l := logger.FromContext(ctx)
 
-		l.Debug().Msg("DeleteListenHandler: Received request to delete listen record")
-
-		trackIDStr := r.URL.Query().Get("track_id")
-		if trackIDStr == "" {
-			l.Debug().Msg("DeleteListenHandler: Missing track ID in request")
-			utils.WriteError(w, "track_id must be provided", http.StatusBadRequest)
+		user := middleware.GetUserFromContext(ctx)
+		if user == nil {
+			utils.WriteError(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-
-		trackID, err := strconv.Atoi(trackIDStr)
-		if err != nil {
-			l.Debug().AnErr("error", err).Msg("DeleteListenHandler: Invalid track ID")
-			utils.WriteError(w, "invalid id", http.StatusBadRequest)
+		q := r.URL.Query()
+		var err error
+		if q.Has("event_id") {
+			id, parseErr := strconv.ParseInt(q.Get("event_id"), 10, 64)
+			if parseErr != nil || id <= 0 || q.Has("track_id") || q.Has("unix") {
+				utils.WriteError(w, "invalid event identifier", http.StatusBadRequest)
+				return
+			}
+			err = store.DeleteListenByID(ctx, user.ID, id)
+		} else {
+			track, trackErr := strconv.ParseInt(q.Get("track_id"), 10, 32)
+			unix, timeErr := strconv.ParseInt(q.Get("unix"), 10, 64)
+			if trackErr != nil || track <= 0 || timeErr != nil {
+				utils.WriteError(w, "track_id and unix timestamp are required", http.StatusBadRequest)
+				return
+			}
+			err = store.DeleteListen(ctx, user.ID, int32(track), time.Unix(unix, 0))
+		}
+		if errors.Is(err, db.ErrNotFound) {
+			utils.WriteError(w, "listen not found", http.StatusNotFound)
 			return
 		}
-
-		unixStr := r.URL.Query().Get("unix")
-		if unixStr == "" {
-			l.Debug().Msg("DeleteListenHandler: Missing timestamp in request")
-			utils.WriteError(w, "unix timestamp must be provided", http.StatusBadRequest)
+		if errors.Is(err, db.ErrAmbiguousListen) {
+			utils.WriteError(w, "multiple listens match this track and timestamp", http.StatusConflict)
 			return
 		}
-
-		unix, err := strconv.ParseInt(unixStr, 10, 64)
-		if err != nil {
-			l.Debug().AnErr("error", err).Msg("DeleteListenHandler: Invalid timestamp")
-			utils.WriteError(w, "invalid unix timestamp", http.StatusBadRequest)
-			return
-		}
-
-		l.Debug().Msgf("DeleteListenHandler: Deleting listen record for track ID %d at timestamp %d", trackID, unix)
-
-		err = store.DeleteListen(ctx, int32(trackID), time.Unix(unix, 0))
 		if err != nil {
 			l.Err(err).Msg("DeleteListenHandler: Failed to delete listen record")
 			utils.WriteError(w, "failed to delete listen", http.StatusInternalServerError)
 			return
 		}
 
-		l.Debug().Msgf("DeleteListenHandler: Successfully deleted listen record for track ID %d at timestamp %d", trackID, unix)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

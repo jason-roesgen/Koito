@@ -60,6 +60,8 @@ type SubmitListenOpts struct {
 
 	UserID       int32
 	Client       string
+	Ingestion    string
+	MeasuredMS   *int64
 	IsNowPlaying bool
 }
 
@@ -190,10 +192,12 @@ func SubmitListen(ctx context.Context, store submitListenStore, opts SubmitListe
 	l.Info().Msgf("Received listen: '%s' by %s, from release '%s'", track.Title, buildArtistStr(artists), rg.Title)
 
 	return store.SaveListen(ctx, db.SaveListenOpts{
-		TrackID: track.ID,
-		Time:    opts.Time,
-		UserID:  opts.UserID,
-		Client:  opts.Client,
+		TrackID:    track.ID,
+		Time:       opts.Time,
+		UserID:     opts.UserID,
+		Client:     opts.Client,
+		Ingestion:  opts.Ingestion,
+		MeasuredMS: opts.MeasuredMS,
 	})
 }
 

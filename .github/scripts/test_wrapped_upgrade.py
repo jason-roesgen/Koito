@@ -70,7 +70,11 @@ def migrate_state(path, version):
         assert not conn.execute("PRAGMA foreign_key_check").fetchall()
         actual = conn.execute("SELECT MAX(version_id) FROM goose_db_version WHERE is_applied=1").fetchone()[0]
         assert actual == version, (actual, version)
-        return {table: conn.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in TABLES}
+        rows = {}
+        for table in TABLES:
+            columns = "track_id,listened_at,user_id,client" if table == "listens" else "*"
+            rows[table] = conn.execute(f"SELECT {columns} FROM {table} ORDER BY rowid").fetchall()
+        return rows
 
 
 def copy_install(source, destination):
@@ -148,7 +152,7 @@ def rehearse(root, baseline, candidate):
         harness.login(port, "Must-not-replace-existing-password", 401)
         new_export = get(port, "/export", session)
         assert contract_listens(new_export) == contract_listens(old_export)
-        assert migrate_state(original / "koito.db", 4) == old_rows
+        assert migrate_state(original / "koito.db", 5) == old_rows
         report = get(port, "/wrapped?year=2024&rank_by=plays&tz=Europe/Berlin", session)
         assert report["schema_version"] == 1 and report["totals"]["plays"] == count
         assert report["totals"]["estimated_seconds"] == sum(row[3] for row in contract_listens(seed))
@@ -157,7 +161,7 @@ def rehearse(root, baseline, candidate):
         assert len(get(port, "/wrapped/editions", session)) == 1
         harness.ingest(port, token, int(datetime(2025, 1, 1, tzinfo=timezone.utc).timestamp()))
         assert harness.stats(port, session) == count + 1
-    print(f"PASS upgraded migration 002 to 004 with {count:,} listens, catalog links, rankings, "
+    print(f"PASS upgraded migration 002 to 005 with {count:,} listens, catalog links, rankings, "
           "certifications, password, existing session, API key and runtime settings intact")
 
     # A v1 reader must ignore added optional fields at both envelope and listen level.
@@ -184,7 +188,7 @@ def rehearse(root, baseline, candidate):
             raise
         print("OBSERVED v0.4.0 refused the migrated clone because migration files were missing")
     else:
-        migrate_state(direct / "koito.db", 4)
+        migrate_state(direct / "koito.db", 5)
         print("OBSERVED v0.4.0 opened the migrated clone and read existing history; direct downgrade remains unsupported")
 
     restored = root / "restored-installation"
@@ -193,7 +197,7 @@ def rehearse(root, baseline, candidate):
     with harness.app(baseline, restored.name, **CONFIG) as (port, _):
         assert observe(port, session, token, PASSWORD) == old_observation
         assert contract_listens(get(port, "/export", session)) == contract_listens(old_export)
-    assert len(migrate_state(original / "koito.db", 4)["listens"]) == count + 1
+    assert len(migrate_state(original / "koito.db", 5)["listens"]) == count + 1
     print("PASS backup restore booted v0.4.0 with exact pre-upgrade rows; the upgraded database was preserved separately")
 
 

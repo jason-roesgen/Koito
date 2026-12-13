@@ -62,7 +62,7 @@ export default function LastPlays(props: Props) {
       const res = await deleteListen(listen);
       if (res.ok || (res.status >= 200 && res.status < 300)) {
         setItems((prev) =>
-          (prev ?? data.items).filter((i) => i.time !== listen.time),
+          (prev ?? data.items).filter((i) => listen.event_id ? i.event_id !== listen.event_id : i !== listen),
         );
       } else {
         console.error("Failed to delete listen:", res.status);

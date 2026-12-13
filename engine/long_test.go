@@ -845,6 +845,35 @@ func TestDeleteListen(t *testing.T) {
 	err = json.NewDecoder(resp.Body).Decode(&track)
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, track.ListenCount)
+
+	at := time.Unix(1749475719, 0)
+	for _, key := range []string{"fixture:1", "fixture:2"} {
+		require.NoError(t, store.SaveListen(context.Background(), db.SaveListenOpts{
+			TrackID: 1, UserID: 1, Time: at, Source: "spotify", Provenance: "import_format", ExternalKey: key,
+		}))
+	}
+	resp, err = makeAuthRequest(t, session, "DELETE", "/apis/web/v1/listens?track_id=1&unix=1749475719", nil)
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+
+	var id int64
+	require.NoError(t, store.QueryRow("SELECT event_id FROM listens WHERE external_key='fixture:1'").Scan(&id))
+	exact := "/apis/web/v1/listens?event_id=" + strconv.FormatInt(id, 10)
+	req, err = http.NewRequest(http.MethodDelete, host()+exact, nil)
+	require.NoError(t, err)
+	resp, err = http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+	resp, err = makeAuthRequest(t, session, "DELETE", exact, nil)
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+	var remaining string
+	require.NoError(t, store.QueryRow("SELECT external_key FROM listens WHERE track_id=1").Scan(&remaining))
+	require.Equal(t, "fixture:2", remaining)
 }
 
 func TestArtistReplaceImage(t *testing.T) {

@@ -67,6 +67,12 @@ To reproduce, build the v0.4.0 `cmd/api` binary from `f0fddb5` and the candidate
 PYTHONDONTWRITEBYTECODE=1 python3 .github/scripts/test_wrapped_upgrade.py /path/to/koito-v0.4.0 /path/to/koito-candidate
 ```
 
+### Upgrade to a build with Listening Sources migration 005
+
+For the Listening Sources candidate, keep the previous image digest and a verified pre-upgrade copy of the full stopped data directory. Allow space for a replacement listens table, indexes and the SQLite journal. The startup migration preserves owners, track references, timestamps and client labels while leaving historical source unclassified. Verify history counts, login, scrobbling and SQLite integrity on an isolated copy before considering a production upgrade.
+
+For rollback, stop the candidate, preserve its entire upgraded data directory and restore the pre-upgrade backup to a separate directory. Point the old image at that restored directory. Migration 005 has no supported SQL downgrade, and the old binary can read but may write incorrectly against the new schema. Recover later events separately. Use SQLite backups for lossless recovery. Portable history JSON v1 omits source provenance, measured milliseconds and stable event identity.
+
 ## Build from source
 
 If you don't want to use docker, you can also build the application from source.

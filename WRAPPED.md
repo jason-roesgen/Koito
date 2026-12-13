@@ -225,6 +225,8 @@ Saving an edition runs one request at a time per server and stops after 90 secon
 
 v0.6.0 should offer Navidrome-only, Spotify-only and combined views across the dashboard, rankings, certifications, Listening Evolution, Musical Profile, historical analytics and Wrapped. Studio should save the exact selected source scope and source breakdown alongside the methodology revisions and cutoff. Archive v1 stores the current scope as `legacy_instance_all_recorded` and its raw client-label breakdown, with unlabeled listens still visible. A raw client label is evidence, not a verified source identity. An older snapshot lacking source fields retains the all-recorded meaning it had when saved. Future source-aware editions must never silently relabel or recalculate it as a new combined edition.
 
+Listening Sources Phase 1 adds event identities and nullable playback milliseconds. Live and saved Wrapped still use the same instance-wide catalog estimates, thresholds and annual schema v1. Migration 005 preserves edition records and their `legacy_instance_all_recorded` meaning. [Listening Sources architecture](LISTENING_SOURCES.md)
+
 Before importing the complete Spotify history beginning in 2019 into production, validate source separation and safe deduplication on disposable data. Confirm that the existing Navidrome history remains independently accessible and that reimports, legitimate overlaps, ambiguous recording matches and unknown provenance behave as documented.
 
 ## Spotify history and data quality

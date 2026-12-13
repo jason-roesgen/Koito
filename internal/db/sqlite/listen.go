@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/gabehf/koito/internal/catalog"
@@ -20,25 +21,95 @@ func (s *Sqlite) SaveListen(ctx context.Context, opts db.SaveListenOpts) error {
 	if opts.Time.IsZero() {
 		opts.Time = time.Now()
 	}
-	client := ""
-	if opts.Client != "" {
-		client = opts.Client
+	if opts.Source == "" {
+		opts.Source = "unknown"
 	}
-	_, err := s.db.ExecContext(ctx,
-		`INSERT OR IGNORE INTO listens (track_id, listened_at, user_id, client) VALUES (?,?,?,?)`,
-		opts.TrackID, opts.Time.Unix(), opts.UserID, client,
-	)
+	if opts.Provenance == "" {
+		opts.Provenance = "unclassified"
+	}
+	if opts.Ingestion == "" {
+		opts.Ingestion = "unknown"
+	}
+	switch opts.Source {
+	case "unknown":
+		if opts.Provenance != "unclassified" || opts.ExternalKey != "" {
+			return errors.New("unknown source requires unclassified provenance and no external key")
+		}
+	case "navidrome", "spotify":
+		switch opts.Provenance {
+		case "user_confirmed", "connection", "import_format":
+		default:
+			return errors.New("classified listens require source provenance")
+		}
+		if opts.ExternalKey != "" && strings.TrimSpace(opts.ExternalKey) == "" {
+			return errors.New("external event key must contain a non-whitespace character")
+		}
+	default:
+		return errors.New("invalid listen source")
+	}
+	if opts.MeasuredMS != nil && *opts.MeasuredMS < 0 {
+		return errors.New("negative measured playback duration")
+	}
+
+	const insert = `INSERT INTO listens(track_id,listened_at,user_id,client,source,provenance,ingestion,measured_ms,external_key)
+        SELECT ?1,?2,?3,?4,?5,?6,?7,?8,NULLIF(?9,'') `
+	// A single write statement serializes the check with concurrent inserts.
+	// Merged tracks may already have multiple legitimate keyless rows.
+	predicate := `WHERE NOT EXISTS (SELECT 1 FROM listens WHERE
+        track_id=?1 AND listened_at=?2 AND user_id=?3 AND source=?5 AND external_key IS NULL)`
+	if opts.ExternalKey != "" {
+		// Only an identical observation is a replay. Conflicting evidence hits the unique index.
+		predicate = `WHERE NOT EXISTS (SELECT 1 FROM listens WHERE
+            user_id=?3 AND source=?5 AND external_key=?9 AND track_id=?1 AND listened_at=?2
+            AND measured_ms IS ?8 AND client=?4 AND provenance=?6 AND ingestion=?7)`
+	}
+	_, err := s.db.ExecContext(ctx, insert+predicate, opts.TrackID, opts.Time.Unix(), opts.UserID,
+		opts.Client, opts.Source, opts.Provenance, opts.Ingestion, opts.MeasuredMS, opts.ExternalKey)
 	return err
 }
 
-func (s *Sqlite) DeleteListen(ctx context.Context, trackId int32, listenedAt time.Time) error {
-	if trackId == 0 {
-		return errors.New("DeleteListen: required parameter 'trackId' missing")
+// DeleteListen resolves the legacy public key. A tie anywhere in the shared history is ambiguous.
+func (s *Sqlite) DeleteListen(ctx context.Context, owner, trackID int32, at time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	_, err := s.db.ExecContext(ctx,
-		`DELETE FROM listens WHERE track_id = ? AND listened_at = ?`,
-		trackId, listenedAt.Unix(),
-	)
+	defer tx.Rollback()
+	var count int
+	var id int64
+	err = tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MIN(event_id),0) FROM
+        (SELECT event_id FROM listens WHERE track_id=? AND listened_at=? LIMIT 2)`, trackID, at.Unix()).Scan(&count, &id)
+	if err != nil {
+		return err
+	}
+	if count > 1 {
+		return db.ErrAmbiguousListen
+	}
+	if count == 1 {
+		result, err := tx.ExecContext(ctx, `DELETE FROM listens WHERE event_id=? AND user_id=?`, id, owner)
+		if err != nil {
+			return err
+		}
+		deleted, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if deleted == 0 {
+			return db.ErrNotFound
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Sqlite) DeleteListenByID(ctx context.Context, owner int32, eventID int64) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM listens WHERE event_id=? AND user_id=?`, eventID, owner)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		return db.ErrNotFound
+	}
 	return err
 }
 
@@ -47,6 +118,7 @@ func (s *Sqlite) DeleteListen(ctx context.Context, trackId int32, listenedAt tim
 // both the count query and the artistsForTrack call would deadlock if
 // executed while the outer *sql.Rows is still holding the only connection.
 type listenRow struct {
+	eventID    int64
 	listenedAt int64
 	trackID    int32
 	title      string
@@ -90,39 +162,39 @@ func (s *Sqlite) GetListensPaginated(ctx context.Context, opts db.GetItemsOpts) 
 	switch {
 	case opts.TrackID > 0:
 		rows, err = s.db.QueryContext(ctx, `
-			SELECT l.listened_at, l.track_id, t.title
+			SELECT l.event_id, l.listened_at, l.track_id, t.title
 			FROM listens l
 			JOIN tracks_with_title t ON l.track_id = t.id
 			WHERE l.listened_at BETWEEN ? AND ? AND t.id = ?
-			ORDER BY l.listened_at DESC LIMIT ? OFFSET ?`,
+			ORDER BY l.listened_at DESC, l.event_id DESC LIMIT ? OFFSET ?`,
 			t1.Unix(), t2.Unix(), opts.TrackID, opts.Limit, offset,
 		)
 	case opts.AlbumID > 0:
 		rows, err = s.db.QueryContext(ctx, `
-			SELECT l.listened_at, l.track_id, t.title
+			SELECT l.event_id, l.listened_at, l.track_id, t.title
 			FROM listens l
 			JOIN tracks_with_title t ON l.track_id = t.id
 			WHERE l.listened_at BETWEEN ? AND ? AND t.release_id = ?
-			ORDER BY l.listened_at DESC LIMIT ? OFFSET ?`,
+			ORDER BY l.listened_at DESC, l.event_id DESC LIMIT ? OFFSET ?`,
 			t1.Unix(), t2.Unix(), opts.AlbumID, opts.Limit, offset,
 		)
 	case opts.ArtistID > 0:
 		rows, err = s.db.QueryContext(ctx, `
-			SELECT l.listened_at, l.track_id, t.title
+			SELECT l.event_id, l.listened_at, l.track_id, t.title
 			FROM listens l
 			JOIN tracks_with_title t ON l.track_id = t.id
 			JOIN artist_tracks at2 ON t.id = at2.track_id
 			WHERE l.listened_at BETWEEN ? AND ? AND at2.artist_id = ?
-			ORDER BY l.listened_at DESC LIMIT ? OFFSET ?`,
+			ORDER BY l.listened_at DESC, l.event_id DESC LIMIT ? OFFSET ?`,
 			t1.Unix(), t2.Unix(), opts.ArtistID, opts.Limit, offset,
 		)
 	default:
 		rows, err = s.db.QueryContext(ctx, `
-			SELECT l.listened_at, l.track_id, t.title
+			SELECT l.event_id, l.listened_at, l.track_id, t.title
 			FROM listens l
 			JOIN tracks_with_title t ON l.track_id = t.id
 			WHERE l.listened_at BETWEEN ? AND ?
-			ORDER BY l.listened_at DESC LIMIT ? OFFSET ?`,
+			ORDER BY l.listened_at DESC, l.event_id DESC LIMIT ? OFFSET ?`,
 			t1.Unix(), t2.Unix(), opts.Limit, offset,
 		)
 	}
@@ -133,7 +205,7 @@ func (s *Sqlite) GetListensPaginated(ctx context.Context, opts db.GetItemsOpts) 
 	var raw []listenRow
 	for rows.Next() {
 		var r listenRow
-		if err := rows.Scan(&r.listenedAt, &r.trackID, &r.title); err != nil {
+		if err := rows.Scan(&r.eventID, &r.listenedAt, &r.trackID, &r.title); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -150,7 +222,8 @@ func (s *Sqlite) GetListensPaginated(ctx context.Context, opts db.GetItemsOpts) 
 	listens := make([]*models.Listen, 0, len(raw))
 	for _, r := range raw {
 		l := &models.Listen{
-			Time: time.Unix(r.listenedAt, 0).UTC(),
+			EventID: r.eventID,
+			Time:    time.Unix(r.listenedAt, 0).UTC(),
 			Track: models.SimpleTrack{
 				ID:    r.trackID,
 				Title: r.title,

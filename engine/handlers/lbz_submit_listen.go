@@ -215,6 +215,7 @@ func LbzSubmitListenHandler(store submitListenHandlerStore, mbzc mbz.MusicBrainz
 			}
 
 			opts := catalog.SubmitListenOpts{
+				Ingestion:          "listenbrainz",
 				MbzCaller:          mbzc,
 				ArtistNames:        payload.TrackMeta.AdditionalInfo.ArtistNames,
 				Artist:             payload.TrackMeta.ArtistName,

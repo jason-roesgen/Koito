@@ -34,6 +34,7 @@ type RankedItem[T any] struct {
 }
 
 type ExportItem struct {
+	EventID            int64
 	ListenedAt         time.Time
 	UserID             int32
 	Client             *string

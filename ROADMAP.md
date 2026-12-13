@@ -68,18 +68,17 @@ The separate Wrapped project can use the annual contract independently of the Ko
 
 ## v0.6.0 — Listening Sources
 
-RC1 baseline: `b6d536d` (local tag `v0.5.0-rc.1`). The release candidate includes Wrapped; Personal Music Charts and soundtrack cue points have separate local branches. Phase 1 covers event storage and compatibility. Next come owner-scoped classification, the Spotify import manager, source-aware analytics, versioned exports and archives, then hardware and release validation. Existing installations keep all-recorded views until explicitly configured. [Design, decisions and integration gates](LISTENING_SOURCES.md)
-
+Phase 1 is implemented locally on `feat/listening-sources` from the Wrapped RC1 baseline `b6d536d`. The RC1 tag is present locally, and the owner reports v0.4.0 in production. Personal Music Charts and soundtrack cue points have independent local branches. Next come owner-scoped classification, Spotify Import Manager, source-aware analytics, versioned exports and archives, then release validation. All-recorded remains the default until a user explicitly selects a source. Native ARM64, isolated Pi 4 and production import validation are outstanding. [Design, approved decisions and integration gates](LISTENING_SOURCES.md)
 
 | Feature | Status | What exists and what’s needed |
 |---|---|---|
 | Better Spotify Extended Streaming History imports | **Planned extension** | The importer reads Extended Streaming History, accepts `trackdone` rows, and labels them `spotify`. Review supported event types, stable track IDs, timestamp semantics, and repeat imports before expanding coverage. |
-| Actual listening duration | **Planned extension** | The Spotify importer reads `ms_played` but passes whole seconds into track metadata. The RC1 listen row has no measured-duration field. Store measured time per event when available, retain its precision through export, and distinguish it from catalog-duration estimates. Older data may require reimporting to recover the original values. |
-| Source identification and filtering | **Planned extension** | Listens already store a `client` string and general JSON exports can include it. Define what counts as the listening source, handle missing and legacy values, and add filters that use that definition consistently. |
-| Improved duplicate detection | **Planned extension** | On RC1 SQLite ignores a second listen with the same track and Unix second. Define replay-safe imports and cross-source overlap rules while keeping legitimate repeats. Prefer stable source event IDs where available. |
+| Actual listening duration | **Storage implemented locally** | The compatibility importer saves nullable per-event milliseconds on new listens. Estimated time still uses catalog duration. Measured and best-available rankings, reconciliation for older imports and lossless export remain planned. |
+| Source identification and filtering | **Storage implemented locally** | Migration 005 preserves client labels and ownership and adds typed source and provenance. Historic listens begin unclassified. Management and consistent source filters remain planned. |
+| Improved duplicate detection | **Event identity implemented locally** | Stable event IDs, owner- and source-scoped replay and safe same-second deletion are in place. Spotify reconciliation and cross-source overlap review remain planned. |
 | Automatic Spotify scrobbling for a friend | **Research** | Check whether a user-authorized scrobbler or relay can send real plays through Koito’s existing ListenBrainz-compatible endpoint. Spotify has a Recently Played endpoint, and its developer policy restricts transfers and derived listening analytics. Confirm permission for the exact use case, API access, and consent before choosing an integration. [Spotify Recently Played](https://developer.spotify.com/documentation/web-api/reference/get-recently-played) · [Spotify Developer Policy](https://developer.spotify.com/policy) |
 
-[Spotify importer](internal/importer/spotify.go) · [Listen storage](internal/db/sqlite/listen.go) · [SQLite schema](db/migrations_sqlite/001_initial_schema.sql)
+[Spotify importer](internal/importer/spotify.go) · [Listen storage](internal/db/sqlite/listen.go) · [Listening event migration](db/migrations_sqlite/005_listening_events.sql)
 
 **Production import prerequisite.** Implement and validate source separation and safe, repeatable deduplication before importing the complete Spotify history dating back to 2019. The original Navidrome listening statistics must remain available independently. Verify source-specific counts, unknown legacy provenance, same-second legitimate plays, ambiguous recordings, repeated import, and backup-based rollback with disposable data first.
 

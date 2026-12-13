@@ -139,6 +139,7 @@ func ImportListenBrainzFile(ctx context.Context, store importStore, mbzc mbz.Mus
 		}
 
 		opts := catalog.SubmitListenOpts{
+			Ingestion:          "listenbrainz_import",
 			MbzCaller:          mbzc,
 			ArtistNames:        payload.TrackMeta.AdditionalInfo.ArtistNames,
 			Artist:             payload.TrackMeta.ArtistName,

@@ -566,9 +566,9 @@ func (s *Sqlite) MergeTracks(ctx context.Context, fromId, toId int32) error {
 	tx.QueryRowContext(ctx, `SELECT release_id FROM tracks WHERE id = ?`, fromId).Scan(&fromRelease)
 	tx.QueryRowContext(ctx, `SELECT release_id FROM tracks WHERE id = ?`, toId).Scan(&toRelease)
 
-	// redirect all listens (ignore conflicts — same timestamp already exists for toId)
+	// Move each event intact, including independent listens recorded in the same second.
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE OR IGNORE listens SET track_id = ? WHERE track_id = ?`, toId, fromId); err != nil {
+		`UPDATE listens SET track_id = ? WHERE track_id = ?`, toId, fromId); err != nil {
 		return fmt.Errorf("MergeTracks: redirect listens: %w", err)
 	}
 

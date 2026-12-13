@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path"
 	"time"
@@ -20,7 +21,7 @@ type SpotifyExportItem struct {
 	ArtistName string    `json:"master_metadata_album_artist_name"`
 	AlbumName  string    `json:"master_metadata_album_album_name"`
 	ReasonEnd  string    `json:"reason_end"`
-	MsPlayed   int32     `json:"ms_played"`
+	MsPlayed   *int64    `json:"ms_played"`
 }
 
 func ImportSpotifyFile(ctx context.Context, store importStore, mbzc mbz.MusicBrainzCaller, filename string) error {
@@ -52,17 +53,26 @@ func ImportSpotifyFile(ctx context.Context, store importStore, mbzc mbz.MusicBra
 			l.Debug().Msgf("Skipping import due to import time rules")
 			continue
 		}
-		dur := item.MsPlayed
+
 		if item.TrackName == "" || item.ArtistName == "" {
 			l.Debug().Msg("Skipping non-track item")
 			continue
 		}
+		var catalogSeconds int32
+		if item.MsPlayed != nil {
+			if *item.MsPlayed < 0 || *item.MsPlayed/1000 > math.MaxInt32 {
+				return fmt.Errorf("invalid spotify playback duration")
+			}
+			catalogSeconds = int32(*item.MsPlayed / 1000)
+		}
 		opts := catalog.SubmitListenOpts{
+			MeasuredMS:     item.MsPlayed,
+			Ingestion:      "spotify_import",
 			MbzCaller:      mbzc,
 			Artist:         item.ArtistName,
 			TrackTitle:     item.TrackName,
 			ReleaseTitle:   item.AlbumName,
-			Duration:       dur / 1000,
+			Duration:       catalogSeconds,
 			Time:           item.Timestamp,
 			Client:         "spotify",
 			UserID:         1,

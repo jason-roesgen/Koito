@@ -43,7 +43,7 @@ func TestWrappedArchiveUpgradePersistenceAndIsolation(t *testing.T) {
 	require.NoError(t, store.Exec(listen, jan.Unix(), "navidrome"))
 	require.NoError(t, store.Exec(listen, march.Unix(), "third-party"))
 	require.NoError(t, store.Exec(listen, march.Unix()+1, "already-recorded-after-cutoff"))
-	require.NoError(t, goose.Up(store.db, "."))
+	require.NoError(t, goose.UpTo(store.db, ".", 4))
 	period := db.NewWrappedPeriod(2024, loc, march)
 	period.MetadataSource = "active"
 	edition, err := store.CreateWrappedEdition(ctx, 1, "Partial edition", "v0.5.0-test", period, "plays")

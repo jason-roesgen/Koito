@@ -37,7 +37,7 @@ export default function Listens() {
       const res = await deleteListen(listen);
       if (res.ok || (res.status >= 200 && res.status < 300)) {
         setItems((prev) =>
-          (prev ?? initialData.items).filter((i) => i.time !== listen.time),
+          (prev ?? initialData.items).filter((i) => listen.event_id ? i.event_id !== listen.event_id : i !== listen),
         );
       } else {
         console.error("Failed to delete listen:", res.status);

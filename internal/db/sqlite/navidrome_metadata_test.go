@@ -28,7 +28,7 @@ func TestMetadataMigrationAndAtomicRefresh(t *testing.T) {
 		INSERT INTO tracks(id,release_id,duration) VALUES (1,1,200);
 		INSERT INTO listens(track_id,listened_at,user_id) VALUES (1,100,1)
 	`))
-	require.NoError(t, goose.Up(raw, "."))
+	require.NoError(t, goose.UpTo(raw, ".", 3))
 	catalog, err := store.LoadMetadataCatalog(ctx, "library")
 	require.NoError(t, err)
 	require.Equal(t, db.MetadataWeight{Plays: 1, Seconds: 200}, catalog.Weights[1])

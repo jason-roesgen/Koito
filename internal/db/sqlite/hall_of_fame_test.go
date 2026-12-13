@@ -80,7 +80,7 @@ func TestHallOfFame(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Future listens must not confer a certificate or change its date.
-	if _, err := s.db.Exec("INSERT INTO listens VALUES(1,?,1,'')", time.Now().AddDate(1, 0, 0).Unix()); err != nil {
+	if _, err := s.db.Exec("INSERT INTO listens(track_id,listened_at,user_id,client) VALUES(1,?,1,'')", time.Now().AddDate(1, 0, 0).Unix()); err != nil {
 		t.Fatal(err)
 	}
 	all := get(db.HallOfFameOpts{View: "songs", Page: 1})
@@ -148,7 +148,7 @@ func TestHallOfFame(t *testing.T) {
 	if corrected.TotalRecordCount != 0 || corrected.Counts["diamond"] != 1 {
 		t.Fatal("deletion stale")
 	}
-	if _, err := s.db.Exec("INSERT INTO listens VALUES(1,999,1,'')"); err != nil {
+	if _, err := s.db.Exec("INSERT INTO listens(track_id,listened_at,user_id,client) VALUES(1,999,1,'')"); err != nil {
 		t.Fatal(err)
 	}
 	if get(db.HallOfFameOpts{View: "songs", Page: 1}).CertifiedSongs != 8 {
@@ -184,7 +184,7 @@ func TestHallOfFameCrossingWithTrailingListens(t *testing.T) {
 	if _, err := s.db.Exec("INSERT INTO artist_aliases VALUES(1,'Amber legacy alias','test',1)"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec("INSERT INTO listens VALUES(1,?,1,'')", time.Now().AddDate(1, 0, 0).Unix()); err != nil {
+	if _, err := s.db.Exec("INSERT INTO listens(track_id,listened_at,user_id,client) VALUES(1,?,1,'')", time.Now().AddDate(1, 0, 0).Unix()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -218,7 +218,7 @@ func TestListeningTimeCertificationsAgreeAcrossViews(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.db.Exec("INSERT INTO listens VALUES(1,?,1,'')", time.Now().AddDate(1, 0, 0).Unix()); err != nil {
+	if _, err := s.db.Exec("INSERT INTO listens(track_id,listened_at,user_id,client) VALUES(1,?,1,'')", time.Now().AddDate(1, 0, 0).Unix()); err != nil {
 		t.Fatal(err)
 	}
 	songs, err := s.GetHallOfFame(ctx, db.HallOfFameOpts{View: "songs", Metric: db.CertificationTime})

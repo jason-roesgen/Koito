@@ -15,6 +15,7 @@ import (
 )
 
 type repeatListen struct {
+	eventID int64
 	trackID int32
 	at      int64
 	length  int64
@@ -131,10 +132,10 @@ func scanRepeatRuns(ctx context.Context, tx *sql.Tx, opts db.RepeatSessionOpts, 
 func scanRepeatRunsBetween(ctx context.Context, tx *sql.Tx, opts db.RepeatSessionOpts, matches map[int32]bool, start, end int64, observe func(repeatRun)) ([]repeatRun, db.RepeatSessionOverview, error) {
 	var overview db.RepeatSessionOverview
 	rows, err := tx.QueryContext(ctx, `
-		SELECT l.user_id, l.track_id, l.listened_at, t.duration
+		SELECT l.rowid, l.user_id, l.track_id, l.listened_at, t.duration
 		FROM listens l JOIN tracks t ON t.id = l.track_id
 		WHERE l.listened_at >= ? AND l.listened_at < ?
-		ORDER BY l.listened_at`, start, end)
+		ORDER BY l.listened_at, l.rowid`, start, end)
 	if err != nil {
 		return nil, overview, err
 	}
@@ -169,7 +170,7 @@ func scanRepeatRunsBetween(ctx context.Context, tx *sql.Tx, opts db.RepeatSessio
 	var userID int32
 	var play repeatListen
 	for rows.Next() {
-		if err := rows.Scan(&userID, &play.trackID, &play.at, &play.length); err != nil {
+		if err := rows.Scan(&play.eventID, &userID, &play.trackID, &play.at, &play.length); err != nil {
 			return nil, overview, err
 		}
 		if stream := streams[userID]; stream != nil {
@@ -240,8 +241,7 @@ func compareRepeatRuns(a, b repeatRun, opts db.RepeatSessionOpts) int {
 		if byStart := cmp.Compare(b.at, a.at); byStart != 0 {
 			return byStart
 		}
-		// (track ID, first timestamp) is unique in the listens table.
-		return cmp.Compare(a.trackID, b.trackID)
+		return cmp.Or(cmp.Compare(a.trackID, b.trackID), cmp.Compare(a.eventID, b.eventID))
 	}
 	if opts.Order == "asc" {
 		return result
