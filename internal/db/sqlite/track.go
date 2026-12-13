@@ -561,10 +561,16 @@ func (s *Sqlite) MergeTracks(ctx context.Context, fromId, toId int32) error {
 	}
 	defer tx.Rollback()
 
-	// check if tracks are in different releases
 	var fromRelease, toRelease int32
-	tx.QueryRowContext(ctx, `SELECT release_id FROM tracks WHERE id = ?`, fromId).Scan(&fromRelease)
-	tx.QueryRowContext(ctx, `SELECT release_id FROM tracks WHERE id = ?`, toId).Scan(&toRelease)
+	if err := tx.QueryRowContext(ctx, `SELECT release_id FROM tracks WHERE id = ?`, fromId).Scan(&fromRelease); err != nil {
+		return fmt.Errorf("MergeTracks: source: %w", err)
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT release_id FROM tracks WHERE id = ?`, toId).Scan(&toRelease); err != nil {
+		return fmt.Errorf("MergeTracks: destination: %w", err)
+	}
+	if fromId == toId {
+		return nil
+	}
 
 	// Move each event intact, including independent listens recorded in the same second.
 	if _, err := tx.ExecContext(ctx,

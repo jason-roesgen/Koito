@@ -269,7 +269,7 @@ func cleanOrphanedEntries(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	// delete artist_releases where the artist has no tracks in that release;
-	// the trigger trg_delete_orphan_releases then removes fully-empty releases
+	// the orphan trigger then removes releases without credits or listening history
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM artist_releases
 		WHERE NOT EXISTS (

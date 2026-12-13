@@ -558,12 +558,6 @@ func (s *Sqlite) MergeAlbums(ctx context.Context, fromId, toId int32, replaceIma
 	}
 	defer tx.Rollback()
 
-	// fetch artists from fromId before moving tracks (for re-association)
-	fromArtists, err := s.artistsForRelease(ctx, fromId)
-	if err != nil {
-		return fmt.Errorf("MergeAlbums: fetch from artists: %w", err)
-	}
-
 	if replaceImage {
 		var image, imageSrc sql.NullString
 		tx.QueryRowContext(ctx, `SELECT image, image_source FROM releases WHERE id = ?`, fromId).
@@ -582,12 +576,10 @@ func (s *Sqlite) MergeAlbums(ctx context.Context, fromId, toId int32, replaceIma
 		return fmt.Errorf("MergeAlbums: move tracks: %w", err)
 	}
 
-	for _, artist := range fromArtists {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT OR IGNORE INTO artist_releases (artist_id, release_id, is_primary) VALUES (?,?,0)`,
-			artist.ID, toId); err != nil {
-			return fmt.Errorf("MergeAlbums: associate artist: %w", err)
-		}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO artist_releases (artist_id, release_id, is_primary)
+		SELECT artist_id, ?, 0 FROM artist_releases WHERE release_id = ?`, toId, fromId); err != nil {
+		return fmt.Errorf("MergeAlbums: associate artists: %w", err)
 	}
 
 	if err := cleanOrphanedEntries(ctx, tx); err != nil {

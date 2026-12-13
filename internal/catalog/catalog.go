@@ -77,14 +77,20 @@ type submitListenStore interface {
 }
 
 func SubmitListen(ctx context.Context, store submitListenStore, opts SubmitListenOpts) error {
+	track, err := ResolveListenTrack(ctx, store, opts)
+	if err != nil {
+		return err
+	}
+	return RecordResolvedListen(ctx, store, track, opts)
+}
+
+// ResolveListenTrack prepares shared catalog data independently of event ownership.
+func ResolveListenTrack(ctx context.Context, store submitListenStore, opts SubmitListenOpts) (*models.Track, error) {
 	l := logger.FromContext(ctx)
 
 	if opts.Artist == "" || opts.TrackTitle == "" {
-		return errors.New("track name and artist are required")
+		return nil, errors.New("track name and artist are required")
 	}
-
-	// bandaid to ensure new activity does not have sub-second precision
-	opts.Time = opts.Time.Truncate(time.Second)
 
 	artists, err := AssociateArtists(
 		ctx,
@@ -100,7 +106,7 @@ func SubmitListen(ctx context.Context, store submitListenStore, opts SubmitListe
 		})
 	if err != nil {
 		l.Err(err).Msg("Failed to associate artists to listen")
-		return fmt.Errorf("SubmitListen: %w", err)
+		return nil, fmt.Errorf("SubmitListen: %w", err)
 	} else if len(artists) < 1 {
 		l.Debug().Msg("Failed to associate any artists to release")
 	}
@@ -122,7 +128,7 @@ func SubmitListen(ctx context.Context, store submitListenStore, opts SubmitListe
 	})
 	if err != nil {
 		l.Error().Err(err).Msg("Failed to associate release group to listen")
-		return fmt.Errorf("SubmitListen: %w", err)
+		return nil, fmt.Errorf("SubmitListen: %w", err)
 	}
 	l.Debug().Any("album", rg).Msg("Matched listen to release")
 
@@ -142,7 +148,7 @@ func SubmitListen(ctx context.Context, store submitListenStore, opts SubmitListe
 	})
 	if err != nil {
 		l.Error().Err(err).Msg("Failed to associate track to listen")
-		return fmt.Errorf("SubmitListen: %w", err)
+		return nil, fmt.Errorf("SubmitListen: %w", err)
 	}
 	l.Debug().Any("track", track).Msg("Matched listen to track")
 
@@ -177,6 +183,11 @@ func SubmitListen(ctx context.Context, store submitListenStore, opts SubmitListe
 		}
 	}
 
+	return track, nil
+}
+
+// RecordResolvedListen applies the per-request playback state and event write.
+func RecordResolvedListen(ctx context.Context, store db.ListenStore, track *models.Track, opts SubmitListenOpts) error {
 	if opts.IsNowPlaying {
 		if track.Duration == 0 {
 			memkv.Store.Set(strconv.Itoa(int(opts.UserID)), track.ID)
@@ -189,24 +200,16 @@ func SubmitListen(ctx context.Context, store submitListenStore, opts SubmitListe
 		return nil
 	}
 
-	l.Info().Msgf("Received listen: '%s' by %s, from release '%s'", track.Title, buildArtistStr(artists), rg.Title)
+	logger.FromContext(ctx).Info().Msgf("Received listen: '%s' by %s, from release '%s'", track.Title, opts.Artist, opts.ReleaseTitle)
 
 	return store.SaveListen(ctx, db.SaveListenOpts{
 		TrackID:    track.ID,
-		Time:       opts.Time,
+		Time:       opts.Time.Truncate(time.Second),
 		UserID:     opts.UserID,
 		Client:     opts.Client,
 		Ingestion:  opts.Ingestion,
 		MeasuredMS: opts.MeasuredMS,
 	})
-}
-
-func buildArtistStr(artists []*models.Artist) string {
-	artistNames := make([]string, len(artists))
-	for i, artist := range artists {
-		artistNames[i] = artist.Name
-	}
-	return strings.Join(artistNames, " & ")
 }
 
 var (
