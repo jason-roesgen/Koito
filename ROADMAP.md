@@ -1,6 +1,6 @@
 # Koito JR roadmap
 
-Last updated 1 December 2026
+Last updated 13 December 2026
 
 Koito JR is my self-hosted Koito fork for exploring my listening history, mainly from Navidrome. This roadmap records where the project stands, what I’d like to add, and what each idea depends on. Version numbers are tentative. The scope is private listening analytics.
 
@@ -19,7 +19,7 @@ Use this file alongside the code when researching or brainstorming. **Merged** m
 | Feature | Status | What it does |
 |---|---|---|
 | Repeat Sessions | **Merged** in PR #16 | Finds consecutive replays in one run. Comes with an all-time overview, a featured longest run, and searchable, sortable session history. |
-| Daily Loops | **Implemented**, ready for PR review | Finds 50 or more plays of one track by one listener in one calendar day, including imported history. Includes an all-time overview and record, searchable and sortable calendar history, and expandable first play, last play, and hourly activity. |
+| Daily Loops | **Merged in v0.4.0** | Finds 50 or more plays of one track by one listener in one calendar day, including imported history. Includes an all-time overview and record, searchable and sortable calendar history, and expandable first play, last play, and hourly activity. |
 
 Daily Loops uses the browser timezone or Koito’s forced timezone. Repeat Sessions uses a minimum of 3 consecutive plays. [Listening Evolution](client/LISTENING_EVOLUTION.md)
 
@@ -68,12 +68,15 @@ The separate Wrapped project can use the annual contract independently of the Ko
 
 ## v0.6.0 — Listening Sources
 
+RC1 baseline: `b6d536d` (local tag `v0.5.0-rc.1`). The release candidate includes Wrapped; Personal Music Charts and soundtrack cue points have separate local branches. Phase 1 covers event storage and compatibility. Next come owner-scoped classification, the Spotify import manager, source-aware analytics, versioned exports and archives, then hardware and release validation. Existing installations keep all-recorded views until explicitly configured. [Design, decisions and integration gates](LISTENING_SOURCES.md)
+
+
 | Feature | Status | What exists and what’s needed |
 |---|---|---|
 | Better Spotify Extended Streaming History imports | **Planned extension** | The importer reads Extended Streaming History, accepts `trackdone` rows, and labels them `spotify`. Review supported event types, stable track IDs, timestamp semantics, and repeat imports before expanding coverage. |
-| Actual listening duration | **Planned extension** | The Spotify importer reads `ms_played` but passes whole seconds into track metadata. The listen row has no measured-duration field. Store measured time per event when available, retain its precision through export, and distinguish it from catalog-duration estimates. Older data may require reimporting to recover the original values. |
+| Actual listening duration | **Planned extension** | The Spotify importer reads `ms_played` but passes whole seconds into track metadata. The RC1 listen row has no measured-duration field. Store measured time per event when available, retain its precision through export, and distinguish it from catalog-duration estimates. Older data may require reimporting to recover the original values. |
 | Source identification and filtering | **Planned extension** | Listens already store a `client` string and general JSON exports can include it. Define what counts as the listening source, handle missing and legacy values, and add filters that use that definition consistently. |
-| Improved duplicate detection | **Planned extension** | SQLite currently ignores a second listen with the same track and Unix second. Define replay-safe imports and cross-source overlap rules while keeping legitimate repeats. Prefer stable source event IDs where available. |
+| Improved duplicate detection | **Planned extension** | On RC1 SQLite ignores a second listen with the same track and Unix second. Define replay-safe imports and cross-source overlap rules while keeping legitimate repeats. Prefer stable source event IDs where available. |
 | Automatic Spotify scrobbling for a friend | **Research** | Check whether a user-authorized scrobbler or relay can send real plays through Koito’s existing ListenBrainz-compatible endpoint. Spotify has a Recently Played endpoint, and its developer policy restricts transfers and derived listening analytics. Confirm permission for the exact use case, API access, and consent before choosing an integration. [Spotify Recently Played](https://developer.spotify.com/documentation/web-api/reference/get-recently-played) · [Spotify Developer Policy](https://developer.spotify.com/policy) |
 
 [Spotify importer](internal/importer/spotify.go) · [Listen storage](internal/db/sqlite/listen.go) · [SQLite schema](db/migrations_sqlite/001_initial_schema.sql)
@@ -145,3 +148,5 @@ Base stabilization on these gates. Album Score, saved recaps and other roadmap f
 | Private hosted beta for Gardevoir | **Planned.** Give Gardevoir a separate Koito JR container and database, with authenticated remote browser access over a private connection or trusted HTTPS. This deployment can proceed independently of shared-instance multi-user support and automatic Spotify integration. |
 | Optional live Spotify integration | **Research.** Any integration depends on the exact use case, user consent, API access, and current Spotify policy. This is a broader idea than the scrobbling investigation. [Spotify Developer Policy](https://developer.spotify.com/policy) |
 | Potential hosted multi-user support | **Research.** User accounts and listen ownership already exist. Hosting private analytics for multiple users needs end-to-end data isolation across queries, caches, exports, and access controls. |
+
+**Exploratory Koito JR Social research, unassigned.** Private accounts, user-specific analytics, opt-in shareable profiles, privacy controls, friends and following, music compatibility and potential community charts require end-to-end ownership and authorization. No social feature or shared-hosting release is approved.
