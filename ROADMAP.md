@@ -1,6 +1,6 @@
 # Koito JR roadmap
 
-Last updated 13 December 2026 · Listening Sources Phase 2
+Last updated 13 December 2026 · Listening Sources Phase 2.1
 
 Koito JR is my self-hosted Koito fork for exploring my listening history, mainly from Navidrome. This roadmap records where the project stands, what I’d like to add, and what each idea depends on. Version numbers are tentative. The scope is private listening analytics.
 
@@ -68,7 +68,7 @@ The separate Wrapped project can use the annual contract independently of the Ko
 
 ## v0.6.0 — Listening Sources
 
-The event foundation, its data-integrity hardening and the Phase 2 Settings manager are implemented locally on `feat/listening-sources` from the Wrapped RC1 baseline `b6d536d`. The RC1 tag is present locally, and the owner reports v0.4.0 in production. Personal Music Charts and soundtrack cue points have independent local branches. Next come Spotify Import Manager, source-aware analytics, versioned exports and archives, then release validation. All-recorded remains the default until a user explicitly selects a source. Native ARM64, isolated Pi 4 and production import validation are outstanding. [Design, approved decisions and integration gates](LISTENING_SOURCES.md)
+The event foundation, its data-integrity hardening and the Phase 2 Settings manager are implemented locally on `feat/listening-sources` from the Wrapped RC1 baseline `b6d536d`. The RC1 tag is present locally, and the owner reports v0.4.0 in production. Personal Music Charts and soundtrack cue points have independent local branches. Phase 2.1 hardens connection saves and group selection and improves keyboard access. The next phase is lossless portable export and restore, followed by Spotify Import Manager, source-aware analytics, source-aware Wrapped and release validation. All-recorded remains the default until a user explicitly selects a source. Native ARM64, mixed classification and scrobbling on an isolated Pi 4, and lossless portable restoration remain release gates. [Design, approved decisions and integration gates](LISTENING_SOURCES.md)
 
 Local hardening covers non-destructive catalog merges, independent concurrent ListenBrainz writes, v1 restore warnings and backup-only rollback. The owner-scoped manager supports previews, batch assignments, corrections and explicit Navidrome attribution via existing ListenBrainz keys. [Recovery and compatibility](LISTENING_SOURCES.md#migration-and-recovery)
 

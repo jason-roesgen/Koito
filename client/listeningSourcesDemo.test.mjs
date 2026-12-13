@@ -58,3 +58,17 @@ test("demo validates source identifiers, connection values, request scope and pa
   assert.equal((await send("POST", "/confirm", { preview_id: bulk.preview_id, confirm: true })).status, 200);
   assert.equal((await send()).value.sources.find(s => s.source === "spotify").plays, 82);
 });
+
+test("demo rejects malformed pagination, connection IDs and group references", async () => {
+  const send = session();
+  for (const page of ["1.0", "1e1", "0x1", " 1", "100001"]) {
+    assert.equal((await send("GET", "", undefined, new URLSearchParams({ page }).toString())).status, 400);
+  }
+  for (const id of ["0", "-1", "1.0", "2147483648", "abc"]) {
+    assert.equal((await send("PATCH", "/connections/" + id, { source: "navidrome", revision: "a".repeat(64) })).status, 400);
+  }
+  for (const group of ["01:unknown", "9223372036854775808:unknown", "1:bogus", { client: "Navidrome", source: "unknown" }]) {
+    assert.equal((await send("POST", "/preview", { mode: "groups", destination: "navidrome", groups: [group] })).status, 400);
+  }
+  assert.equal((await send("POST", "/preview", { mode: "groups", destination: "navidrome", groups: ["100:unknown"] })).status, 409);
+});

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,6 +116,15 @@ func TestListeningSourcesAPIAndIngestion(t *testing.T) {
 	require.EqualValues(t, 1, sourceOverview(outsider).Total)
 	require.EqualValues(t, 0, sourceOverview(admin).Total)
 	request(actor{}, "GET", endpoint, nil, 401)
+	for _, page := range []string{"1.0", "1e1", "0x1", "%201", "100001"} {
+		request(owner, "GET", endpoint+"?page="+page, nil, 400)
+	}
+	for _, id := range []string{"0", "-1", "1.0", "2147483648", "abc"} {
+		request(owner, "PATCH", endpoint+"/connections/"+id, map[string]string{"source": "navidrome", "revision": strings.Repeat("a", 64)}, 400)
+	}
+	for _, group := range []string{"01:unknown", "9223372036854775808:unknown", "1:bogus"} {
+		request(owner, "POST", endpoint+"/preview", db.SourceSelection{Mode: "groups", Destination: db.SourceNavidrome, Groups: []string{group}}, 400)
+	}
 	request(actor{key: owner.key}, "GET", endpoint, nil, 401)
 	cross, err := http.NewRequestWithContext(ctx, "POST", host()+endpoint+"/preview",
 		bytes.NewBufferString(`{"mode":"unclassified","destination":"spotify"}`))

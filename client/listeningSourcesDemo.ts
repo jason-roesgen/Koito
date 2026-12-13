@@ -37,7 +37,7 @@ function combineGroups(rows: FixtureGroup[], fixtures: FixtureGroup[]): SourceGr
 function validSelection(body: Record<string, unknown>): body is SourceSelection & Record<string, unknown> {
   const { destination, mode, groups } = body;
   if (!knownSource(destination) || Object.keys(body).some(field => !["destination", "groups", "mode"].includes(field))) return false;
-  if (mode === "unclassified") return destination !== "unknown" && (groups === undefined || Array.isArray(groups) && groups.length === 0);
+  if (mode === "unclassified") return destination !== "unknown" && (groups == null || Array.isArray(groups) && groups.length === 0);
   return mode === "groups" && Array.isArray(groups) && groups.length > 0 && groups.length <= 32 &&
     groups.every(group => typeof group === "string" && validGroupID(group, destination));
 }
@@ -65,8 +65,9 @@ export function syntheticListeningSources() {
   let pending: { id: string; destination: ListeningSource; groups: FixtureGroup[]; expires: number } | undefined;
   return async (path: string, params: URLSearchParams, req: IncomingMessage, send: (body: unknown, status?: number) => void) => {
     if (path === "listening-sources" && req.method === "GET") {
-      const page = Number(params.get("page") || "1");
-      if (!Number.isInteger(page) || page < 1 || page > 100000) return send({ error: "Invalid client group page." }, 400);
+      const rawPage = params.get("page") || "1";
+      const page = Number(rawPage);
+      if (!/^[+-]?[0-9]+$/.test(rawPage) || page < 1 || page > 100000) return send({ error: "Invalid client group page." }, 400);
       const combined = combineGroups(groups, groups)
         .sort((a, b) => b.plays - a.plays || a.client.localeCompare(b.client) || a.source.localeCompare(b.source));
       return send({
@@ -80,18 +81,21 @@ export function syntheticListeningSources() {
       } satisfies SourceOverview);
     }
     const suffix = path.slice("listening-sources/".length);
-    const connectionID = /^connections\/([0-9]+)$/.exec(suffix);
+    const connectionID = /^connections\/([^/]+)$/.exec(suffix);
     if ((suffix === "preview" || suffix === "confirm") ? req.method !== "POST" : !connectionID || req.method !== "PATCH") {
       return send({ error: "Unsupported listening sources request." }, 405);
     }
-    let raw = "";
+    const chunks: Buffer[] = [];
+    let size = 0;
     let body: Record<string, unknown>;
     try {
       for await (const chunk of req) {
-        raw += chunk.toString();
-        if (Buffer.byteLength(raw) > (64 << 10)) return send({ error: "Request too large." }, 400);
+        const buffer = Buffer.from(chunk);
+        size += buffer.length;
+        if (size > (64 << 10)) return send({ error: "Request too large." }, 400);
+        chunks.push(buffer);
       }
-      const parsed = JSON.parse(raw);
+      const parsed = JSON.parse(Buffer.concat(chunks).toString());
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
       body = parsed;
     } catch {
@@ -99,7 +103,11 @@ export function syntheticListeningSources() {
     }
 
     if (connectionID) {
-      const item = connections.find(c => c.id === Number(connectionID[1]));
+      const id = Number(connectionID[1]);
+      if (!/^[+-]?[0-9]+$/.test(connectionID[1]) || id < 1 || id > 2147483647) {
+        return send({ error: "Invalid listening connection." }, 400);
+      }
+      const item = connections.find(c => c.id === id);
       if (Object.keys(body).length !== 2 || typeof body.revision !== "string" || !/^[a-f0-9]{64}$/.test(body.revision) || body.source !== "unknown" && body.source !== "navidrome") {
         return send({ error: "Invalid listening connection." }, 400);
       }

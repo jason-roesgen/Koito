@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CircleHelp, Music2, Server } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AsyncButton } from "../AsyncButton";
 import {
@@ -14,6 +15,11 @@ import {
 } from "api/listeningSources";
 
 const names: Record<ListeningSource, string> = { navidrome: "Navidrome", spotify: "Spotify", unknown: "Unknown" };
+const sourceStyles = {
+  navidrome: { Icon: Server, text: "text-(--color-info)", fill: "bg-(--color-info)" },
+  spotify: { Icon: Music2, text: "text-(--color-success)", fill: "bg-(--color-success)" },
+  unknown: { Icon: CircleHelp, text: "text-(--color-fg-tertiary)", fill: "bg-(--color-fg-tertiary)" },
+};
 const count = (value: number) => value.toLocaleString();
 const percent = (n: number, total: number) => total > 0
   ? new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 }).format(n / total)
@@ -83,6 +89,11 @@ export default function ListeningSources({ owner, demo }: { owner?: number; demo
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const previewButton = useRef<HTMLButtonElement>(null);
+  const confirmationStatus = useRef<HTMLParagraphElement>(null);
+  const [assignmentResult, setAssignmentResult] = useState("");
+  useEffect(() => {
+    if (assignmentResult) confirmationStatus.current?.focus();
+  }, [assignmentResult]);
   const queryClient = useQueryClient();
   const overviewKey = ["listening-sources", owner ?? "demo"];
   const overview = useQuery({
@@ -97,17 +108,21 @@ export default function ListeningSources({ owner, demo }: { owner?: number; demo
   };
   const prepare = useMutation({
     mutationFn: previewListeningSources,
-    onMutate: () => { setError(""); setNotice(""); },
+    onMutate: () => { setError(""); setNotice(""); setAssignmentResult(""); },
     onSuccess: setPreview,
-    onError: showError,
+    onError: async err => {
+      showError(err);
+      setSelected([]);
+      await queryClient.invalidateQueries({ queryKey: overviewKey });
+    },
   });
   const confirm = useMutation({
     mutationFn: confirmListeningSources,
     onSuccess: async ({ updated }) => {
-      closePreview();
+      setPreview(undefined);
       setSelected([]);
       setPage(1);
-      setNotice(`${count(updated)} ${updated === 1 ? "play" : "plays"} updated.`);
+      setAssignmentResult(`${count(updated)} ${updated === 1 ? "play" : "plays"} updated.`);
       await queryClient.invalidateQueries({ queryKey: overviewKey });
     },
     onError: async err => {
@@ -120,7 +135,7 @@ export default function ListeningSources({ owner, demo }: { owner?: number; demo
   const connection = useMutation({
     mutationFn: ({ id, source, revision }: { id: number; source: SourceConnection["source"]; revision: string }) =>
       saveListeningConnection(id, source, revision),
-    onMutate: () => { setError(""); setNotice(""); },
+    onMutate: () => { setError(""); setNotice(""); setAssignmentResult(""); },
     onSuccess: async (_, { id }) => {
       setDrafts(values => {
         const next = { ...values };
@@ -155,22 +170,33 @@ export default function ListeningSources({ owner, demo }: { owner?: number; demo
       </div>}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
+      {assignmentResult && <p role="status" tabIndex={-1} ref={confirmationStatus}>{assignmentResult}</p>}
 
       {data && <>
         <ul aria-label="Listening source totals" className="grid gap-2 sm:grid-cols-3">
-          {data.sources.map(source => <li key={source.source} className="rounded-md border bg p-3 min-w-0">
-            <h3 className="font-semibold">{names[source.source]}</h3>
-            <p className="my-1 text-xl font-semibold">{count(source.plays)} <span className="text-sm font-normal">plays</span></p>
-            <p>{percent(source.plays, data.total)} of history</p>
-            <p>Measured duration · {percent(source.measured, source.plays)}</p>
-            <p className="text-(--color-fg-tertiary)">{source.first === null ? "No recorded plays" : range(source)}</p>
-            <p className="text-(--color-fg-tertiary)">
-              {source.source === "unknown" ? "Unclassified"
-                : source.configured_keys ? `${count(source.configured_keys)} configured ${source.configured_keys === 1 ? "key" : "keys"}`
-                  : source.plays ? "Historical data · no configured key" : "Unconfigured"}
-            </p>
-          </li>)}
+          {data.sources.map(source => {
+            const { Icon, text } = sourceStyles[source.source];
+            return <li key={source.source} className="rounded-md border bg p-3 min-w-0">
+              <h3 className="flex items-center gap-2 font-semibold"><Icon aria-hidden="true" className={text} size={16} />{names[source.source]}</h3>
+              <p className="my-1 text-xl font-semibold">{count(source.plays)} <span className="text-sm font-normal">plays</span></p>
+              <p>{percent(source.plays, data.total)} of history</p>
+              <p>Measured-duration coverage · {percent(source.measured, source.plays)}</p>
+              <p className="text-(--color-fg-tertiary)">{source.first === null ? "No recorded plays" : range(source)}</p>
+              <p className="text-(--color-fg-tertiary)">
+                {source.source === "unknown" ? "Unclassified"
+                  : source.configured_keys ? `${count(source.configured_keys)} configured ${source.configured_keys === 1 ? "key" : "keys"}`
+                    : source.plays ? "Historical data · no configured key" : "Unconfigured"}
+              </p>
+            </li>;
+          })}
         </ul>
+        {data.total > 0 && <div role="img"
+          aria-label={`Share of recorded plays. ${data.sources.map(source => `${names[source.source]} ${percent(source.plays, data.total)}`).join(", ")}`}
+          className="flex h-2 overflow-hidden rounded-full bg-secondary">
+          {data.sources.map(source => <span key={source.source} aria-hidden="true"
+            className={sourceStyles[source.source].fill} style={{ width: `${100 * source.plays / data.total}%` }} />)}
+        </div>}
+        <p className="text-(--color-fg-tertiary)">Measured-duration coverage is the share of recorded plays with a known measurement, including zero.</p>
 
         <section aria-labelledby="classify-sources-title" className="space-y-3">
           <h3 id="classify-sources-title" className="text-lg font-semibold">Classify history</h3>
@@ -225,7 +251,7 @@ export default function ListeningSources({ owner, demo }: { owner?: number; demo
                 <span>Page {page}</span>
                 <button className="default" type="button" disabled={!data.groups_more || busy} onClick={() => setPage(page + 1)}>Next groups</button>
               </div>}
-              <p role="status">{count(selected.length)} of 32 selectable groups chosen</p>
+              <p role="status">{count(selected.length)} selected · up to 32 per preview</p>
             </>}
             <button className="default" ref={previewButton} type="button"
               disabled={busy || (mode === "groups" ? !selected.length : !unknownCount)}
@@ -244,7 +270,8 @@ export default function ListeningSources({ owner, demo }: { owner?: number; demo
               return <li key={key.id} className="flex flex-wrap items-end gap-2 rounded-md border bg p-3">
                 <label className="min-w-0 grow space-y-1">
                   <span className="block wrap-anywhere">{key.label || `API key #${key.id}`}</span>
-                  <select className={fieldClass} value={source} disabled={busy}
+                  <span className="block text-(--color-fg-tertiary)">Saved attribution · {key.source === "unknown" ? "Unconfigured" : names[key.source]}</span>
+                  <select className={fieldClass} aria-label={`Source for ${key.label || `API key #${key.id}`}`} value={source} disabled={busy}
                     onChange={e => setDrafts(values => ({ ...values, [key.id]: { source: e.target.value as SourceConnection["source"], revision: key.revision } }))}>
                     <option value="unknown">Unconfigured</option>
                     <option value="navidrome">Navidrome</option>
