@@ -233,6 +233,11 @@ func LbzSubmitListenHandler(store submitListenHandlerStore, mbzc mbz.MusicBrainz
 				SkipSaveListen:     req.ListenType == ListenTypePlayingNow,
 			}
 
+			if u.ListeningSource == db.SourceNavidrome {
+				opts.Source = db.SourceNavidrome
+				opts.Provenance = "connection"
+			}
+
 			resolved, err, _ := catalogGroup.Do(listenCatalogKey(opts), func() (any, error) {
 				return catalog.ResolveListenTrack(r.Context(), store, opts)
 			})

@@ -61,6 +61,8 @@ type SubmitListenOpts struct {
 	UserID       int32
 	Client       string
 	Ingestion    string
+	Source       string
+	Provenance   string
 	MeasuredMS   *int64
 	IsNowPlaying bool
 }
@@ -208,6 +210,8 @@ func RecordResolvedListen(ctx context.Context, store db.ListenStore, track *mode
 		UserID:     opts.UserID,
 		Client:     opts.Client,
 		Ingestion:  opts.Ingestion,
+		Source:     opts.Source,
+		Provenance: opts.Provenance,
 		MeasuredMS: opts.MeasuredMS,
 	})
 }

@@ -316,8 +316,8 @@ func TestReplayIdentityUpgradeAndCorrection(t *testing.T) {
 			(9,2,1700000000,1,'','unknown','unclassified','legacy',NULL,NULL);
 		DELETE FROM listens WHERE event_id=9`)
 	require.NoError(t, err)
-	require.NoError(t, goose.Up(raw, "."))
-	require.NoError(t, goose.Up(raw, "."))
+	require.NoError(t, goose.UpTo(raw, ".", 7))
+	require.NoError(t, goose.UpTo(raw, ".", 7))
 	verifyEventIntegrity(t, raw)
 	require.ErrorContains(t, goose.Down(raw, "."), "restore_pre_007_backup")
 	s := &Sqlite{db: raw}
