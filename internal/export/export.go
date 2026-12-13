@@ -17,11 +17,19 @@ import (
 )
 
 type KoitoExport struct {
-	Version    string        `json:"version"`
-	ExportedAt time.Time     `json:"exported_at"` // RFC3339
-	User       string        `json:"user"`        // username
-	Listens    []KoitoListen `json:"listens"`
+	Version         string                `json:"version"`
+	ExportedAt      time.Time             `json:"exported_at"` // RFC3339
+	User            string                `json:"user"`        // username
+	Listens         []KoitoListen         `json:"listens"`
+	RestoreWarnings *KoitoRestoreWarnings `json:"restore_warnings,omitempty"`
 }
+
+// KoitoRestoreWarnings describes specific losses if a v1 export is used for recovery.
+type KoitoRestoreWarnings struct {
+	SameSecondConflicts       int64 `json:"same_second_conflicts,omitempty"`
+	EventsWithOmittedMetadata int64 `json:"events_with_omitted_metadata,omitempty"`
+}
+
 type KoitoListen struct {
 	ListenedAt time.Time     `json:"listened_at"`
 	Client     string        `json:"client"`
@@ -75,6 +83,7 @@ func ExportData(ctx context.Context, user *models.User, store db.ExportStore, ou
 	}
 
 	first := true
+	var warnings KoitoRestoreWarnings
 	for {
 		rows, err := store.GetExportPage(ctx, db.GetExportPageOpts{
 			UserID:     user.ID,
@@ -97,7 +106,14 @@ func ExportData(ctx context.Context, user *models.User, store db.ExportStore, ou
 					return fmt.Errorf("ExportData: %w", err)
 				}
 			}
+			if !first && r.TrackID == lastTrackId && r.ListenedAt.Equal(lastTime) {
+				warnings.SameSecondConflicts++
+			}
+			if r.HasEventMetadata {
+				warnings.EventsWithOmittedMetadata++
+			}
 			first = false
+			lastTime, lastTrackId, lastEventID = r.ListenedAt, r.TrackID, r.EventID
 
 			exported := convertToExportFormat(r)
 
@@ -110,14 +126,22 @@ func ExportData(ctx context.Context, user *models.User, store db.ExportStore, ou
 				return fmt.Errorf("ExportData: %w", err)
 			}
 		}
-		last := rows[len(rows)-1]
-		lastTime, lastTrackId, lastEventID = last.ListenedAt, last.TrackID, last.EventID
 	}
 
-	// Write closing of the JSON array and object
-	_, err = out.Write([]byte("\n  ]\n}\n"))
-	if err != nil {
-		return fmt.Errorf("ExportData: f.Write: %w", err)
+	if _, err := io.WriteString(out, "\n  ]"); err != nil {
+		return fmt.Errorf("ExportData: %w", err)
+	}
+	if warnings != (KoitoRestoreWarnings{}) {
+		raw, err := json.Marshal(warnings)
+		if err != nil {
+			return fmt.Errorf("ExportData: %w", err)
+		}
+		if _, err := fmt.Fprintf(out, ",\n  \"restore_warnings\": %s", raw); err != nil {
+			return fmt.Errorf("ExportData: %w", err)
+		}
+	}
+	if _, err := io.WriteString(out, "\n}\n"); err != nil {
+		return fmt.Errorf("ExportData: %w", err)
 	}
 
 	l.Info().Msgf("Export successfully created")

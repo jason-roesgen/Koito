@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"path"
 	"time"
@@ -58,12 +57,8 @@ func ImportSpotifyFile(ctx context.Context, store importStore, mbzc mbz.MusicBra
 			l.Debug().Msg("Skipping non-track item")
 			continue
 		}
-		var catalogSeconds int32
-		if item.MsPlayed != nil {
-			if *item.MsPlayed < 0 || *item.MsPlayed/1000 > math.MaxInt32 {
-				return fmt.Errorf("invalid spotify playback duration")
-			}
-			catalogSeconds = int32(*item.MsPlayed / 1000)
+		if item.MsPlayed != nil && *item.MsPlayed < 0 {
+			return fmt.Errorf("invalid spotify playback duration")
 		}
 		opts := catalog.SubmitListenOpts{
 			MeasuredMS:     item.MsPlayed,
@@ -72,7 +67,6 @@ func ImportSpotifyFile(ctx context.Context, store importStore, mbzc mbz.MusicBra
 			Artist:         item.ArtistName,
 			TrackTitle:     item.TrackName,
 			ReleaseTitle:   item.AlbumName,
-			Duration:       catalogSeconds,
 			Time:           item.Timestamp,
 			Client:         "spotify",
 			UserID:         1,

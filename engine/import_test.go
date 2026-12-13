@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,11 +14,15 @@ import (
 	"github.com/gabehf/koito/engine"
 	"github.com/gabehf/koito/internal/cfg"
 	"github.com/gabehf/koito/internal/db"
+	"github.com/gabehf/koito/internal/db/sqlite"
+	"github.com/gabehf/koito/internal/export"
 	"github.com/gabehf/koito/internal/importer"
 	"github.com/gabehf/koito/internal/logger"
 	"github.com/gabehf/koito/internal/mbz"
+	"github.com/gabehf/koito/internal/models"
 	"github.com/gabehf/koito/internal/utils"
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -46,27 +51,20 @@ func TestImportMaloja(t *testing.T) {
 func TestImportSpotify(t *testing.T) {
 	store := newTestDB()
 
-	src := path.Join("..", "test_assets", "Streaming_History_Audio_spotify_import_test.json")
-	destDir := filepath.Join(cfg.ConfigDir(), "import")
-	dest := filepath.Join(destDir, "Streaming_History_Audio_spotify_import_test.json")
-
-	input, err := os.ReadFile(src)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(dest, input, os.ModePerm))
+	name := "Streaming_History_Audio_catalog_fixture.json"
+	input := filepath.Join(cfg.ConfigDir(), "import", name)
+	t.Cleanup(func() { _ = os.Remove(input); _ = os.Remove(filepath.Join(cfg.ConfigDir(), "import_complete", name)) })
+	require.NoError(t, os.WriteFile(input, []byte(`[{
+		"ts":"2024-06-01T12:00:00Z", "reason_end":"trackdone", "ms_played":181028,
+		"master_metadata_track_name":"Fictional Recording", "master_metadata_album_artist_name":"Fixture Artist",
+		"master_metadata_album_album_name":"Fixture Release"
+	}]`), 0600))
 
 	engine.RunImporter(logger.Get(), store, &mbz.MbzErrorCaller{})
-
-	a, err := store.GetArtist(context.Background(), db.GetArtistOpts{Name: "The Story So Far"})
-	require.NoError(t, err)
-	r, err := store.GetAlbum(context.Background(), db.GetAlbumOpts{ArtistID: a.ID, Title: "The Story So Far / Stick To Your Guns Split"})
-	require.NoError(t, err)
-	track, err := store.GetTrack(context.Background(), db.GetTrackOpts{Title: "Clairvoyant", ReleaseID: r.ID, ArtistIDs: []int32{a.ID}})
-	require.NoError(t, err)
-	t.Log(track)
-	assert.Equal(t, "Clairvoyant", track.Title)
-	// spotify includes duration data, but we only import when reason_end = trackdone
-	// this is the only track with valid duration data
-	assert.EqualValues(t, 181, track.Duration)
+	var duration, measured int64
+	require.NoError(t, store.QueryRow("SELECT t.duration,l.measured_ms FROM listens l JOIN tracks t ON t.id=l.track_id").Scan(&duration, &measured))
+	require.Zero(t, duration)
+	require.EqualValues(t, 181028, measured)
 }
 
 func TestSpotifyImportPreservesMeasuredDuration(t *testing.T) {
@@ -118,6 +116,88 @@ func TestSpotifyImportPreservesMeasuredDuration(t *testing.T) {
 	count, err = store.Count("SELECT COUNT(*) FROM listens")
 	require.NoError(t, err)
 	require.Equal(t, 3, count)
+	var trackID int32
+	var duration int64
+	require.NoError(t, store.QueryRow("SELECT id,duration FROM tracks").Scan(&trackID, &duration))
+	require.Zero(t, duration, "zero, missing and positive measured time leave catalog duration unknown")
+	require.NoError(t, store.UpdateTrack(context.Background(), db.UpdateTrackOpts{ID: trackID, Duration: 221}))
+	require.NoError(t, run([]map[string]any{makeItem(7, "trackdone", 1357)}))
+	var estimatedSeconds, measured int64
+	require.NoError(t, store.QueryRow(`SELECT t.duration,l.measured_ms FROM listens l JOIN tracks t ON t.id=l.track_id
+		WHERE l.listened_at=?`, time.Date(2024, time.June, 7, 12, 0, 0, 0, time.UTC).Unix()).Scan(&estimatedSeconds, &measured))
+	require.EqualValues(t, 221, estimatedSeconds, "partial playback cannot overwrite trusted catalog duration")
+	require.EqualValues(t, 1357, measured)
+}
+
+func TestKoitoV1RestoreSafeguards(t *testing.T) {
+	ctx := context.Background()
+	store := newTestDB()
+	name := "koito_v1_restore_fixture.json"
+	input := filepath.Join(cfg.ConfigDir(), "import", name)
+	complete := filepath.Join(cfg.ConfigDir(), "import_complete", name)
+	t.Cleanup(func() { _ = os.Remove(input); _ = os.Remove(complete) })
+	var log bytes.Buffer
+	reviewLog := zerolog.New(&log)
+	ctx = logger.NewContext(&reviewLog)
+	run := func(target *sqlite.Sqlite, data export.KoitoExport) error {
+		payload, err := json.Marshal(data)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(input, payload, 0600))
+		log.Reset()
+		return importer.ImportKoitoFile(ctx, target, name)
+	}
+	at := time.Unix(1700100000, 0).UTC()
+	alias := func(value string) []models.Alias {
+		return []models.Alias{{Alias: value, Primary: true}}
+	}
+	event := export.KoitoListen{
+		ListenedAt: at,
+		Track:      export.KoitoTrack{Duration: 186, Aliases: alias("Generated track")},
+		Album:      export.KoitoAlbum{Aliases: alias("Generated release")},
+		Artists:    []export.KoitoArtist{{Aliases: alias("Generated artist")}},
+	}
+	ordinary := export.KoitoExport{Version: "1", User: "test", Listens: []export.KoitoListen{event}}
+	require.NoError(t, run(store, ordinary))
+	require.Contains(t, log.String(), `"inserted":1`)
+	require.NoError(t, run(store, ordinary))
+	require.Contains(t, log.String(), `"replays":1`)
+
+	// Start a same-track, same-second pair at the last position of page one.
+	require.NoError(t, store.Exec(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<999)
+		INSERT INTO listens(track_id,user_id,listened_at) SELECT 1,1,?+i FROM seq`, at.Unix()))
+	ms := int64(8765)
+	require.NoError(t, store.SaveListen(ctx, db.SaveListenOpts{
+		TrackID: 1, UserID: 1, Time: at.Add(999 * time.Second), Source: "spotify", Provenance: "import_format",
+		ReplayNamespace: "spotify:fixture", ExternalKey: "separate", MeasuredMS: &ms,
+	}))
+	var wire bytes.Buffer
+	require.NoError(t, export.ExportData(ctx, &models.User{ID: 1, Username: "test"}, store, &wire))
+	var payload export.KoitoExport
+	require.NoError(t, json.Unmarshal(wire.Bytes(), &payload))
+	require.Len(t, payload.Listens, 1001)
+	require.NotNil(t, payload.RestoreWarnings)
+	require.EqualValues(t, 1, payload.RestoreWarnings.SameSecondConflicts)
+	require.Positive(t, payload.RestoreWarnings.EventsWithOmittedMetadata)
+
+	target := newTestDB()
+	require.NoError(t, os.Remove(complete))
+	require.ErrorContains(t, run(target, payload), "same-track, same-second conflicts")
+	require.Contains(t, log.String(), `"ambiguous":1`)
+	require.FileExists(t, input)
+	require.NoFileExists(t, complete)
+
+	payload.RestoreWarnings = nil
+	require.ErrorContains(t, run(target, payload), "rejected before writing")
+	require.Contains(t, log.String(), `"ambiguous":1`)
+	for _, table := range []string{"listens", "tracks", "releases", "artists"} {
+		count, err := target.Count("SELECT COUNT(*) FROM " + table)
+		require.NoError(t, err)
+		require.Zero(t, count)
+	}
+	event.Artists = nil
+	ordinary.Listens[0] = event
+	require.ErrorContains(t, run(target, ordinary), "1 invalid")
+	require.Contains(t, log.String(), `"rejected":1`)
 }
 
 func TestImportLastFM(t *testing.T) {

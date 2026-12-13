@@ -34,6 +34,7 @@ type RankedItem[T any] struct {
 }
 
 type ExportItem struct {
+	HasEventMetadata   bool
 	EventID            int64
 	ListenedAt         time.Time
 	UserID             int32

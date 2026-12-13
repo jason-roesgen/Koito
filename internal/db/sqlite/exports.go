@@ -12,6 +12,7 @@ import (
 func (s *Sqlite) GetExportPage(ctx context.Context, opts db.GetExportPageOpts) ([]*db.ExportItem, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT l.event_id, l.listened_at, l.user_id, l.client,
+		       (l.source<>'unknown' OR l.ingestion<>'unknown' OR l.replay_namespace<>'legacy' OR l.measured_ms IS NOT NULL),
 		       t.id AS track_id, t.musicbrainz_id AS track_mbid, t.duration,
 		       t.release_id,
 		       r.musicbrainz_id AS release_mbid, r.image, r.image_source, r.various_artists
@@ -40,7 +41,7 @@ func (s *Sqlite) GetExportPage(ctx context.Context, opts db.GetExportPageOpts) (
 		var variousArtists int
 
 		if err := rows.Scan(
-			&item.EventID, &listenedAt, &item.UserID, &client,
+			&item.EventID, &listenedAt, &item.UserID, &client, &item.HasEventMetadata,
 			&item.TrackID, &trackMbid, &item.TrackDuration,
 			&item.ReleaseID,
 			&releaseMbid, &releaseImage, &releaseImageSrc, &variousArtists,
