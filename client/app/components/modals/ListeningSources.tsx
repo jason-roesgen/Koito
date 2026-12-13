@@ -79,7 +79,7 @@ export default function ListeningSources({ owner, demo }: { owner?: number; demo
   const [mode, setMode] = useState<"groups" | "unclassified">("groups");
   const [destination, setDestination] = useState<ListeningSource>("navidrome");
   const [selected, setSelected] = useState<SourceGroupKey[]>([]);
-  const [drafts, setDrafts] = useState<Record<number, SourceConnection["source"]>>({});
+  const [drafts, setDrafts] = useState<Record<number, { source: SourceConnection["source"]; revision: string }>>({});
   const [preview, setPreview] = useState<SourcePreview>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -119,8 +119,8 @@ export default function ListeningSources({ owner, demo }: { owner?: number; demo
     },
   });
   const connection = useMutation({
-    mutationFn: ({ id, source }: { id: number; source: SourceConnection["source"] }) =>
-      saveListeningConnection(id, source),
+    mutationFn: ({ id, source, revision }: { id: number; source: SourceConnection["source"]; revision: string }) =>
+      saveListeningConnection(id, source, revision),
     onMutate: () => { setError(""); setNotice(""); },
     onSuccess: async (_, { id }) => {
       setDrafts(values => {
@@ -131,7 +131,11 @@ export default function ListeningSources({ owner, demo }: { owner?: number; demo
       setNotice("Connection attribution saved for future listens.");
       await queryClient.invalidateQueries({ queryKey: overviewKey });
     },
-    onError: showError,
+    onError: async (err, { id }) => {
+      setDrafts(values => Object.fromEntries(Object.entries(values).filter(([key]) => Number(key) !== id)));
+      showError(err);
+      await queryClient.invalidateQueries({ queryKey: overviewKey });
+    },
   });
 
   const data = overview.data;
@@ -239,19 +243,19 @@ export default function ListeningSources({ owner, demo }: { owner?: number; demo
           {data.connections.length === 0 && <p>There are no API keys for this account. Create one from the API Keys tab.</p>}
           <ul className="space-y-2">
             {data.connections.map(key => {
-              const source = drafts[key.id] ?? key.source;
+              const source = drafts[key.id]?.source ?? key.source;
               return <li key={key.id} className="flex flex-wrap items-end gap-2 rounded-md border bg p-3">
                 <label className="min-w-0 grow space-y-1">
                   <span className="block wrap-anywhere">{key.label || `API key #${key.id}`}</span>
                   <select className={fieldClass} value={source} disabled={busy}
-                    onChange={e => setDrafts(values => ({ ...values, [key.id]: e.target.value as SourceConnection["source"] }))}>
+                    onChange={e => setDrafts(values => ({ ...values, [key.id]: { source: e.target.value as SourceConnection["source"], revision: key.revision } }))}>
                     <option value="unknown">Unconfigured</option>
                     <option value="navidrome">Navidrome</option>
                   </select>
                 </label>
                 <AsyncButton disabled={busy || source === key.source}
                   loading={connection.isPending && connection.variables?.id === key.id}
-                  onClick={() => connection.mutate({ id: key.id, source })}>Save connection</AsyncButton>
+                  onClick={() => connection.mutate({ id: key.id, source, revision: drafts[key.id]?.revision ?? key.revision })}>Save connection</AsyncButton>
               </li>;
             })}
           </ul>

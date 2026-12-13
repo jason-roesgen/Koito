@@ -15,6 +15,7 @@ export type SourceSummary = SourceActivity & { source: ListeningSource; configur
 export interface SourceConnection {
   id: number;
   label: string;
+  revision: string;
   source: "navidrome" | "unknown";
 }
 export interface SourceOverview {
@@ -61,5 +62,5 @@ export const previewListeningSources = (selection: SourceSelection) =>
   send<SourcePreview>("/preview", "POST", selection);
 export const confirmListeningSources = (preview_id: string) =>
   send<{ updated: number }>("/confirm", "POST", { preview_id, confirm: true });
-export const saveListeningConnection = (id: number, source: SourceConnection["source"]) =>
-  send<void>("/connections/" + id, "PATCH", { source });
+export const saveListeningConnection = (id: number, source: SourceConnection["source"], revision: string) =>
+  send<void>("/connections/" + id, "PATCH", { source, revision });

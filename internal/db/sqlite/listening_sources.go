@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -42,16 +43,18 @@ func (s *Sqlite) GetSourceOverview(ctx context.Context, owner int32, page int) (
 	if err != nil {
 		return result, err
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT id,label,listening_source FROM api_keys WHERE user_id=? ORDER BY id`, owner)
+	rows, err = tx.QueryContext(ctx, `SELECT id,label,listening_source,key FROM api_keys WHERE user_id=? ORDER BY id`, owner)
 	if err != nil {
 		return result, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var c db.SourceConnection
-		if err := rows.Scan(&c.ID, &c.Label, &c.Source); err != nil {
+		var key string
+		if err := rows.Scan(&c.ID, &c.Label, &c.Source, &key); err != nil {
 			return result, err
 		}
+		c.Revision = sourceConnectionRevision(key, c.Source)
 		result.Connections = append(result.Connections, c)
 		if c.Source != db.SourceUnknown {
 			summary := bySource[c.Source]
@@ -203,17 +206,33 @@ func (s *Sqlite) ApplySourceSelection(ctx context.Context, owner int32, selectio
 	return count, tx.Commit()
 }
 
-func (s *Sqlite) SetSourceConnection(ctx context.Context, owner, keyID int32, source string) error {
+func sourceConnectionRevision(key, source string) string {
+	digest := sha256.Sum256([]byte("koito-source-attribution:" + source + ":" + key))
+	return hex.EncodeToString(digest[:])
+}
+
+func (s *Sqlite) SetSourceConnection(ctx context.Context, owner, keyID int32, source, revision string) error {
 	if source != db.SourceUnknown && source != db.SourceNavidrome {
 		return errors.New("invalid listening connection source")
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE api_keys SET listening_source=? WHERE id=? AND user_id=?`, source, keyID, owner)
+	var key, previous string
+	err := s.db.QueryRowContext(ctx, `SELECT key,listening_source FROM api_keys WHERE id=? AND user_id=?`, keyID, owner).Scan(&key, &previous)
+	if errors.Is(err, sql.ErrNoRows) {
+		return db.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if sourceConnectionRevision(key, previous) != revision {
+		return db.ErrStaleSourceConnection
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE api_keys SET listening_source=? WHERE id=? AND user_id=? AND key=? AND listening_source=?`, source, keyID, owner, key, previous)
 	if err != nil {
 		return err
 	}
 	count, err := res.RowsAffected()
 	if err == nil && count == 0 {
-		return db.ErrNotFound
+		return db.ErrStaleSourceConnection
 	}
 	return err
 }

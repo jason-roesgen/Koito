@@ -2,7 +2,9 @@ package db
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
+	"strings"
 )
 
 const (
@@ -15,6 +17,13 @@ const (
 )
 
 var ErrStaleSourcePreview = errors.New("listening source preview is stale")
+
+var ErrStaleSourceConnection = errors.New("listening source connection is stale")
+
+func ValidConnectionRevision(revision string) bool {
+	_, err := hex.DecodeString(revision)
+	return len(revision) == 64 && err == nil && revision == strings.ToLower(revision)
+}
 
 func ValidListeningSource(source string) bool {
 	return source == SourceUnknown || source == SourceNavidrome || source == SourceSpotify
@@ -52,9 +61,10 @@ type SourceOverview struct {
 }
 
 type SourceConnection struct {
-	ID     int32  `json:"id"`
-	Label  string `json:"label"`
-	Source string `json:"source"`
+	ID       int32  `json:"id"`
+	Label    string `json:"label"`
+	Revision string `json:"revision"`
+	Source   string `json:"source"`
 }
 
 type SourceSelection struct {
@@ -97,5 +107,5 @@ type ListeningSourcesStore interface {
 	GetSourceOverview(ctx context.Context, owner int32, page int) (SourceOverview, error)
 	PreviewSourceSelection(ctx context.Context, owner int32, selection SourceSelection) (SourcePreview, error)
 	ApplySourceSelection(ctx context.Context, owner int32, selection SourceSelection, fingerprint [32]byte) (int64, error)
-	SetSourceConnection(ctx context.Context, owner, keyID int32, source string) error
+	SetSourceConnection(ctx context.Context, owner, keyID int32, source, revision string) error
 }

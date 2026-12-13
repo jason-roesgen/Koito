@@ -2,7 +2,6 @@ package engine_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -80,7 +79,7 @@ func TestListeningSourcesAPIAndIngestion(t *testing.T) {
 	}
 	require.NotZero(t, owner.key.ID)
 	t.Cleanup(func() {
-		require.NoError(t, store.SetSourceConnection(context.Background(), 1, owner.key.ID, db.SourceUnknown))
+		require.NoError(t, store.Exec("UPDATE api_keys SET listening_source='unknown' WHERE id=?", owner.key.ID))
 	})
 	ingest := func(a actor, second int64) {
 		request(a, "POST", "/apis/listenbrainz/1/submit-listens", map[string]any{"listen_type": "single", "payload": []any{
@@ -130,9 +129,33 @@ func TestListeningSourcesAPIAndIngestion(t *testing.T) {
 
 	request(owner, "POST", endpoint+"/preview", map[string]string{"mode": "unclassified", "destination": "unsupported"}, 400)
 	request(owner, "POST", endpoint+"/preview", map[string]any{"mode": "unclassified", "destination": "spotify", "owner": outsider.user.ID}, 400)
+	keyPath := "/apis/web/v1/user/apikeys"
+	var original models.ApiKey
+	require.NoError(t, json.Unmarshal(request(owner, "POST", keyPath, map[string]string{"label": "Original synthetic key"}, 201), &original))
+	revisionFor := func(id int32) string {
+		for _, key := range sourceOverview(owner).Connections {
+			if key.ID == id {
+				return key.Revision
+			}
+		}
+		t.Fatalf("key %d not found", id)
+		return ""
+	}
+	stale := revisionFor(original.ID)
+	request(owner, "DELETE", keyPath+"/"+fmt.Sprint(original.ID), nil, 204)
+	var replacement models.ApiKey
+	require.NoError(t, json.Unmarshal(request(owner, "POST", keyPath, map[string]string{"label": "Replacement synthetic key"}, 201), &replacement))
+	t.Cleanup(func() { require.NoError(t, store.Exec("DELETE FROM api_keys WHERE id=?", replacement.ID)) })
+	require.Equal(t, original.ID, replacement.ID)
+	require.NotEqual(t, original.Key, replacement.Key)
+	fresh := revisionFor(replacement.ID)
+	require.NotEqual(t, stale, fresh)
+	request(owner, "PATCH", endpoint+"/connections/"+fmt.Sprint(original.ID), map[string]string{"source": "navidrome", "revision": stale}, 409)
+	require.Equal(t, fresh, revisionFor(replacement.ID))
+
 	pathForKey := func(id int32) string { return endpoint + "/connections/" + fmt.Sprint(id) }
-	request(admin, "PATCH", pathForKey(owner.key.ID), map[string]string{"source": "navidrome"}, 404)
-	request(owner, "PATCH", pathForKey(outsider.key.ID), map[string]string{"source": "navidrome"}, 404)
+	request(admin, "PATCH", pathForKey(owner.key.ID), map[string]string{"source": "navidrome", "revision": revisionFor(owner.key.ID)}, 404)
+	request(owner, "PATCH", pathForKey(outsider.key.ID), map[string]string{"source": "navidrome", "revision": revisionFor(owner.key.ID)}, 404)
 	request(owner, "PATCH", pathForKey(owner.key.ID), map[string]string{"source": "spotify"}, 400)
 	preview := func(o db.SourceSelection) string {
 		var result struct {
@@ -164,7 +187,7 @@ func TestListeningSourcesAPIAndIngestion(t *testing.T) {
 	require.EqualValues(t, 2, sourceOverview(owner).Total)
 	require.EqualValues(t, 1, sourceOverview(owner).Sources[1].Measured)
 
-	request(owner, "PATCH", pathForKey(owner.key.ID), map[string]string{"source": "navidrome"}, 204)
+	request(owner, "PATCH", pathForKey(owner.key.ID), map[string]string{"source": "navidrome", "revision": revisionFor(owner.key.ID)}, 204)
 	ingest(owner, second) // Retry a pre-configuration submission.
 	afterBinding := sourceOverview(owner)
 	require.EqualValues(t, 2, afterBinding.Total)
@@ -172,7 +195,7 @@ func TestListeningSourcesAPIAndIngestion(t *testing.T) {
 	require.Equal(t, 1, afterBinding.Sources[0].ConfiguredKeys)
 	ingest(owner, second+1)
 	require.EqualValues(t, 1, sourceOverview(owner).Sources[0].Plays)
-	request(owner, "PATCH", pathForKey(owner.key.ID), map[string]string{"source": "unknown"}, 204)
+	request(owner, "PATCH", pathForKey(owner.key.ID), map[string]string{"source": "unknown", "revision": revisionFor(owner.key.ID)}, 204)
 	bulk := db.SourceSelection{Mode: "unclassified", Destination: db.SourceNavidrome}
 	id = preview(bulk)
 	ingest(owner, second+2)

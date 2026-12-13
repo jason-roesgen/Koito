@@ -141,15 +141,21 @@ func ListeningSourcesRoutes(r chi.Router, store db.ListeningSourcesStore) {
 		r.Patch("/connections/{id}", func(w http.ResponseWriter, req *http.Request) {
 			id, err := utils.ParseIDParam(req, "id")
 			var body struct {
-				Source string `json:"source"`
+				Source   string `json:"source"`
+				Revision string `json:"revision"`
 			}
 			if err != nil || id <= 0 || !decodeSourceRequest(w, req, &body) ||
+				!db.ValidConnectionRevision(body.Revision) ||
 				(body.Source != db.SourceUnknown && body.Source != db.SourceNavidrome) {
 				utils.WriteError(w, "invalid listening connection", http.StatusBadRequest)
 				return
 			}
 			owner := middleware.GetUserFromContext(req.Context()).ID
-			err = store.SetSourceConnection(req.Context(), owner, id, body.Source)
+			err = store.SetSourceConnection(req.Context(), owner, id, body.Source, body.Revision)
+			if errors.Is(err, db.ErrStaleSourceConnection) {
+				utils.WriteError(w, "connection changed. Review the current attribution before saving", http.StatusConflict)
+				return
+			}
 			if errors.Is(err, db.ErrNotFound) {
 				utils.WriteError(w, "connection not found", http.StatusNotFound)
 				return

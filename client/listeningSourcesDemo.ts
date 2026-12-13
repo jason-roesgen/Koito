@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type {
   ListeningSource, SourceActivity, SourceConnection, SourceGroup,
@@ -55,8 +55,8 @@ export function syntheticListeningSources() {
       plays: 7, measured: 1, first: base + 20 * 86400, latest: base + 24 * 86400 },
   ];
   const connections: SourceConnection[] = [
-    { id: 1, label: "Fictional home server", source: "unknown" },
-    { id: 2, label: "Fictional desktop", source: "unknown" },
+    { id: 1, label: "Fictional home server", revision: "a".repeat(64), source: "unknown" },
+    { id: 2, label: "Fictional desktop", revision: "b".repeat(64), source: "unknown" },
   ];
   let pending: { id: string; destination: ListeningSource; groups: SourceGroup[]; expires: number } | undefined;
   return async (path: string, params: URLSearchParams, req: IncomingMessage, send: (body: unknown, status?: number) => void) => {
@@ -96,10 +96,12 @@ export function syntheticListeningSources() {
 
     if (connectionID) {
       const item = connections.find(c => c.id === Number(connectionID[1]));
-      if (Object.keys(body).length !== 1 || body.source !== "unknown" && body.source !== "navidrome") {
+      if (Object.keys(body).length !== 2 || typeof body.revision !== "string" || !/^[a-f0-9]{64}$/.test(body.revision) || body.source !== "unknown" && body.source !== "navidrome") {
         return send({ error: "Invalid listening connection." }, 400);
       }
       if (!item) return send({ error: "Connection not found." }, 404);
+      if (item.revision !== body.revision) return send({ error: "Connection changed. Review the current attribution before saving." }, 409);
+      if (item.source !== body.source) item.revision = createHash("sha256").update(item.revision).digest("hex");
       item.source = body.source;
       return send(null, 204);
     }

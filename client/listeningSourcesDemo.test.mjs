@@ -45,9 +45,11 @@ test("demo validates source identifiers, connection values, request scope and pa
   assert.equal((await send("GET", "", undefined, "page=0")).status, 400);
   assert.equal((await send("POST", "/preview", { mode: "unclassified", destination: "unknown" })).status, 400);
   assert.equal((await send("POST", "/preview", { mode: "unclassified", destination: "spotify", user_id: 23 })).status, 400);
-  assert.equal((await send("PATCH", "/connections/1", { source: "spotify" })).status, 400);
-  assert.equal((await send("PATCH", "/connections/32", { source: "navidrome" })).status, 404);
-  assert.equal((await send("PATCH", "/connections/1", { source: "navidrome" })).status, 204);
+  const revision = (await send()).value.connections[0].revision;
+  assert.equal((await send("PATCH", "/connections/1", { source: "spotify", revision })).status, 400);
+  assert.equal((await send("PATCH", "/connections/32", { source: "navidrome", revision })).status, 404);
+  assert.equal((await send("PATCH", "/connections/1", { source: "navidrome", revision })).status, 204);
+  assert.equal((await send("PATCH", "/connections/1", { source: "unknown", revision })).status, 409);
   const { value: overview } = await send();
   assert.equal(overview.sources.find(s => s.source === "navidrome").configured_keys, 1);
   assert.equal(overview.sources.find(s => s.source === "navidrome").plays, 0);
