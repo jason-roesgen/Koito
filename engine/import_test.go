@@ -105,6 +105,14 @@ func TestSpotifyImportPreservesMeasuredDuration(t *testing.T) {
 			at.Unix()).Scan(&recorded))
 		require.Equal(t, expected, recorded)
 	}
+	for _, source := range []string{"spotify", "navidrome"} {
+		require.NoError(t, store.Exec("UPDATE listens SET source=?,provenance='user_confirmed' WHERE ingestion='spotify_import'", source))
+		require.NoError(t, run(items))
+		count, err := store.Count("SELECT COUNT(*) FROM listens WHERE source=?", source)
+		require.NoError(t, err)
+		require.Equal(t, 3, count)
+	}
+
 	require.ErrorContains(t, run([]map[string]any{makeItem(6, "trackdone", -1)}), "invalid spotify playback duration")
 	require.Error(t, run([]map[string]any{makeItem(6, "trackdone", json.Number("9223372036854775808"))}))
 	count, err = store.Count("SELECT COUNT(*) FROM listens")

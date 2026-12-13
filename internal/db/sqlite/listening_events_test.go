@@ -147,6 +147,7 @@ func TestListenIdentityAndCompatibility(t *testing.T) {
 	a.UserID = 1
 	ms := int64(1529)
 	a.Source = "spotify"
+	a.ReplayNamespace = "spotify"
 	a.Provenance = "import_format"
 	a.Ingestion = "test"
 	a.ExternalKey = "fixture:1"
@@ -160,6 +161,7 @@ func TestListenIdentityAndCompatibility(t *testing.T) {
 	save(a)
 	a.UserID = 1
 	a.Source = "navidrome"
+	a.ReplayNamespace = "navidrome"
 	a.Provenance = "connection"
 	save(a)
 	a.ExternalKey = "fixture:2"
@@ -216,7 +218,7 @@ func TestListenExportCursorTies(t *testing.T) {
 	ctx := context.Background()
 	for i := 0; i < 7; i++ {
 		require.NoError(t, s.SaveListen(ctx, db.SaveListenOpts{TrackID: 1, UserID: 1, Time: at, Source: "spotify",
-			Provenance: "import_format", ExternalKey: fmt.Sprint(i)}))
+			Provenance: "import_format", ReplayNamespace: "spotify", ExternalKey: fmt.Sprint(i)}))
 	}
 	opts := db.GetExportPageOpts{UserID: 1, ListenedAt: time.Unix(math.MinInt64, 0), Limit: 2}
 	var seen []int64
@@ -283,7 +285,7 @@ func TestListenConcurrentReplay(t *testing.T) {
 	at := time.Unix(1700000000, 0)
 	inputs := []db.SaveListenOpts{
 		{TrackID: 1, UserID: 1, Time: at},
-		{TrackID: 1, UserID: 1, Time: at, Source: "spotify", Provenance: "import_format", ExternalKey: "fixture:1"},
+		{TrackID: 1, UserID: 1, Time: at, Source: "spotify", Provenance: "import_format", ReplayNamespace: "spotify", ExternalKey: "fixture:1"},
 	}
 	var workers sync.WaitGroup
 	errs := make(chan error, 16)
@@ -298,5 +300,69 @@ func TestListenConcurrentReplay(t *testing.T) {
 	count, err := s.Count("SELECT COUNT(*) FROM listens")
 	require.NoError(t, err)
 	require.Equal(t, 2, count)
+	verifyEventIntegrity(t, raw)
+}
+
+func TestReplayIdentityUpgradeAndCorrection(t *testing.T) {
+	raw := eventDatabase(t, filepath.Join(t.TempDir(), "origin.db"))
+	require.NoError(t, goose.UpTo(raw, ".", 6))
+	_, err := raw.Exec(`
+		INSERT INTO users(id,username,password) VALUES(1,'owner','fixture');
+		INSERT INTO releases(id) VALUES(1);
+		INSERT INTO tracks(id,release_id) VALUES(1,1),(2,1);
+		INSERT INTO listens(event_id,track_id,listened_at,user_id,client,source,provenance,ingestion,measured_ms,external_key)
+			VALUES (5,1,1700000000,1,' label ','unknown','unclassified','listenbrainz',NULL,NULL),
+			(6,1,1700000000,1,' label ','spotify','import_format','fixture',0,'same'),
+			(9,2,1700000000,1,'','unknown','unclassified','legacy',NULL,NULL);
+		DELETE FROM listens WHERE event_id=9`)
+	require.NoError(t, err)
+	require.NoError(t, goose.Up(raw, "."))
+	require.NoError(t, goose.Up(raw, "."))
+	verifyEventIntegrity(t, raw)
+	require.ErrorContains(t, goose.Down(raw, "."), "restore_pre_007_backup")
+	s := &Sqlite{db: raw}
+	ctx := t.Context()
+	var got int
+	require.NoError(t, raw.QueryRow(`SELECT COUNT(*) FROM listens WHERE track_id=1 AND listened_at=1700000000
+		AND user_id=1 AND client=' label ' AND
+		((event_id=5 AND replay_namespace='legacy' AND source='unknown' AND provenance='unclassified' AND ingestion='listenbrainz' AND measured_ms IS NULL AND external_key IS NULL)
+		OR (event_id=6 AND replay_namespace='spotify' AND source='spotify' AND provenance='import_format' AND ingestion='fixture' AND measured_ms=0 AND external_key='same'))`).Scan(&got))
+	require.Equal(t, 2, got)
+	zero := int64(0)
+	key := db.SaveListenOpts{TrackID: 1, UserID: 1, Time: time.Unix(1700000000, 0), Client: " label ",
+		Source: "spotify", Provenance: "import_format", ReplayNamespace: "spotify", Ingestion: "fixture", MeasuredMS: &zero, ExternalKey: "same"}
+	other := key
+	other.Source, other.Provenance, other.ReplayNamespace = "navidrome", "connection", "navidrome:fixture"
+	inserted, err := s.InsertListen(ctx, other)
+	require.NoError(t, err)
+	require.True(t, inserted)
+	require.NoError(t, raw.QueryRow("SELECT event_id FROM listens WHERE replay_namespace='navidrome:fixture'").Scan(&got))
+	require.Greater(t, got, 9)
+	for _, source := range []string{"navidrome", "unknown"} {
+		provenance := "user_confirmed"
+		if source == "unknown" {
+			provenance = "unclassified"
+		}
+		_, err = raw.Exec("UPDATE listens SET source=?,provenance=? WHERE event_id=6", source, provenance)
+		require.NoError(t, err)
+		inserted, err := s.InsertListen(ctx, key)
+		require.NoError(t, err)
+		require.False(t, inserted)
+	}
+	_, err = raw.Exec("UPDATE listens SET replay_namespace='navidrome:fixture' WHERE event_id=6")
+	require.ErrorContains(t, err, "listening replay identity is immutable")
+	conflict := key
+	conflict.Time = key.Time.Add(time.Second)
+	_, err = s.InsertListen(ctx, conflict)
+	require.Error(t, err)
+	// A merge can leave indistinguishable keyless rows. A retry must not pretend
+	// it can identify which existing observation the caller meant.
+	_, err = raw.Exec(`INSERT INTO listens(track_id,listened_at,user_id) VALUES(2,1700000000,1)`)
+	require.NoError(t, err)
+	require.NoError(t, s.MergeTracks(ctx, 2, 1))
+	legacy := db.SaveListenOpts{TrackID: 1, UserID: 1, Time: key.Time}
+	inserted, err = s.InsertListen(ctx, legacy)
+	require.ErrorIs(t, err, db.ErrAmbiguousListen)
+	require.False(t, inserted)
 	verifyEventIntegrity(t, raw)
 }

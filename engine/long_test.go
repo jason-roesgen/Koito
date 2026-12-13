@@ -849,7 +849,7 @@ func TestDeleteListen(t *testing.T) {
 	at := time.Unix(1749475719, 0)
 	for _, key := range []string{"fixture:1", "fixture:2"} {
 		require.NoError(t, store.SaveListen(context.Background(), db.SaveListenOpts{
-			TrackID: 1, UserID: 1, Time: at, Source: "spotify", Provenance: "import_format", ExternalKey: key,
+			TrackID: 1, UserID: 1, Time: at, Source: "spotify", ReplayNamespace: "spotify", Provenance: "import_format", ExternalKey: key,
 		}))
 	}
 	resp, err = makeAuthRequest(t, session, "DELETE", "/apis/web/v1/listens?track_id=1&unix=1749475719", nil)

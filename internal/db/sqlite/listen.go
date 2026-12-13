@@ -15,8 +15,14 @@ import (
 )
 
 func (s *Sqlite) SaveListen(ctx context.Context, opts db.SaveListenOpts) error {
+	_, err := s.InsertListen(ctx, opts)
+	return err
+}
+
+// InsertListen reports whether the event was added or recognized as a replay.
+func (s *Sqlite) InsertListen(ctx context.Context, opts db.SaveListenOpts) (bool, error) {
 	if opts.TrackID == 0 {
-		return errors.New("SaveListen: required parameter TrackID missing")
+		return false, errors.New("SaveListen: required parameter TrackID missing")
 	}
 	if opts.Time.IsZero() {
 		opts.Time = time.Now()
@@ -32,40 +38,63 @@ func (s *Sqlite) SaveListen(ctx context.Context, opts db.SaveListenOpts) error {
 	}
 	switch opts.Source {
 	case "unknown":
-		if opts.Provenance != "unclassified" || opts.ExternalKey != "" {
-			return errors.New("unknown source requires unclassified provenance and no external key")
+		if opts.Provenance != "unclassified" {
+			return false, errors.New("unknown source requires unclassified provenance")
 		}
 	case "navidrome", "spotify":
 		switch opts.Provenance {
 		case "user_confirmed", "connection", "import_format":
 		default:
-			return errors.New("classified listens require source provenance")
-		}
-		if opts.ExternalKey != "" && strings.TrimSpace(opts.ExternalKey) == "" {
-			return errors.New("external event key must contain a non-whitespace character")
+			return false, errors.New("classified listens require source provenance")
 		}
 	default:
-		return errors.New("invalid listen source")
+		return false, errors.New("invalid listen source")
 	}
 	if opts.MeasuredMS != nil && *opts.MeasuredMS < 0 {
-		return errors.New("negative measured playback duration")
+		return false, errors.New("negative measured playback duration")
 	}
 
-	const insert = `INSERT INTO listens(track_id,listened_at,user_id,client,source,provenance,ingestion,measured_ms,external_key)
-        SELECT ?1,?2,?3,?4,?5,?6,?7,?8,NULLIF(?9,'') `
-	// A single write statement serializes the check with concurrent inserts.
-	// Merged tracks may already have multiple legitimate keyless rows.
-	predicate := `WHERE NOT EXISTS (SELECT 1 FROM listens WHERE
-        track_id=?1 AND listened_at=?2 AND user_id=?3 AND source=?5 AND external_key IS NULL)`
-	if opts.ExternalKey != "" {
-		// Only an identical observation is a replay. Conflicting evidence hits the unique index.
-		predicate = `WHERE NOT EXISTS (SELECT 1 FROM listens WHERE
-            user_id=?3 AND source=?5 AND external_key=?9 AND track_id=?1 AND listened_at=?2
-            AND measured_ms IS ?8 AND client=?4 AND provenance=?6 AND ingestion=?7)`
+	if opts.ReplayNamespace == "" {
+		opts.ReplayNamespace = "legacy"
 	}
-	_, err := s.db.ExecContext(ctx, insert+predicate, opts.TrackID, opts.Time.Unix(), opts.UserID,
-		opts.Client, opts.Source, opts.Provenance, opts.Ingestion, opts.MeasuredMS, opts.ExternalKey)
-	return err
+	if strings.TrimSpace(opts.ReplayNamespace) == "" {
+		return false, errors.New("replay namespace must contain a non-whitespace character")
+	}
+	if opts.ExternalKey != "" && (opts.ReplayNamespace == "legacy" || strings.TrimSpace(opts.ExternalKey) == "") {
+		return false, errors.New("external event key requires an identified replay namespace and a non-blank key")
+	}
+
+	const insert = `INSERT INTO listens(track_id,listened_at,user_id,client,source,provenance,ingestion,measured_ms,replay_namespace,external_key)
+		SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,NULLIF(?10,'') `
+	// Match within the origin context even if the analytical source or its provenance changes.
+	const keylessMatch = `track_id=?1 AND listened_at=?2 AND user_id=?3 AND replay_namespace=?9 AND external_key IS NULL`
+	predicate := `WHERE NOT EXISTS (SELECT 1 FROM listens WHERE ` + keylessMatch + `)`
+	if opts.ExternalKey != "" {
+		// Conflicting immutable evidence hits the unique index without replacing the original row.
+		predicate = `WHERE NOT EXISTS (SELECT 1 FROM listens WHERE
+			user_id=?3 AND replay_namespace=?9 AND external_key=?10 AND track_id=?1 AND listened_at=?2
+			AND measured_ms IS ?8 AND client=?4 AND ingestion=?7)`
+	}
+	at := opts.Time.Unix()
+	result, err := s.db.ExecContext(ctx, insert+predicate, opts.TrackID, at, opts.UserID, opts.Client,
+		opts.Source, opts.Provenance, opts.Ingestion, opts.MeasuredMS, opts.ReplayNamespace, opts.ExternalKey)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n != 0 || opts.ExternalKey != "" {
+		return n != 0, err
+	}
+	// Catalog merges can leave multiple keyless candidates. Surface the ambiguity
+	// without inserting or choosing an event to overwrite.
+	var matches int
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM listens
+		WHERE track_id=? AND listened_at=? AND user_id=? AND replay_namespace=? AND external_key IS NULL LIMIT 2)`,
+		opts.TrackID, at, opts.UserID, opts.ReplayNamespace).Scan(&matches)
+	if err == nil && matches > 1 {
+		return false, db.ErrAmbiguousListen
+	}
+	return false, err
 }
 
 // DeleteListen resolves the legacy public key. A tie anywhere in the shared history is ambiguous.

@@ -77,16 +77,17 @@ type SaveApiKeyOpts struct {
 }
 
 type SaveListenOpts struct {
-	// Trusted ingress metadata. Empty Source/Provenance/Ingestion use legacy defaults.
-	Source      string
-	Provenance  string
-	Ingestion   string
-	ExternalKey string
-	MeasuredMS  *int64
-	TrackID     int32
-	Time        time.Time
-	UserID      int32
-	Client      string
+	// Trusted ingress metadata. Set ReplayNamespace from the original ingestion context, never the current classification.
+	Source          string
+	Provenance      string
+	Ingestion       string
+	ReplayNamespace string
+	ExternalKey     string
+	MeasuredMS      *int64
+	TrackID         int32
+	Time            time.Time
+	UserID          int32
+	Client          string
 }
 
 type UpdateTrackOpts struct {

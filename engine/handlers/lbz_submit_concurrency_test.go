@@ -110,6 +110,19 @@ func TestConcurrentListenBrainzSubmissions(t *testing.T) {
 			count, err := store.Count("SELECT COUNT(*) FROM listens")
 			require.NoError(t, err)
 			require.Equal(t, tc.want, count)
+			if tc.name == "replay" {
+				for _, source := range []string{"navidrome", "spotify"} {
+					require.NoError(t, store.Exec("UPDATE listens SET source=?,provenance='user_confirmed'", source))
+					require.Equal(t, http.StatusOK, <-run(1, second, ListenTypeSingle))
+					owned, err := store.Count("SELECT COUNT(*) FROM listens WHERE source=? AND user_id=1", source)
+					require.NoError(t, err)
+					require.Equal(t, 1, owned)
+				}
+				total, err := store.Count("SELECT COUNT(*) FROM listens")
+				require.NoError(t, err)
+				require.Equal(t, 1, total)
+			}
+
 			if tc.want == 2 {
 				count, err := store.Count("SELECT COUNT(*) FROM listens WHERE user_id=? AND listened_at=?", tc.owner, tc.at)
 				require.NoError(t, err)

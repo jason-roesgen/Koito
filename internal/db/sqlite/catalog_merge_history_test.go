@@ -23,7 +23,7 @@ func TestCatalogMergePreservesListeningEvents(t *testing.T) {
 			ms := int64(1234)
 			for _, item := range []db.SaveListenOpts{
 				{UserID: 1, TrackID: 1, Time: at, Client: "old  label"},
-				{UserID: 2, TrackID: 2, Time: at, Source: "spotify", Provenance: "import_format", Ingestion: "fixture", MeasuredMS: &ms, ExternalKey: "fixture"},
+				{UserID: 2, TrackID: 2, Time: at, Source: "spotify", ReplayNamespace: "spotify", Provenance: "import_format", Ingestion: "fixture", MeasuredMS: &ms, ExternalKey: "fixture"},
 			} {
 				require.NoError(t, s.SaveListen(ctx, item))
 			}
