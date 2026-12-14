@@ -12,7 +12,7 @@
     "test:hall-of-fame": "node --experimental-strip-types app/utils/hallOfFame.test.mjs",
     "test:wrapped": "node --experimental-strip-types --test app/utils/wrappedStories.test.mjs app/utils/wrappedMemories.test.mjs app/utils/wrappedIdentity.test.mjs app/utils/wrappedZip.test.mjs",
     "test:updates": "node --experimental-strip-types --test app/utils/koitoUpdates.test.mjs",
-    "test:sources": "node --experimental-strip-types --test listeningSourcesDemo.test.mjs"
+    "test:sources": "node --experimental-strip-types --test listeningSourcesDemo.test.mjs spotifyHistoryDemo.test.mjs"
   },
   "dependencies": {
     "@radix-ui/react-tabs": "^1.1.13",

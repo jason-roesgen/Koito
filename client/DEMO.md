@@ -22,3 +22,5 @@ Open **Settings → Listening Sources**. Review Navidrome, Spotify and Unknown t
 Run `corepack yarn test:sources` from `client/` to check the simulated API behavior.
 
 Portable listening-history v2 downloads, previews and restore confirmations are disabled in synthetic demo mode. Requests are handled by the demo server so they cannot reach a real local Koito instance.
+
+**Spotify preview.** Open **Settings → Listening Sources → Preview Spotify history** to analyze three fictional files covering 2019–2026. Try overlapping files, each eligibility policy, and canceling a preview. Demo requests accept only the fictional file selections.

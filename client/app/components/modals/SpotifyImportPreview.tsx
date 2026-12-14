@@ -1,0 +1,162 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { previewSpotify, spotifyDemoFiles, type SpotifyPolicy, type SpotifyProgress, type SpotifyReport } from "api/spotifyPreview";
+
+const exclusionLabels: Record<string, string> = {
+  not_completed: "Ended before completion",
+  missing_duration: "Missing measurement",
+  zero_duration: "Zero milliseconds",
+  below_minimum: "Below the minimum duration",
+  invalid_duration: "Invalid measurement",
+  missing_metadata: "Missing track or artist name",
+  unsupported_media: "Unsupported media",
+  invalid_timestamp: "Invalid timestamp",
+  invalid_fields: "Invalid record fields",
+};
+const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
+
+export function SpotifyImportPreview({ demo }: { demo: boolean }) {
+  const [files, setFiles] = useState<File[]>([]);
+  const [demoFiles, setDemoFiles] = useState<string[]>(spotifyDemoFiles.map(file => file.id));
+  const [policy, setPolicy] = useState<SpotifyPolicy>("completed");
+  const [minimum, setMinimum] = useState("30");
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<SpotifyProgress>();
+  const [result, setResult] = useState<SpotifyReport>();
+  const [feedback, setFeedback] = useState("");
+  const controller = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => { controller.current?.abort(); }, []);
+
+  const clear = () => { setResult(undefined); setProgress(undefined); setFeedback(""); };
+  const selectionCount = demo ? demoFiles.length : files.length;
+  const validMinimum = /^[1-9]\d*$/.test(minimum) && Number(minimum) <= 604800;
+
+  async function analyze(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (controller.current || selectionCount === 0 || selectionCount > 16 || policy === "minimum" && !validMinimum) return;
+    const request = new AbortController();
+    controller.current = request;
+    clear();
+    setBusy(true);
+    try {
+      setResult(await previewSpotify(files, demo ? demoFiles : undefined, policy, Number(minimum) * 1000, request.signal, setProgress));
+    } catch (error) {
+      setFeedback(request.signal.aborted ? "Preview canceled." : error instanceof Error ? error.message : "The preview failed.");
+    } finally {
+      controller.current = undefined;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="space-y-4" aria-labelledby="spotify-preview">
+      <header>
+        <h2 id="spotify-preview" className="text-xl font-semibold">Spotify Import Manager</h2>
+        <p className="mt-1 text-(--color-fg-tertiary)">Preview Extended Streaming History to see which plays qualify and which need review. The preview leaves your library and listening history untouched.</p>
+      </header>
+      <form onSubmit={analyze} className="space-y-3 rounded-md border bg p-3">
+        <fieldset disabled={busy} className="space-y-3">
+          {demo ? <div className="space-y-1">
+            <p className="font-medium">Fictional history files</p>
+            {spotifyDemoFiles.map(file => <label key={file.id} className="flex items-center gap-2">
+              <input type="checkbox" checked={demoFiles.includes(file.id)} onChange={e => {
+                setDemoFiles(current => e.target.checked ? [...current, file.id] : current.filter(id => id !== file.id));
+                clear();
+              }} />
+              {file.name}
+            </label>)}
+          </div> : <label className="block">
+            <span className="block font-medium">Extended Streaming History JSON files</span>
+            <input className="mt-2 block w-full max-w-full" type="file" accept=".json,application/json" multiple onChange={e => {
+              setFiles(Array.from(e.target.files ?? []));
+              clear();
+            }} />
+          </label>}
+          <p className="text-(--color-fg-tertiary)">{number.format(selectionCount)} of 16 files selected</p>
+          <div className="flex flex-wrap gap-3">
+            <label className="min-w-0">
+              <span className="mb-1 block font-medium">Eligible plays</span>
+              <select className="max-w-full rounded-md border bg px-2 py-2" value={policy} onChange={e => {
+                setPolicy(e.target.value as SpotifyPolicy);
+                clear();
+              }}>
+                <option value="completed">Completed tracks only</option>
+                <option value="minimum">Minimum listening duration</option>
+                <option value="positive">All positive-duration music plays</option>
+              </select>
+            </label>
+            {policy === "minimum" && <label>
+              <span className="mb-1 block font-medium">Minimum seconds</span>
+              <input className="w-32 rounded-md border bg px-2 py-2" type="number" min="1" max="604800" step="1" value={minimum} onChange={e => {
+                setMinimum(e.target.value);
+                clear();
+              }} />
+            </label>}
+          </div>
+          <p className="text-(--color-fg-tertiary)">
+            {policy === "completed"
+              ? "Counts plays Spotify marked as completed, including records with zero or missing measured time."
+              : policy === "minimum"
+                ? "Counts plays with a known duration at or above the minimum, including skipped tracks that reach it."
+                : "Counts all music plays with a known duration above zero, including skipped tracks."}
+          </p>
+        </fieldset>
+        <div className="flex flex-wrap gap-2">
+          <button className="default" disabled={busy || selectionCount === 0 || selectionCount > 16 || policy === "minimum" && !validMinimum}>Analyze files</button>
+          {busy && <button type="button" className="default" onClick={() => controller.current?.abort()}>Cancel analysis</button>}
+        </div>
+        {busy && <div role="status">
+          <p>{progress ? `Analyzed ${number.format(progress.analyzed)} of ${number.format(progress.eligible)} eligible plays` : "Reading and validating history files…"}</p>
+          {progress && progress.eligible > 0
+            ? <progress className="mt-1 w-full" aria-label="Analysis progress" value={progress.analyzed} max={progress.eligible} />
+            : <progress className="mt-1 w-full" aria-label="Reading history files" />}
+        </div>}
+        {feedback && <p role={feedback === "Preview canceled." ? "status" : "alert"}>{feedback}</p>}
+      </form>
+      {result && <SpotifyPreviewReport report={result} />}
+    </section>
+  );
+}
+
+function SpotifyPreviewReport({ report }: { report: SpotifyReport }) {
+  const excluded = Object.values(report.excluded).reduce((sum, value) => sum + value, 0);
+  const cards = [
+    ["Eligible observations", report.eligible],
+    ["Estimated new", report.new],
+    ["Recognized replays", report.recognized],
+    ["Needs review", report.review],
+  ] as const;
+  const details = [
+    ["Repeated across files", report.repeated],
+    ["Ambiguous event evidence", report.evidence_ambiguity],
+    ["Possible legacy Spotify matches", report.legacy_matches],
+    ["Potential cross-source overlaps", report.cross_source],
+    ["Distinct observations sharing a stored second", report.same_second],
+    ["Eligible skips", report.eligible_skipped],
+  ] as const;
+  return <section className="space-y-3" aria-labelledby="spotify-preview-results">
+    <h3 id="spotify-preview-results" className="font-semibold">Preview results</h3>
+    <p role="status">{number.format(report.detected)} observations in {number.format(report.files)} files
+      {report.earliest && report.latest && <> · {date.format(new Date(report.earliest))} – {date.format(new Date(report.latest))} UTC</>}
+    </p>
+    <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+      {cards.map(([label, value]) => <div key={label} className="min-w-0 rounded-md border bg p-3">
+        <dt>{label}</dt><dd className="mt-1 text-xl font-semibold">{number.format(value)}</dd>
+      </div>)}
+    </dl>
+    <p>{number.format(report.measured_events)} of {number.format(report.eligible)} eligible observations have measured time, including zero. Their total measured time is {number.format(report.measured_ms / 60000)} minutes.</p>
+    <p className="text-(--color-fg-tertiary)">Eligible observations include repeated rows. Estimated new, recognized replays and needs review describe the candidates after accounting for repeated rows across files.</p>
+    <h4 className="font-medium">Recording matches</h4>
+    <p>{number.format(report.recordings.matched)} unique catalog matches · {number.format(report.recordings.unmatched)} unmatched · {number.format(report.recordings.ambiguous)} requiring review</p>
+    <details>
+      <summary className="cursor-pointer">{number.format(excluded)} exclusions and review details</summary>
+      <dl className="mt-2 space-y-1">
+        {[...Object.entries(report.excluded).map(([key, value]) => [exclusionLabels[key] ?? key, value] as const), ...details]
+          .map(([label, value]) => <div className="flex justify-between gap-3" key={label}>
+            <dt>{label}</dt><dd>{number.format(value)}</dd>
+          </div>)}
+      </dl>
+      <p className="mt-2 text-(--color-fg-tertiary)">Review signals can overlap. Similar scrobbles from other sources stay separate.</p>
+    </details>
+  </section>;
+}

@@ -1,3 +1,4 @@
+import { SpotifyImportPreview } from "./SpotifyImportPreview";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleHelp, Music2, Server } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -285,6 +286,10 @@ export default function ListeningSources({ owner, demo }: { owner?: number; demo
           </ul>
         </section>
       </>}
+      <details className="space-y-3 rounded-md border bg-secondary p-3">
+        <summary className="cursor-pointer font-semibold">Preview Spotify history</summary>
+        <SpotifyImportPreview demo={demo} />
+      </details>
       {preview && <SourceConfirmation preview={preview} busy={confirm.isPending} onCancel={closePreview}
         onConfirm={() => confirm.mutate(preview.preview_id)} />}
     </section>

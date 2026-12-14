@@ -5,6 +5,8 @@ import { buildWrappedDemoMemories } from "./wrappedDemoMemories";
 import { wrappedDemoCharts } from "./wrappedDemoCharts";
 import { demoAchievementPeriod, demoAchievements } from "./wrappedDemoAchievements";
 import { syntheticWrappedArchive } from "./wrappedDemoArchive";
+import { demoSpotifyHistory } from "./spotifyHistoryDemo";
+import type { SpotifyPolicy } from "./api/spotifyPreview";
 import { syntheticListeningSources } from "./listeningSourcesDemo";
 import { demoHallOfFame } from "./app/utils/hallOfFame";
 import type { Plugin } from "vite";
@@ -474,6 +476,22 @@ export function demoDataPlugin(): Plugin {
       server.middlewares.use((req, res, next) => {
         const url = new URL(req.url ?? "/", "http://localhost");
         const send = (body: unknown, status = 200) => { res.statusCode = status; res.setHeader("Content-Type", "application/json"); res.setHeader("Cache-Control", "no-store"); res.end(JSON.stringify(body)); };
+        if (url.pathname === "/apis/spotify-history/preview") {
+          const policy = url.searchParams.get("policy") as SpotifyPolicy;
+          const minimum = Number(url.searchParams.get("minimum_ms") ?? 0);
+          const report = demoSpotifyHistory(policy, minimum, url.searchParams.getAll("demo_file"));
+          if (req.method !== "POST" || req.headers["x-koito-spotify-preview"] !== "1" || !report) {
+            return send({ error: "Select fictional history files and a valid policy." }, 400);
+          }
+          res.setHeader("Content-Type", "application/x-ndjson");
+          res.setHeader("Cache-Control", "no-store");
+          res.write(JSON.stringify({ progress: { analyzed: 0, eligible: report.eligible } }) + "\n");
+          const pending = setTimeout(() => res.end(
+            JSON.stringify({ progress: { analyzed: report.eligible, eligible: report.eligible } }) + "\n" + JSON.stringify({ report }) + "\n",
+          ), 850);
+          res.on("close", () => clearTimeout(pending));
+          return;
+        }
         if (url.pathname.startsWith("/apis/portable-history/")) return send({ error: "Portable history preview and restore are unavailable in synthetic demo mode." }, 403);
         if (!url.pathname.startsWith("/apis/web/v1/")) return next();
         const path = url.pathname.slice("/apis/web/v1/".length), p = url.searchParams;
