@@ -50,3 +50,33 @@ func TestExtendedHistoryFramingLimitsAndCancellation(t *testing.T) {
 	cancel()
 	require.ErrorIs(t, ReadFile(ctx, strings.NewReader(`[{"ts":null}]`), visit), context.Canceled)
 }
+
+func TestTimestampValidationAndExactNormalization(t *testing.T) {
+	for _, test := range []struct{ stamp, want string }{
+		{"2020-01-01T00:00:00+24:00", ""},
+		{"2020-01-01T00:00:00+00:60", ""},
+		{"9999-12-31T23:59:59-00:01", ""},
+		{"0001-01-01T00:00:00+00:01", ""},
+		{"0001-01-01T00:00:00Z", "0001-01-01T00:00:00Z"},
+		{"2019-12-31T23:59:59.999999999-00:01", "2020-01-01T00:00:59.999999999Z"},
+		{"2020-01-01T01:00:00.000000001+01:00", "2020-01-01T00:00:00.000000001Z"},
+	} {
+		t.Run(test.stamp, func(t *testing.T) {
+			input := `[{"ts":"` + test.stamp + `","master_metadata_track_name":"Song","master_metadata_album_artist_name":"Artist","ms_played":1}]`
+			var report Report
+			require.NoError(t, ReadFile(t.Context(), strings.NewReader(input), func(e Event) error {
+				report.Observe(e)
+				if test.want == "" {
+					require.Equal(t, "invalid_timestamp", e.Invalid)
+					require.Nil(t, report.Latest)
+				} else {
+					require.Empty(t, e.Invalid)
+					raw, err := report.Latest.MarshalJSON()
+					require.NoError(t, err)
+					require.JSONEq(t, `"`+test.want+`"`, string(raw))
+				}
+				return nil
+			}))
+		})
+	}
+}

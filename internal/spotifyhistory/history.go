@@ -22,16 +22,39 @@ const (
 	maxRecordBytes = 128 << 10
 	MaxMeasuredMS  = 7 * 24 * 60 * 60 * 1000
 	// Reserved for events with preview-v1 fingerprints as their external key.
-	ReplayNamespace = "spotify:extended:v1"
+	ReplayNamespace  = "spotify:extended:v1"
+	AccountPrefix    = "spotify:account:v1:"
+	AccountPrefixEnd = "spotify:account:v1;"
 )
 
 var (
-	ErrFormat    = errors.New("expected Spotify Extended Streaming History JSON")
-	ErrMalformed = errors.New("malformed history JSON")
-	ErrLimit     = errors.New("history exceeds the preview limits")
-	trackURI     = regexp.MustCompile(`^spotify:track:[0-9A-Za-z]{22}$`)
-	timestamp    = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$`)
+	ErrAccount      = errors.New("select an available Spotify account scope")
+	ErrAccountLabel = errors.New("provide a Spotify account label of 1–80 characters")
+	ErrAccountLimit = errors.New("Spotify account scope limit reached")
+	accountID       = regexp.MustCompile(`^[a-f0-9]{32}$`)
+	ErrFormat       = errors.New("expected Spotify Extended Streaming History JSON")
+	ErrMalformed    = errors.New("malformed history JSON")
+	ErrLimit        = errors.New("history exceeds the preview limits")
+	trackURI        = regexp.MustCompile(`^spotify:track:[0-9A-Za-z]{22}$`)
+	timestamp       = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)
 )
+
+type Account struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+func ValidAccount(id string) bool { return accountID.MatchString(id) }
+
+// ReplayCandidate locates potentially identical observations within an account.
+// It does not identify a unique occurrence or depend on optional playback evidence.
+func (e Event) ReplayCandidate() string {
+	if e.URI == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(e.URI + "|" + e.Time.UTC().Format(time.RFC3339Nano)))
+	return hex.EncodeToString(sum[:])
+}
 
 type Policy struct {
 	Mode      string `json:"mode"`
@@ -50,6 +73,7 @@ func (p Policy) Valid() bool {
 
 type Event struct {
 	Time                   time.Time
+	timestampValid         bool
 	Title, Artist, Album   string
 	URI                    string
 	MeasuredMS             *int64
@@ -117,17 +141,23 @@ func decode(raw []byte) (Event, bool) {
 	recognized := len(row.Time) > 0 || len(row.Measured) > 0 || row.URI != "" || row.Title != "" || row.EpisodeURI != "" || row.AudiobookURI != ""
 	var stamp string
 	var parsed time.Time
+	var timestampValid bool
 	if json.Unmarshal(row.Time, &stamp) == nil && timestamp.MatchString(stamp) {
-		parsed, _ = time.Parse(time.RFC3339Nano, stamp)
+		instant, parseErr := time.Parse(time.RFC3339Nano, stamp)
+		utc := instant.UTC()
+		if parseErr == nil && utc.Year() >= 1 && utc.Year() <= 9999 {
+			parsed = utc
+			timestampValid = true
+		}
 	}
 	out := Event{
-		Time: parsed.UTC(), Title: strings.TrimSpace(row.Title), Artist: strings.TrimSpace(row.Artist), Album: strings.TrimSpace(row.Album),
+		Time: parsed, timestampValid: timestampValid, Title: strings.TrimSpace(row.Title), Artist: strings.TrimSpace(row.Artist), Album: strings.TrimSpace(row.Album),
 		URI: row.URI, ReasonStart: row.ReasonStart, ReasonEnd: row.ReasonEnd, Skipped: row.Skipped,
 	}
 	switch {
 	case err != nil:
 		out.Invalid = "invalid_fields"
-	case parsed.IsZero() || parsed.Year() < 1:
+	case !timestampValid:
 		out.Invalid = "invalid_timestamp"
 	case row.Episode != "" || row.Show != "" || row.EpisodeURI != "" || row.Audiobook != "" || row.AudiobookURI != "" || row.Chapter != "" || row.ChapterURI != "" ||
 		row.URI != "" && !trackURI.MatchString(row.URI):

@@ -5,6 +5,7 @@ import { buildWrappedDemoMemories } from "./wrappedDemoMemories";
 import { wrappedDemoCharts } from "./wrappedDemoCharts";
 import { demoAchievementPeriod, demoAchievements } from "./wrappedDemoAchievements";
 import { syntheticWrappedArchive } from "./wrappedDemoArchive";
+import { spotifyDemoAccounts } from "./api/spotifyPreview";
 import { demoSpotifyHistory } from "./spotifyHistoryDemo";
 import type { SpotifyPolicy } from "./api/spotifyPreview";
 import { syntheticListeningSources } from "./listeningSourcesDemo";
@@ -476,11 +477,15 @@ export function demoDataPlugin(): Plugin {
       server.middlewares.use((req, res, next) => {
         const url = new URL(req.url ?? "/", "http://localhost");
         const send = (body: unknown, status = 200) => { res.statusCode = status; res.setHeader("Content-Type", "application/json"); res.setHeader("Cache-Control", "no-store"); res.end(JSON.stringify(body)); };
+        if (url.pathname === "/apis/spotify-history/accounts") {
+          return req.method === "GET" ? send(spotifyDemoAccounts) : send({ error: "Synthetic demo is read-only." }, 403);
+        }
         if (url.pathname === "/apis/spotify-history/preview") {
+          const account = spotifyDemoAccounts.find(item => item.id === url.searchParams.get("account"));
           const policy = url.searchParams.get("policy") as SpotifyPolicy;
           const minimum = Number(url.searchParams.get("minimum_ms") ?? 0);
-          const report = demoSpotifyHistory(policy, minimum, url.searchParams.getAll("demo_file"));
-          if (req.method !== "POST" || req.headers["x-koito-spotify-preview"] !== "1" || !report) {
+          const report = demoSpotifyHistory(policy, minimum, url.searchParams.getAll("demo_file"), account?.id === spotifyDemoAccounts[0].id);
+          if (req.method !== "POST" || req.headers["x-koito-spotify-preview"] !== "1" || !report || !account) {
             return send({ error: "Select fictional history files and a valid policy." }, 400);
           }
           res.setHeader("Content-Type", "application/x-ndjson");

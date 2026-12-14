@@ -39,7 +39,7 @@ const files: Record<string, DemoEvent[]> = {
   overlap: [repeating, recent],
 };
 
-export function demoSpotifyHistory(policy: SpotifyPolicy, minimum: number, selection: string[]): SpotifyReport | undefined {
+export function demoSpotifyHistory(policy: SpotifyPolicy, minimum: number, selection: string[], primaryAccount = true): SpotifyReport | undefined {
   if (!["completed", "minimum", "positive"].includes(policy) ||
       (policy === "minimum" ? !Number.isInteger(minimum) || minimum < 1 || minimum > 604800000 : minimum !== 0) ||
       !selection.length || selection.length > Object.keys(files).length ||
@@ -93,14 +93,15 @@ export function demoSpotifyHistory(policy: SpotifyPolicy, minimum: number, selec
     }
     if ((seconds.get(event.date.slice(0, 19)) ?? 0) > 1) report.same_second++;
     report.repeated += count - 1;
-    if (event.suggestion === "recognized") {
+    const suggestion = event.suggestion === "recognized" && !primaryAccount ? undefined : event.suggestion;
+    if (suggestion === "recognized" && count === 1) {
       report.recognized++;
       continue;
     }
     if (count > 1) report.evidence_ambiguity++;
     if (event.suggestion === "legacy") report.legacy_matches++;
     if (event.suggestion === "overlap") report.cross_source++;
-    if (count > 1 || event.suggestion || event.match === "ambiguous") report.review++;
+    if (count > 1 || suggestion || event.match === "ambiguous") report.review++;
     else report.new++;
   }
   return report;

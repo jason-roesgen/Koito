@@ -96,14 +96,17 @@ func SpotifyHistoryPreviewHandler(store db.SpotifyHistoryPreviewStore) http.Hand
 			}
 		}
 		started := false
-		encoder := json.NewEncoder(w)
 		send := func(message any) error {
+			encoded, err := json.Marshal(message)
+			if err != nil {
+				return err
+			}
 			if !started {
 				w.Header().Set("Content-Type", "application/x-ndjson")
 				w.Header().Set("X-Accel-Buffering", "no")
 				started = true
 			}
-			if err := encoder.Encode(message); err != nil {
+			if _, err := w.Write(append(encoded, '\n')); err != nil {
 				return err
 			}
 			if err := control.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
@@ -111,12 +114,21 @@ func SpotifyHistoryPreviewHandler(store db.SpotifyHistoryPreviewStore) http.Hand
 			}
 			return nil
 		}
-		report, err := store.PreviewSpotifyHistory(ctx, user.ID, policy, files, func(progress spotifyhistory.Progress) error {
+		report, err := store.PreviewSpotifyHistory(ctx, user.ID, query.Get("account"), policy, files, func(progress spotifyhistory.Progress) error {
 			return send(map[string]any{"progress": progress})
 		})
 		if err == nil {
-			_ = send(map[string]any{"report": report})
-			return
+			err = send(map[string]any{"report": report})
+			if err == nil {
+				return
+			}
+			// Marshal happens before writing. If the report cannot be
+			// encoded, a started stream still receives a terminal error.
+			var invalid *json.MarshalerError
+			var unsupported *json.UnsupportedValueError
+			if !errors.As(err, &invalid) && !errors.As(err, &unsupported) {
+				return // Connection or response deadline failed.
+			}
 		}
 		if ctx.Err() != nil {
 			return
@@ -125,6 +137,8 @@ func SpotifyHistoryPreviewHandler(store db.SpotifyHistoryPreviewStore) http.Hand
 		switch {
 		case oversized || errors.Is(err, spotifyhistory.ErrLimit):
 			status, message = http.StatusRequestEntityTooLarge, "history exceeds the preview limits"
+		case errors.Is(err, spotifyhistory.ErrAccount):
+			status, message = http.StatusBadRequest, err.Error()
 		case errors.Is(err, spotifyhistory.ErrMalformed), errors.Is(err, spotifyhistory.ErrFormat):
 			status, message = http.StatusBadRequest, err.Error()
 		default:

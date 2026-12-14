@@ -21,6 +21,31 @@ export interface SpotifyReport {
   recordings: { matched: number; unmatched: number; ambiguous: number };
 }
 
+export interface SpotifyAccount { id: string; label: string }
+
+export const spotifyDemoAccounts: SpotifyAccount[] = [
+  { id: "00000000000000000000000000000001", label: "Fictional primary account" },
+  { id: "00000000000000000000000000000002", label: "Fictional second account" },
+];
+
+const accountsEndpoint = "/apis/spotify-history/accounts";
+export async function listSpotifyAccounts(signal: AbortSignal): Promise<SpotifyAccount[]> {
+  const response = await fetch(accountsEndpoint, { signal });
+  if (!response.ok) throw new Error("Could not load Spotify account scopes.");
+  return response.json();
+}
+
+export async function createSpotifyAccount(label: string): Promise<SpotifyAccount> {
+  const response = await fetch(accountsEndpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Koito-Spotify-Preview": "1" },
+    body: JSON.stringify({ label }),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error ?? "Could not save Spotify account scope.");
+  return result;
+}
+
 export interface SpotifyProgress {
   analyzed: number;
   eligible: number;
@@ -39,10 +64,10 @@ export const spotifyDemoFiles = [
 ] as const;
 
 export async function previewSpotify(
-  files: File[], demoFiles: string[] | undefined, policy: SpotifyPolicy, minimumMS: number,
+  account: string, files: File[], demoFiles: string[] | undefined, policy: SpotifyPolicy, minimumMS: number,
   signal: AbortSignal, onProgress: (value: SpotifyProgress) => void,
 ): Promise<SpotifyReport> {
-  const query = new URLSearchParams({ policy });
+  const query = new URLSearchParams({ policy, account });
   if (policy === "minimum") query.set("minimum_ms", String(minimumMS));
   const body = new FormData();
   if (demoFiles) {
@@ -57,6 +82,12 @@ export async function previewSpotify(
     const data = await res.json().catch(() => undefined) as PreviewMessage | undefined;
     throw new Error(data?.error ?? "Could not preview the selected history.");
   }
+  return readSpotifyPreview(res, onProgress);
+}
+
+export async function readSpotifyPreview(
+  res: Response, onProgress: (value: SpotifyProgress) => void,
+): Promise<SpotifyReport> {
   if (!res.body) throw new Error("The server did not return a preview.");
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let pending = "";
@@ -64,6 +95,7 @@ export async function previewSpotify(
   const handle = (line: string) => {
     if (!line.trim()) return;
     const message = JSON.parse(line) as PreviewMessage;
+    if (report) throw new Error("Unexpected data after the preview report.");
     if (message.error) throw new Error(message.error);
     if (message.progress) onProgress(message.progress);
     if (message.report) report = message.report;
@@ -77,8 +109,7 @@ export async function previewSpotify(
       pending = lines.pop() ?? "";
       for (const line of lines) handle(line);
     }
-    handle(pending);
-    if (!report) throw new Error("The preview ended before a report was available.");
+    if (pending.trim() || !report) throw new Error("The preview ended before a report was available.");
     return report;
   } finally {
     await reader.cancel().catch(() => undefined);

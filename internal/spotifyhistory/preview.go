@@ -44,7 +44,7 @@ type Report struct {
 
 func (r *Report) Observe(e Event) {
 	r.Detected++
-	if e.Time.IsZero() {
+	if !e.timestampValid {
 		return
 	}
 	if r.Earliest == nil || e.Time.Before(*r.Earliest) {

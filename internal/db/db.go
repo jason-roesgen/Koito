@@ -121,7 +121,9 @@ type PortableHistoryStore interface {
 }
 
 type SpotifyHistoryPreviewStore interface {
-	PreviewSpotifyHistory(context.Context, int32, spotifyhistory.Policy, spotifyhistory.Files, func(spotifyhistory.Progress) error) (spotifyhistory.Report, error)
+	CreateSpotifyAccount(context.Context, int32, string) (spotifyhistory.Account, error)
+	ListSpotifyAccounts(context.Context, int32) ([]spotifyhistory.Account, error)
+	PreviewSpotifyHistory(context.Context, int32, string, spotifyhistory.Policy, spotifyhistory.Files, func(spotifyhistory.Progress) error) (spotifyhistory.Report, error)
 }
 
 type DB interface {

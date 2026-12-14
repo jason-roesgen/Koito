@@ -8,7 +8,9 @@ test("fictional files demonstrate multi-year observations, repeats, and review s
   assert.match(report.latest, /^2026/);
   assert.equal(report.eligible, 7);
   assert.equal(report.repeated, 2);
-  assert.equal(report.recognized, 1);
+  assert.equal(report.recognized, 0);
+  assert.equal(demoSpotifyHistory("completed", 0, ["recent"]).recognized, 1);
+  assert.equal(demoSpotifyHistory("completed", 0, ["recent"], false).recognized, 0);
   assert.equal(report.cross_source, 1);
   assert.equal(report.same_second, 2);
   assert.equal(report.eligible, report.repeated + report.recognized + report.new + report.review);
@@ -26,4 +28,24 @@ test("minimum and positive policies react to duration without crediting unsuppor
   assert.equal(minimum.excluded.below_minimum, 1);
   assert.equal(demoSpotifyHistory("minimum", 0, selection), undefined);
   assert.equal(demoSpotifyHistory("completed", 0, ["unknown-file"]), undefined);
+});
+
+test("preview requires a complete terminal report and propagates server errors", async () => {
+  const { readSpotifyPreview } = await import("./api/spotifyPreview.ts");
+  const progress = { analyzed: 1, eligible: 1 };
+  const report = demoSpotifyHistory("completed", 0, ["recent"]);
+  const lines = JSON.stringify({ progress }) + "\n";
+  const terminal = JSON.stringify({ report }) + "\n";
+  const observed = [];
+  assert.deepEqual(await readSpotifyPreview(new Response(lines + terminal), value => observed.push(value)), report);
+  assert.deepEqual(observed, [progress]);
+  await assert.rejects(readSpotifyPreview(new Response(lines), () => {}), /before a report/);
+  await assert.rejects(readSpotifyPreview(new Response(lines + terminal.slice(0, -2)), () => {}), /before a report/);
+  await assert.rejects(readSpotifyPreview(new Response(lines + '{"error":"failed"}\n'), () => {}), /failed/);
+  await assert.rejects(readSpotifyPreview(new Response(terminal + lines), () => {}), /after the preview report/);
+  const closed = new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode(lines)); },
+    pull(controller) { controller.error(new Error("disconnected")); },
+  });
+  await assert.rejects(readSpotifyPreview(new Response(closed), () => {}), /disconnected/);
 });

@@ -459,3 +459,35 @@ func TestPortableV3PrecisionRoundTrip(t *testing.T) {
 	require.Error(t, src.Exec("UPDATE listens SET listened_at_nanos=1000000000"))
 	require.Error(t, src.Exec("UPDATE listens SET listened_at=253402300800 WHERE listened_at_nanos IS NOT NULL"))
 }
+
+func TestPreciseListeningHistoryOrderAcrossPages(t *testing.T) {
+	s := portableFixture(t)
+	require.NoError(t, s.Exec(`INSERT INTO releases(id) VALUES(1);
+		INSERT INTO tracks(id,release_id,duration) VALUES(1,1,180);
+		INSERT INTO track_aliases VALUES(1,'Song','fixture',1)`))
+	at := time.Unix(1577836800, 0)
+	opts := db.SaveListenOpts{UserID: 1, TrackID: 1, Time: at, ReplayNamespace: "fixture:precise", ExternalKey: "later"}
+	later, earlier := int32(999999999), int32(1)
+	opts.ListenedAtNanos = &later
+	added, err := s.InsertListen(t.Context(), opts)
+	require.NoError(t, err)
+	require.True(t, added)
+	added, err = s.InsertListen(t.Context(), opts)
+	require.NoError(t, err)
+	require.False(t, added)
+	opts.ListenedAtNanos = &earlier
+	_, err = s.InsertListen(t.Context(), opts)
+	require.Error(t, err)
+	opts.ExternalKey = "earlier"
+	added, err = s.InsertListen(t.Context(), opts)
+	require.NoError(t, err)
+	require.True(t, added)
+	for i, id := range []int64{1, 2} {
+		page, err := s.GetListensPaginated(t.Context(), db.GetItemsOpts{Page: i + 1, Limit: 1, Timeframe: db.Timeframe{From: at, To: at}})
+		require.NoError(t, err)
+		require.Len(t, page.Items, 1)
+		require.Equal(t, id, page.Items[0].EventID)
+		require.Equal(t, at.Unix(), page.Items[0].Time.Unix())
+		require.Zero(t, page.Items[0].Time.Nanosecond())
+	}
+}

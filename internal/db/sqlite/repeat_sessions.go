@@ -135,7 +135,7 @@ func scanRepeatRunsBetween(ctx context.Context, tx *sql.Tx, opts db.RepeatSessio
 		SELECT l.rowid, l.user_id, l.track_id, l.listened_at, t.duration
 		FROM listens l JOIN tracks t ON t.id = l.track_id
 		WHERE l.listened_at >= ? AND l.listened_at < ?
-		ORDER BY l.listened_at, coalesce(l.listened_at_nanos,0), l.event_id`, start, end)
+		ORDER BY l.listened_at, l.rowid`, start, end)
 	if err != nil {
 		return nil, overview, err
 	}

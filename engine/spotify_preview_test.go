@@ -16,6 +16,8 @@ func TestSpotifyPreviewRequiresSessionAndReturnsOnlyAggregates(t *testing.T) {
 	truncateTestData(t)
 	t.Cleanup(func() { truncateTestData(t) })
 	login(t)
+	account, err := store.CreateSpotifyAccount(t.Context(), 1, "Synthetic")
+	require.NoError(t, err)
 	file := `[{"ts":"2021-01-01T00:00:00Z","spotify_track_uri":"spotify:track:AAAAAAAAAAAAAAAAAAAAAA",
 	   "master_metadata_track_name":"Private fixture title","master_metadata_album_artist_name":"Artist",
 	   "ms_played":3456,"reason_end":"trackdone","platform":"fixture-device","ip_addr":"fixture-address"}]`
@@ -30,7 +32,7 @@ func TestSpotifyPreviewRequiresSessionAndReturnsOnlyAggregates(t *testing.T) {
 			require.NoError(t, err)
 		}
 		require.NoError(t, writer.Close())
-		req, err := http.NewRequestWithContext(t.Context(), "POST", host()+"/apis/spotify-history/preview?policy=completed", &body)
+		req, err := http.NewRequestWithContext(t.Context(), "POST", host()+"/apis/spotify-history/preview?policy=completed&account="+account.ID, &body)
 		require.NoError(t, err)
 		req.Header.Set("Content-Type", writer.FormDataContentType())
 		req.Header.Set("X-Koito-Spotify-Preview", "1")
@@ -80,4 +82,41 @@ func TestSpotifyPreviewRequiresSessionAndReturnsOnlyAggregates(t *testing.T) {
 		require.NoError(t, err)
 		require.Zero(t, n)
 	}
+}
+
+func TestSpotifyAccountScopeRoutes(t *testing.T) {
+	truncateTestData(t)
+	t.Cleanup(func() { truncateTestData(t) })
+	login(t)
+	request := func(method, cookie, site, body string, status int) []byte {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, host()+"/apis/spotify-history/accounts", bytes.NewBufferString(body))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Koito-Spotify-Preview", "1")
+		if site != "" {
+			req.Header.Set("Sec-Fetch-Site", site)
+		}
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: "koito_session", Value: cookie})
+		}
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.Equal(t, status, resp.StatusCode, "%s", raw)
+		return raw
+	}
+	request("GET", "", "", "", 401)
+	request("POST", session, "cross-site", `{"label":"Fixture"}`, 403)
+	request("POST", session, "same-origin", `{"label":"Fixture","owner":42}`, 400)
+	body := request("POST", session, "same-origin", `{"label":"  Fixture  "}`, 201)
+	var account spotifyhistory.Account
+	require.NoError(t, json.Unmarshal(body, &account))
+	require.True(t, spotifyhistory.ValidAccount(account.ID))
+	require.Equal(t, "Fixture", account.Label)
+	var scopes []spotifyhistory.Account
+	require.NoError(t, json.Unmarshal(request("GET", session, "same-origin", "", 200), &scopes))
+	require.Contains(t, scopes, account)
 }

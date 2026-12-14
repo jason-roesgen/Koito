@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"errors"
 	"fmt"
 	"io"
 
@@ -12,28 +11,47 @@ import (
 )
 
 const stageSpotify = `CREATE TEMP TABLE spotify_preview_observations (
-	file INTEGER NOT NULL, fingerprint TEXT NOT NULL, recording TEXT NOT NULL, second INTEGER NOT NULL, measured INTEGER,
-	title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL, identifiable INTEGER NOT NULL,
-	occurrences INTEGER NOT NULL DEFAULT 1, varied INTEGER NOT NULL DEFAULT 0,
-	PRIMARY KEY(file,fingerprint)
-) WITHOUT ROWID`
+	file INTEGER NOT NULL, fingerprint TEXT NOT NULL, recording TEXT NOT NULL, candidate TEXT NOT NULL,
+    second INTEGER NOT NULL, nanos INTEGER NOT NULL, measured INTEGER,
+	occurrences INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(file,fingerprint)
+) WITHOUT ROWID;
+CREATE TEMP TABLE spotify_preview_labels (
+    recording TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL,
+    identifiable INTEGER NOT NULL, track INTEGER, status INTEGER,
+    PRIMARY KEY(recording,title,artist,album)
+) WITHOUT ROWID;`
 
 const groupSpotify = `WITH observations AS (
-	SELECT fingerprint, recording, second, measured, title, artist, album, identifiable,
-		SUM(occurrences) AS total, MAX(occurrences) AS multiplicity,
-		(MAX(varied) OR MIN(title)<>MAX(title) OR MIN(artist)<>MAX(artist) OR MIN(album)<>MAX(album)) AS varied
+	SELECT fingerprint,recording,candidate,second,nanos,measured,
+		SUM(occurrences) AS total, MAX(occurrences) AS multiplicity
 	FROM temp.spotify_preview_observations GROUP BY fingerprint
+), recordings AS (
+    SELECT recording, CASE WHEN COUNT(*)>1 THEN 2 ELSE MAX(status) END AS status,
+        CASE WHEN MIN(track)=MAX(track) THEN MAX(track) ELSE 0 END AS track
+    FROM temp.spotify_preview_labels GROUP BY recording
 )
-SELECT fingerprint,recording,second,measured,title,artist,album,identifiable,total,multiplicity,
-    (MAX(varied) OVER recording_rows OR MIN(title) OVER recording_rows<>MAX(title) OVER recording_rows OR
-    MIN(artist) OVER recording_rows<>MAX(artist) OVER recording_rows OR MIN(album) OVER recording_rows<>MAX(album) OVER recording_rows),
-	COUNT(*) OVER(PARTITION BY second)>1
-FROM observations WINDOW recording_rows AS (PARTITION BY recording) ORDER BY recording,fingerprint`
+SELECT fingerprint,observations.recording,candidate,second,nanos,measured,total,multiplicity,
+	COUNT(*) OVER(PARTITION BY second)>1 OR multiplicity>1, COUNT(*) OVER(PARTITION BY candidate)>1,
+    status,coalesce(track,0)
+FROM observations JOIN recordings USING(recording) ORDER BY observations.recording,fingerprint`
 
-func (s *Sqlite) PreviewSpotifyHistory(ctx context.Context, owner int32, policy spotifyhistory.Policy, files spotifyhistory.Files, progress func(spotifyhistory.Progress) error) (spotifyhistory.Report, error) {
+func (s *Sqlite) PreviewSpotifyHistory(ctx context.Context, owner int32, account string, policy spotifyhistory.Policy, files spotifyhistory.Files, progress func(spotifyhistory.Progress) error) (spotifyhistory.Report, error) {
 	report := spotifyhistory.Report{Excluded: map[string]int64{}}
 	if !policy.Valid() {
 		return report, spotifyhistory.ErrFormat
+	}
+	if !spotifyhistory.ValidAccount(account) {
+		return report, spotifyhistory.ErrAccount
+	}
+	namespace := spotifyhistory.AccountPrefix + account
+	var owned bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM spotify_import_accounts WHERE owner=? AND id=?
+        UNION ALL SELECT 1 FROM listens WHERE user_id=? AND replay_namespace=? AND ingestion='spotify_import' AND external_key IS NOT NULL)`,
+		owner, account, owner, namespace).Scan(&owned); err != nil {
+		return report, err
+	}
+	if !owned {
+		return report, spotifyhistory.ErrAccount
 	}
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
@@ -59,20 +77,25 @@ func (s *Sqlite) PreviewSpotifyHistory(ctx context.Context, owner int32, policy 
 	if err = stageSpotifyFiles(ctx, tx, policy, files, &report); err != nil {
 		return report, err
 	}
-	if err = analyzeSpotify(ctx, tx, owner, &report, progress); err != nil {
+	if err = analyzeSpotify(ctx, tx, owner, namespace, &report, progress); err != nil {
 		return report, err
 	}
 	return report, tx.Rollback()
 }
 
 func stageSpotifyFiles(ctx context.Context, tx *sql.Tx, policy spotifyhistory.Policy, files spotifyhistory.Files, report *spotifyhistory.Report) error {
-	stage, err := tx.PrepareContext(ctx, `INSERT INTO temp.spotify_preview_observations(file,fingerprint,recording,second,measured,title,artist,album,identifiable)
-		VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(file,fingerprint) DO UPDATE SET
-		occurrences=occurrences+1, varied=(varied OR title<>excluded.title OR artist<>excluded.artist OR album<>excluded.album)`)
+	stage, err := tx.PrepareContext(ctx, `INSERT INTO temp.spotify_preview_observations(file,fingerprint,recording,candidate,second,nanos,measured)
+        VALUES(?,?,?,?,?,?,?) ON CONFLICT(file,fingerprint) DO UPDATE SET occurrences=occurrences+1`)
 	if err != nil {
 		return err
 	}
 	defer stage.Close()
+	labels, err := tx.PrepareContext(ctx, `INSERT INTO temp.spotify_preview_labels(recording,title,artist,album,identifiable)
+        VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING`)
+	if err != nil {
+		return err
+	}
+	defer labels.Close()
 	err = files(func(input io.Reader) error {
 		report.Files++
 		if report.Files > spotifyhistory.MaxFiles {
@@ -95,7 +118,11 @@ func stageSpotifyFiles(ctx context.Context, tx *sql.Tx, policy spotifyhistory.Po
 			if e.Skipped != nil && *e.Skipped {
 				report.EligibleSkipped++
 			}
-			_, err := stage.ExecContext(ctx, report.Files, e.Fingerprint(), e.RecordingKey(), e.Time.Unix(), e.MeasuredMS, e.Title, e.Artist, e.Album, e.URI != "")
+			recording := e.RecordingKey()
+			if _, err := labels.ExecContext(ctx, recording, e.Title, e.Artist, e.Album, e.URI != ""); err != nil {
+				return err
+			}
+			_, err := stage.ExecContext(ctx, report.Files, e.Fingerprint(), recording, e.ReplayCandidate(), e.Time.Unix(), e.Time.Nanosecond(), e.MeasuredMS)
 			return err
 		})
 		if err != nil {
@@ -110,10 +137,10 @@ func stageSpotifyFiles(ctx context.Context, tx *sql.Tx, policy spotifyhistory.Po
 }
 
 type spotifyObservation struct {
-	fingerprint, recording, title, artist, album string
-	second, total, multiplicity                  int64
-	measured                                     sql.NullInt64
-	identifiable, varied, sameSecond             bool
+	fingerprint, recording, candidate  string
+	second, nanos, total, multiplicity int64
+	measured                           sql.NullInt64
+	sameSecond, competingEvidence      bool
 }
 
 const (
@@ -122,60 +149,40 @@ const (
 	spotifyAmbiguous
 )
 
-func analyzeSpotify(ctx context.Context, tx *sql.Tx, owner int32, report *spotifyhistory.Report, progress func(spotifyhistory.Progress) error) error {
+func analyzeSpotify(ctx context.Context, tx *sql.Tx, owner int32, namespace string, report *spotifyhistory.Report, progress func(spotifyhistory.Progress) error) error {
+	state := spotifyhistory.Progress{Eligible: report.Eligible}
+	if err := progress(state); err != nil {
+		return err
+	}
+	if err := stageSpotifyMatches(ctx, tx); err != nil {
+		return err
+	}
 	rows, err := tx.QueryContext(ctx, groupSpotify)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	state := spotifyhistory.Progress{Eligible: report.Eligible}
-	if err = progress(state); err != nil {
-		return err
-	}
 	var nextUpdate int64 = 256
-	var recording, title, artist, album string
-	var recordingStatus, status int
-	var track int64
-	var recordingStarted bool
-	finishRecording := func() {
-		if !recordingStarted {
-			return
-		}
-		switch recordingStatus {
-		case spotifyMatched:
-			report.Recordings.Matched++
-		case spotifyUnmatched:
-			report.Recordings.Unmatched++
-		case spotifyAmbiguous:
-			report.Recordings.Ambiguous++
-		}
-	}
+	var recording string
 	for rows.Next() {
 		var o spotifyObservation
-		if err = rows.Scan(&o.fingerprint, &o.recording, &o.second, &o.measured, &o.title, &o.artist, &o.album, &o.identifiable, &o.total, &o.multiplicity, &o.varied, &o.sameSecond); err != nil {
+		var status int
+		var track int64
+		if err = rows.Scan(&o.fingerprint, &o.recording, &o.candidate, &o.second, &o.nanos, &o.measured, &o.total, &o.multiplicity, &o.sameSecond, &o.competingEvidence, &status, &track); err != nil {
 			return err
 		}
-		if o.recording != recording || o.title != title || o.artist != artist || o.album != album {
-			changed := recordingStarted && o.recording == recording
-			if !changed {
-				finishRecording()
+		if o.recording != recording {
+			switch status {
+			case spotifyMatched:
+				report.Recordings.Matched++
+			case spotifyAmbiguous:
+				report.Recordings.Ambiguous++
+			default:
+				report.Recordings.Unmatched++
 			}
-			var matchErr error
-			status, track, matchErr = matchSpotifyRecording(ctx, tx, o)
-			if matchErr != nil {
-				return matchErr
-			}
-			recordingStatus = status
-			if changed {
-				recordingStatus = spotifyAmbiguous
-			}
-			recording, title, artist, album = o.recording, o.title, o.artist, o.album
-			recordingStarted = true
+			recording = o.recording
 		}
-		if o.varied {
-			recordingStatus = spotifyAmbiguous
-		}
-		if err = classifySpotifyObservation(ctx, tx, owner, o, status, track, report); err != nil {
+		if err = classifySpotifyObservation(ctx, tx, owner, namespace, o, status, track, report); err != nil {
 			return err
 		}
 		state.Analyzed += o.total
@@ -186,15 +193,64 @@ func analyzeSpotify(ctx context.Context, tx *sql.Tx, owner int32, report *spotif
 			nextUpdate = state.Analyzed + 256
 		}
 	}
-	finishRecording()
 	return rows.Err()
 }
 
-func matchSpotifyRecording(ctx context.Context, tx *sql.Tx, o spotifyObservation) (int, int64, error) {
+func stageSpotifyMatches(ctx context.Context, tx *sql.Tx) error {
+	// Limit host memory and close the read cursor before modifying its table.
+	// Keyset paging avoids restarting the catalog scan for later batches.
+	type label struct{ recording, title, artist, album string }
+	var cursor label
+	for {
+		rows, err := tx.QueryContext(ctx, `SELECT recording,title,artist,album FROM temp.spotify_preview_labels
+            WHERE (recording,title,artist,album)>(?,?,?,?) ORDER BY recording,title,artist,album LIMIT 256`,
+			cursor.recording, cursor.title, cursor.artist, cursor.album)
+		if err != nil {
+			return err
+		}
+		batch := make([]label, 0, 256)
+		scanErr := func() error {
+			defer rows.Close()
+			for rows.Next() {
+				var item label
+				if err := rows.Scan(&item.recording, &item.title, &item.artist, &item.album); err != nil {
+					return err
+				}
+				batch = append(batch, item)
+			}
+			return rows.Err()
+		}()
+		if scanErr != nil {
+			return scanErr
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, item := range batch {
+			status, track, err := matchSpotifyRecording(ctx, tx, item.title, item.artist, item.album)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE temp.spotify_preview_labels SET status=?,track=nullif(?,0)
+                WHERE (recording,title,artist,album)=(?,?,?,?)`, status, track, item.recording, item.title, item.artist, item.album); err != nil {
+				return err
+			}
+		}
+		cursor = batch[len(batch)-1]
+	}
+	_, err := tx.ExecContext(ctx, `WITH competitors AS MATERIALIZED (
+        SELECT track FROM temp.spotify_preview_labels WHERE identifiable AND track IS NOT NULL
+        GROUP BY track HAVING COUNT(DISTINCT recording)>1
+    )
+    UPDATE temp.spotify_preview_labels SET status=2 WHERE identifiable AND track IN (SELECT track FROM competitors)`)
+	return err
+}
+
+func matchSpotifyRecording(ctx context.Context, tx *sql.Tx, title, artist, album string) (int, int64, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT t.id, EXISTS(SELECT 1 FROM release_aliases ra WHERE ra.release_id=t.release_id AND ra.alias=? AND ?<>'')
 		FROM tracks t JOIN track_aliases ta ON ta.track_id=t.id AND ta.alias=?
 		WHERE EXISTS(SELECT 1 FROM artist_tracks ac JOIN artist_aliases aa ON aa.artist_id=ac.artist_id
-			WHERE ac.track_id=t.id AND aa.alias=?)`, o.album, o.album, o.title, o.artist)
+			WHERE ac.track_id=t.id AND aa.alias=?)`, album, album, title, artist)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -228,51 +284,78 @@ func matchSpotifyRecording(ctx context.Context, tx *sql.Tx, o spotifyObservation
 	return spotifyUnmatched, 0, nil
 }
 
-func classifySpotifyObservation(ctx context.Context, tx *sql.Tx, owner int32, o spotifyObservation, status int, track int64, r *spotifyhistory.Report) error {
+func classifySpotifyObservation(ctx context.Context, tx *sql.Tx, owner int32, namespace string, o spotifyObservation, status int, track int64, r *spotifyhistory.Report) error {
 	r.Repeated += o.total - o.multiplicity
 	if o.sameSecond {
 		r.SameSecond += o.multiplicity
 	}
-	remaining := o.multiplicity
-	// Known keys get credit for exactly one occurrence. The key binds the full
-	// Spotify evidence; check the stored timestamp, duration and ingress too.
-	var replay bool
-	err := tx.QueryRowContext(ctx, `SELECT listened_at=? AND measured_ms IS ? AND ingestion='spotify_import'
-		FROM listens WHERE user_id=? AND replay_namespace=? AND external_key=?`, o.second, o.measured, owner, spotifyhistory.ReplayNamespace, o.fingerprint).Scan(&replay)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	keyConflict := err == nil && !replay
-	if replay {
-		r.Recognized++
-		remaining--
-	}
-	var legacy, cross bool
-	if track != 0 {
-		err = tx.QueryRowContext(ctx, `SELECT
-			EXISTS(SELECT 1 FROM listens WHERE user_id=? AND listened_at=? AND track_id=? AND
-				ingestion='spotify_import' AND replay_namespace='legacy' AND measured_ms IS ?),
-			EXISTS(SELECT 1 FROM listens WHERE user_id=? AND listened_at=? AND track_id=? AND
-				ingestion<>'spotify_import' AND source<>'spotify')`,
-			owner, o.second, track, o.measured, owner, o.second, track).Scan(&legacy, &cross)
+	uncertain := o.candidate == "" || o.total > 1 || o.competingEvidence
+	if o.candidate != "" {
+		count, same, err := spotifyReplayCandidates(ctx, tx, owner, namespace, o)
 		if err != nil {
 			return err
 		}
+		if !uncertain && count == 1 && same {
+			r.Recognized++
+			return nil
+		}
+		uncertain = uncertain || count > 0
+	}
+
+	var legacy, cross bool
+	// Older Spotify evidence has no account scope. A matching second remains
+	// a review signal even if playback evidence or its local track changed.
+	err := tx.QueryRowContext(ctx, `SELECT
+        EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND listened_at=?2 AND ingestion='spotify_import'
+            AND replay_namespace IN (?4,'legacy'))
+        OR EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND replay_namespace=?4 AND external_key=?5),
+        EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND listened_at=?2 AND track_id=?3 AND ingestion<>'spotify_import')`,
+		owner, o.second, track, spotifyhistory.ReplayNamespace, o.fingerprint).Scan(&legacy, &cross)
+	if err != nil {
+		return err
 	}
 	if legacy {
-		r.LegacyMatches += remaining
+		r.LegacyMatches += o.multiplicity
 	}
 	if cross {
-		r.CrossSource += remaining
+		r.CrossSource += o.multiplicity
 	}
-	uncertain := !o.identifiable || o.total > 1 || o.varied || keyConflict
 	if uncertain {
-		r.EvidenceAmbiguity += remaining
+		r.EvidenceAmbiguity += o.multiplicity
 	}
 	if uncertain || legacy || cross || status == spotifyAmbiguous {
-		r.Review += remaining
+		r.Review += o.multiplicity
 	} else {
-		r.New += remaining
+		r.New += o.multiplicity
 	}
 	return nil
+}
+
+func spotifyReplayCandidates(ctx context.Context, tx *sql.Tx, owner int32, namespace string, o spotifyObservation) (int, bool, error) {
+	// The occurrence token is separate from the candidate and optional evidence.
+	// Cap the lookup at two: any competing stored occurrences make it ambiguous.
+	rows, err := tx.QueryContext(ctx, `SELECT external_key,
+        listened_at=?1 AND listened_at_nanos IS ?2 AND measured_ms IS ?3 AND ingestion='spotify_import'
+        FROM listens WHERE user_id=?4 AND replay_namespace=?5 AND external_key>=?6 AND external_key<?7 LIMIT 2`,
+		o.second, o.nanos, o.measured, owner, namespace, o.candidate+":", o.candidate+";")
+	if err != nil {
+		return 0, false, err
+	}
+	defer rows.Close()
+	var count int
+	var same bool
+	for rows.Next() {
+		var key string
+		var exact bool
+		if err = rows.Scan(&key, &exact); err != nil {
+			return 0, false, err
+		}
+		count++
+		// A syntactically valid occurrence token and exact immutable evidence
+		// are both required. Do not rely on mutable source or track assignment.
+		if len(key) == 162 && key[97] == ':' && spotifyhistory.ValidAccount(key[65:97]) && key[98:] == o.fingerprint && exact {
+			same = true
+		}
+	}
+	return count, same, rows.Err()
 }

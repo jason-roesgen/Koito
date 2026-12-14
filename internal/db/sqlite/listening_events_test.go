@@ -320,6 +320,7 @@ func TestReplayIdentityUpgradeAndCorrection(t *testing.T) {
 	require.NoError(t, goose.UpTo(raw, ".", 7))
 	verifyEventIntegrity(t, raw)
 	require.ErrorContains(t, goose.Down(raw, "."), "restore_pre_007_backup")
+	require.NoError(t, goose.Up(raw, "."))
 	s := &Sqlite{db: raw}
 	ctx := t.Context()
 	var got int

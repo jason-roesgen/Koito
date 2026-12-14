@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { previewSpotify, spotifyDemoFiles, type SpotifyPolicy, type SpotifyProgress, type SpotifyReport } from "api/spotifyPreview";
+import { createSpotifyAccount, listSpotifyAccounts, previewSpotify, spotifyDemoAccounts, spotifyDemoFiles, type SpotifyAccount, type SpotifyPolicy, type SpotifyProgress, type SpotifyReport } from "api/spotifyPreview";
 
 const exclusionLabels: Record<string, string> = {
   not_completed: "Ended before completion",
@@ -16,6 +16,11 @@ const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 
 export function SpotifyImportPreview({ demo }: { demo: boolean }) {
+  const [accounts, setAccounts] = useState<SpotifyAccount[]>(demo ? spotifyDemoAccounts : []);
+  const [account, setAccount] = useState(demo ? spotifyDemoAccounts[0].id : "");
+  const [label, setLabel] = useState("");
+  const [savingAccount, setSavingAccount] = useState(false);
+  const [accountError, setAccountError] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [demoFiles, setDemoFiles] = useState<string[]>(spotifyDemoFiles.map(file => file.id));
   const [policy, setPolicy] = useState<SpotifyPolicy>("completed");
@@ -25,21 +30,53 @@ export function SpotifyImportPreview({ demo }: { demo: boolean }) {
   const [result, setResult] = useState<SpotifyReport>();
   const [feedback, setFeedback] = useState("");
   const controller = useRef<AbortController | undefined>(undefined);
+  const analyzeButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   useEffect(() => () => { controller.current?.abort(); }, []);
+  useEffect(() => {
+    if (busy || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    analyzeButton.current?.focus();
+  }, [busy]);
+  useEffect(() => {
+    if (demo) return;
+    const request = new AbortController();
+    listSpotifyAccounts(request.signal).then(setAccounts).catch(error => {
+      if (!request.signal.aborted) setAccountError(error instanceof Error ? error.message : "Could not load Spotify account scopes.");
+    });
+    return () => request.abort();
+  }, [demo]);
 
   const clear = () => { setResult(undefined); setProgress(undefined); setFeedback(""); };
   const selectionCount = demo ? demoFiles.length : files.length;
   const validMinimum = /^[1-9]\d*$/.test(minimum) && Number(minimum) <= 604800;
 
+  async function saveAccount() {
+    if (!label.trim() || savingAccount || controller.current) return;
+    setSavingAccount(true);
+    setAccountError("");
+    try {
+      const created = await createSpotifyAccount(label);
+      setAccounts(current => [...current.filter(item => item.id !== created.id), created]);
+      setAccount(created.id);
+      setLabel("");
+      clear();
+    } catch (error) {
+      setAccountError(error instanceof Error ? error.message : "Could not save Spotify account scope.");
+    } finally {
+      setSavingAccount(false);
+    }
+  }
+
   async function analyze(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (controller.current || selectionCount === 0 || selectionCount > 16 || policy === "minimum" && !validMinimum) return;
+    if (!account || savingAccount || controller.current || selectionCount === 0 || selectionCount > 16 || policy === "minimum" && !validMinimum) return;
     const request = new AbortController();
     controller.current = request;
     clear();
     setBusy(true);
     try {
-      setResult(await previewSpotify(files, demo ? demoFiles : undefined, policy, Number(minimum) * 1000, request.signal, setProgress));
+      setResult(await previewSpotify(account, files, demo ? demoFiles : undefined, policy, Number(minimum) * 1000, request.signal, setProgress));
     } catch (error) {
       setFeedback(request.signal.aborted ? "Preview canceled." : error instanceof Error ? error.message : "The preview failed.");
     } finally {
@@ -55,7 +92,27 @@ export function SpotifyImportPreview({ demo }: { demo: boolean }) {
         <p className="mt-1 text-(--color-fg-tertiary)">Preview Extended Streaming History to see which plays qualify and which need review. The preview leaves your library and listening history untouched.</p>
       </header>
       <form onSubmit={analyze} className="space-y-3 rounded-md border bg p-3">
-        <fieldset disabled={busy} className="space-y-3">
+        <fieldset disabled={busy || savingAccount} className="space-y-3">
+          <label className="block">
+            <span className="mb-1 block font-medium">Spotify account scope</span>
+            <select className="max-w-full rounded-md border bg px-2 py-2" value={account} onChange={event => {
+              setAccount(event.target.value);
+              clear();
+            }}>
+              <option value="">Select an account scope</option>
+              {accounts.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </select>
+          </label>
+          {!demo && <div className="flex flex-wrap items-end gap-2">
+            <label>
+              <span className="mb-1 block">New account label</span>
+              <input className="max-w-full rounded-md border bg px-2 py-2" type="text" maxLength={80}
+                value={label} onChange={event => setLabel(event.target.value)} />
+            </label>
+            <button type="button" className="default" disabled={!label.trim()} onClick={() => void saveAccount()}>Add account scope</button>
+          </div>}
+          {accountError && <p role="alert">{accountError}</p>}
+          <p className="text-(--color-fg-tertiary)">Use the same scope for exports from the same Spotify account. A label is for your reference; no Spotify login or token is needed.</p>
           {demo ? <div className="space-y-1">
             <p className="font-medium">Fictional history files</p>
             {spotifyDemoFiles.map(file => <label key={file.id} className="flex items-center gap-2">
@@ -102,8 +159,11 @@ export function SpotifyImportPreview({ demo }: { demo: boolean }) {
           </p>
         </fieldset>
         <div className="flex flex-wrap gap-2">
-          <button className="default" disabled={busy || selectionCount === 0 || selectionCount > 16 || policy === "minimum" && !validMinimum}>Analyze files</button>
-          {busy && <button type="button" className="default" onClick={() => controller.current?.abort()}>Cancel analysis</button>}
+          <button ref={analyzeButton} className="default" disabled={busy || savingAccount || !account || selectionCount === 0 || selectionCount > 16 || policy === "minimum" && !validMinimum}>Analyze files</button>
+          {busy && <button type="button" className="default" onClick={() => {
+            restoreFocus.current = true;
+            controller.current?.abort();
+          }}>Cancel analysis</button>}
         </div>
         {busy && <div role="status">
           <p>{progress ? `Analyzed ${number.format(progress.analyzed)} of ${number.format(progress.eligible)} eligible plays` : "Reading and validating history files…"}</p>
@@ -130,8 +190,8 @@ function SpotifyPreviewReport({ report }: { report: SpotifyReport }) {
     ["Repeated across files", report.repeated],
     ["Ambiguous event evidence", report.evidence_ambiguity],
     ["Possible legacy Spotify matches", report.legacy_matches],
-    ["Potential cross-source overlaps", report.cross_source],
-    ["Distinct observations sharing a stored second", report.same_second],
+    ["Potential overlaps with other or unknown ingestion", report.cross_source],
+    ["Candidates sharing a stored second", report.same_second],
     ["Eligible skips", report.eligible_skipped],
   ] as const;
   return <section className="space-y-3" aria-labelledby="spotify-preview-results">
