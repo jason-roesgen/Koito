@@ -77,6 +77,7 @@ type SaveApiKeyOpts struct {
 }
 
 type SaveListenOpts struct {
+	ListenedAtNanos *int32 // nil preserves the precision of legacy submissions
 	// Trusted ingress metadata. Set ReplayNamespace from the original ingestion context, never the current classification.
 	Source          string
 	Provenance      string

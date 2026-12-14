@@ -65,12 +65,16 @@ func (e portableEntity) scan(row portableScanner) (portable.Catalog, error) {
 }
 
 func (s *Sqlite) ExportPortableHistory(ctx context.Context, owner int32, out io.Writer) error {
+	return s.ExportPortableHistoryVersion(ctx, owner, out, portable.Version2)
+}
+
+func (s *Sqlite) ExportPortableHistoryVersion(ctx context.Context, owner int32, out io.Writer, version int) error {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	writer, err := portable.NewEncoder(out)
+	writer, err := portable.NewEncoderVersion(out, version)
 	if err != nil {
 		return err
 	}
@@ -81,15 +85,15 @@ func (s *Sqlite) ExportPortableHistory(ctx context.Context, owner int32, out io.
 			return err
 		}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT portable_origin,portable_event,track_id,listened_at,client,source,provenance,ingestion,replay_namespace,external_key,measured_ms,portable_recording_evidence
-	  FROM listens WHERE user_id=? ORDER BY listened_at,track_id,event_id`, owner)
+	rows, err := tx.QueryContext(ctx, `SELECT portable_origin,portable_event,track_id,listened_at,client,source,provenance,ingestion,replay_namespace,external_key,measured_ms,portable_recording_evidence,listened_at_nanos
+	  FROM listens WHERE user_id=? ORDER BY listened_at,coalesce(listened_at_nanos,0),track_id,event_id`, owner)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		item := portable.Event{Kind: "event"}
-		if err = rows.Scan(&item.Origin, &item.ID, &item.Track, &item.Second, &item.Client, &item.Source, &item.Provenance, &item.Ingestion, &item.Namespace, &item.ExternalKey, &item.MeasuredMS, &item.RecordingEvidence); err != nil {
+		if err = rows.Scan(&item.Origin, &item.ID, &item.Track, &item.Second, &item.Client, &item.Source, &item.Provenance, &item.Ingestion, &item.Namespace, &item.ExternalKey, &item.MeasuredMS, &item.RecordingEvidence, &item.Nanos); err != nil {
 			return err
 		}
 		if item.RecordingEvidence == nil || !portable.ValidOrigin(item.Origin) || !portable.ValidOrigin(*item.RecordingEvidence) || item.ID <= 0 {

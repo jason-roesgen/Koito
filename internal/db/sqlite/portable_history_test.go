@@ -416,3 +416,46 @@ func BenchmarkPortableHistory(b *testing.B) {
 	})
 
 }
+
+func TestPortableV3PrecisionRoundTrip(t *testing.T) {
+	src, dst, third := portableFixture(t), portableFixture(t), portableFixture(t)
+	require.NoError(t, src.Exec(`INSERT INTO artists(id) VALUES(1);
+		INSERT INTO artist_aliases VALUES(1,'Artist','fixture',1);
+		INSERT INTO releases(id) VALUES(1);
+		INSERT INTO release_aliases VALUES(1,'Album','fixture',1);
+		INSERT INTO tracks(id,release_id,duration) VALUES(1,1,180);
+		INSERT INTO track_aliases VALUES(1,'Song','fixture',1);
+		INSERT INTO artist_tracks VALUES(1,1,1);
+		INSERT INTO listens(track_id,user_id,listened_at,listened_at_nanos) VALUES
+			(1,1,30,999999999),(1,1,30,1),(1,1,30,0),(1,1,29,NULL),(1,1,31,0)`))
+	require.ErrorIs(t, src.ExportPortableHistory(t.Context(), 1, io.Discard), portable.ErrPrecision)
+	var out bytes.Buffer
+	require.NoError(t, src.ExportPortableHistoryVersion(t.Context(), 1, &out, portable.Version3))
+	require.ErrorIs(t, func() error {
+		_, err := dst.RestorePortableHistory(t.Context(), 1, bytes.NewReader(out.Bytes()), portable.RestoreOptions{MaxVersion: portable.Version2})
+		return err
+	}(), portable.ErrInvalid)
+	restore := func(store *Sqlite, input []byte) portable.Result {
+		t.Helper()
+		result, err := store.RestorePortableHistory(t.Context(), 1, bytes.NewReader(input), portable.RestoreOptions{})
+		require.NoError(t, err)
+		return result
+	}
+	require.EqualValues(t, 5, restore(dst, out.Bytes()).Inserted)
+	require.NoError(t, dst.Exec(`UPDATE listens SET source='navidrome',provenance='user_confirmed' WHERE listened_at_nanos=1;
+		UPDATE track_aliases SET alias='Corrected Song'`))
+	require.EqualValues(t, 5, restore(dst, out.Bytes()).Replays)
+	var reexport bytes.Buffer
+	require.NoError(t, dst.ExportPortableHistoryVersion(t.Context(), 1, &reexport, portable.Version3))
+	require.EqualValues(t, 5, restore(third, reexport.Bytes()).Inserted)
+	_, records := portableEvents(t, reexport.Bytes())
+	require.Nil(t, records[0].Nanos)
+	require.EqualValues(t, 29, *records[0].Second)
+	for i, ns := range []int{0, 1, 999999999, 0} {
+		require.EqualValues(t, ns, *records[i+1].Nanos)
+	}
+	require.Equal(t, "navidrome", records[2].Source)
+	require.EqualValues(t, 31, *records[4].Second)
+	require.Error(t, src.Exec("UPDATE listens SET listened_at_nanos=1000000000"))
+	require.Error(t, src.Exec("UPDATE listens SET listened_at=253402300800 WHERE listened_at_nanos IS NOT NULL"))
+}

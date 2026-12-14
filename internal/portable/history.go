@@ -16,12 +16,16 @@ import (
 )
 
 const (
-	MaxFile = 1 << 30
-	MaxLine = 32 << 20
-	Header  = `{"format":"koito-listening-history","version":"2"}`
+	MaxFile  = 1 << 30
+	MaxLine  = 32 << 20
+	Header   = `{"format":"koito-listening-history","version":"2"}`
+	HeaderV3 = `{"format":"koito-listening-history","version":"3"}`
+	Version2 = 2
+	Version3 = 3
 )
 
 var ErrInvalid = errors.New("invalid portable listening history")
+var ErrPrecision = errors.New("portable v2 cannot preserve fractional timestamp precision")
 var ErrConflict = errors.New("portable listening history conflicts with destination")
 
 type Alias struct {
@@ -52,6 +56,7 @@ type Event struct {
 	ID                int64   `json:"id,string"`
 	Track             int64   `json:"track,string"`
 	Second            *int64  `json:"listened_at_unix_second"`
+	Nanos             *int32  `json:"listened_at_nanos,omitempty"`
 	Client            string  `json:"client"`
 	Source            string  `json:"source"`
 	Provenance        string  `json:"provenance"`
@@ -64,8 +69,9 @@ type Event struct {
 
 // Verify runs after the complete stream has been validated and before a database write.
 type RestoreOptions struct {
-	Preview bool
-	Verify  func([32]byte) error
+	Preview    bool
+	MaxVersion int
+	Verify     func([32]byte) error
 }
 
 type Result struct {
@@ -83,15 +89,28 @@ type footer struct {
 }
 
 type Encoder struct {
-	w      *bufio.Writer
-	hash   hash.Hash
-	bytes  int64
-	events int64
+	w       *bufio.Writer
+	hash    hash.Hash
+	bytes   int64
+	events  int64
+	version int
 }
 
 func NewEncoder(w io.Writer) (*Encoder, error) {
-	e := &Encoder{w: bufio.NewWriterSize(w, 64<<10), hash: sha256.New()}
-	return e, e.line([]byte(Header), true)
+	return NewEncoderVersion(w, Version2)
+}
+
+func NewEncoderVersion(w io.Writer, version int) (*Encoder, error) {
+	header := Header
+	switch version {
+	case Version2:
+	case Version3:
+		header = HeaderV3
+	default:
+		return nil, ErrInvalid
+	}
+	e := &Encoder{w: bufio.NewWriterSize(w, 64<<10), hash: sha256.New(), version: version}
+	return e, e.line([]byte(header), true)
 }
 
 func (e *Encoder) line(line []byte, digest bool) error {
@@ -113,7 +132,15 @@ func (e *Encoder) line(line []byte, digest bool) error {
 }
 
 func (e *Encoder) Write(value any) error {
-	if _, ok := value.(Event); ok {
+	if item, ok := value.(Event); ok {
+		if item.Nanos != nil {
+			if e.version < Version3 {
+				return ErrPrecision
+			}
+			if item.Second == nil || !ValidPrecision(*item.Second, *item.Nanos) {
+				return ErrInvalid
+			}
+		}
 		e.events++
 	}
 	line, err := json.Marshal(value)
@@ -149,15 +176,26 @@ func decode(raw []byte, into any) error {
 // Read requires the header, ordered catalog records and events, and an intact trailer.
 // Callbacks run before the trailer is known and must stage data only.
 func Read(r io.Reader, catalog func(Catalog, []byte) error, event func(Event, []byte) error) error {
+	return ReadVersion(r, Version3, catalog, event)
+}
+
+func ReadVersion(r io.Reader, maxVersion int, catalog func(Catalog, []byte) error, event func(Event, []byte) error) error {
+	if maxVersion == 0 {
+		maxVersion = Version3
+	}
 	// Scanner normalizes CRLF. The digest therefore covers canonical LF record separators.
 	limit := &io.LimitedReader{R: r, N: MaxFile + 1}
 	scan := bufio.NewScanner(limit)
 	scan.Buffer(make([]byte, 64<<10), MaxLine)
 	h := sha256.New()
-	if !scan.Scan() || scan.Text() != Header {
-		return fmt.Errorf("%w: expected version 2 header", ErrInvalid)
+	if !scan.Scan() {
+		return fmt.Errorf("%w: missing portable history header", ErrInvalid)
 	}
-	h.Write([]byte(Header + "\n"))
+	header := scan.Text()
+	if header != Header && (header != HeaderV3 || maxVersion < Version3) {
+		return fmt.Errorf("%w: unsupported portable history version", ErrInvalid)
+	}
+	h.Write([]byte(header + "\n"))
 	var count, line int64 = 0, 1
 	var lastKind int
 	for scan.Scan() {
@@ -193,6 +231,9 @@ func Read(r io.Reader, catalog func(Catalog, []byte) error, event func(Event, []
 			if decode(raw, &item) != nil || item.ID <= 0 || item.Track <= 0 || item.Second == nil || !ValidOrigin(item.Origin) || item.RecordingEvidence != nil && !ValidOrigin(*item.RecordingEvidence) {
 				return bad
 			}
+			if item.Nanos != nil && (header != HeaderV3 || !ValidPrecision(*item.Second, *item.Nanos)) {
+				return bad
+			}
 			if err := event(item, raw); err != nil {
 				return fmt.Errorf("record %d: %w", line, err)
 			}
@@ -213,6 +254,10 @@ func Read(r io.Reader, catalog func(Catalog, []byte) error, event func(Event, []
 		return fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	return fmt.Errorf("%w: missing end record after %s records", ErrInvalid, strconv.FormatInt(line, 10))
+}
+
+func ValidPrecision(second int64, nanos int32) bool {
+	return second >= -62135596800 && second <= 253402300799 && nanos >= 0 && nanos < 1_000_000_000
 }
 
 func ValidOrigin(value string) bool {

@@ -45,7 +45,7 @@ func (s *Sqlite) RestorePortableHistory(ctx context.Context, owner int32, input 
 	if opts.Verify != nil {
 		input = io.TeeReader(input, hash)
 	}
-	err = stagePortableHistory(ctx, tx, input)
+	err = stagePortableHistory(ctx, tx, input, opts.MaxVersion)
 	if err == nil && opts.Verify != nil {
 		var digest [32]byte
 		copy(digest[:], hash.Sum(nil))
@@ -124,7 +124,7 @@ func (s *Sqlite) RestorePortableHistory(ctx context.Context, owner int32, input 
 	return result, err
 }
 
-func stagePortableHistory(ctx context.Context, tx *sql.Tx, input io.Reader) error {
+func stagePortableHistory(ctx context.Context, tx *sql.Tx, input io.Reader, maxVersion int) error {
 	catalog, err := tx.PrepareContext(ctx, "INSERT INTO temp.portable_catalog(kind,ref,body) VALUES(?,?,?) ON CONFLICT DO NOTHING")
 	if err != nil {
 		return err
@@ -135,7 +135,7 @@ func stagePortableHistory(ctx context.Context, tx *sql.Tx, input io.Reader) erro
 		return err
 	}
 	defer event.Close()
-	err = portable.Read(input, func(item portable.Catalog, raw []byte) error {
+	err = portable.ReadVersion(input, maxVersion, func(item portable.Catalog, raw []byte) error {
 		if err := validPortableCatalog(item); err != nil {
 			return err
 		}
@@ -216,9 +216,9 @@ func validPortableEvent(e portable.Event) error {
 func restorePortableEvent(ctx context.Context, tx *sql.Tx, owner int32, e portable.Event) (bool, error) {
 	// Source/provenance and track assignment are mutable. A recognized replay
 	// keeps the destination's current classification and corrected catalog link.
-	const facts = `SELECT listened_at=? AND client=? AND ingestion=? AND measured_ms IS ?
+	const facts = `SELECT listened_at=? AND listened_at_nanos IS ? AND client=? AND ingestion=? AND measured_ms IS ?
 		AND replay_namespace=? AND external_key IS ? AND portable_recording_evidence=? FROM listens WHERE user_id=? AND `
-	args := []any{e.Second, e.Client, e.Ingestion, e.MeasuredMS, e.Namespace, e.ExternalKey, e.RecordingEvidence, owner}
+	args := []any{e.Second, e.Nanos, e.Client, e.Ingestion, e.MeasuredMS, e.Namespace, e.ExternalKey, e.RecordingEvidence, owner}
 	var same sql.NullBool
 	err := tx.QueryRowContext(ctx, facts+"portable_origin=? AND portable_event=?", append(args, e.Origin, e.ID)...).Scan(&same)
 	if err == nil {
@@ -247,8 +247,8 @@ func restorePortableEvent(ctx context.Context, tx *sql.Tx, owner int32, e portab
 	}
 	// Do not use legacy keyless deduplication for independent portable identities.
 	_, err = tx.ExecContext(ctx, `INSERT INTO listens(track_id,listened_at,user_id,client,source,provenance,ingestion,measured_ms,
-		replay_namespace,external_key,portable_origin,portable_event,portable_recording_evidence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		track, e.Second, owner, e.Client, e.Source, e.Provenance, e.Ingestion, e.MeasuredMS, e.Namespace, e.ExternalKey, e.Origin, e.ID, e.RecordingEvidence)
+		replay_namespace,external_key,portable_origin,portable_event,portable_recording_evidence,listened_at_nanos) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		track, e.Second, owner, e.Client, e.Source, e.Provenance, e.Ingestion, e.MeasuredMS, e.Namespace, e.ExternalKey, e.Origin, e.ID, e.RecordingEvidence, e.Nanos)
 	return false, err
 }
 

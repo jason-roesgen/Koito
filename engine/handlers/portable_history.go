@@ -55,6 +55,12 @@ func PortableHistoryRoutes(r chi.Router, store db.PortableHistoryStore) {
 	previews := make(portablePreviews)
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch chi.URLParam(r, "version") {
+			case "v2", "v3":
+			default:
+				http.NotFound(w, r)
+				return
+			}
 			w.Header().Set("Cache-Control", "private, no-store")
 			w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 			if middleware.GetUserFromContext(r.Context()) == nil {
@@ -92,14 +98,18 @@ func PortableHistoryRoutes(r chi.Router, store db.PortableHistoryStore) {
 		}
 		defer os.Remove(file.Name())
 		defer file.Close()
-		info, err := spoolPortableExport(ctx, store, owner, file)
+		info, err := spoolPortableExport(ctx, store, owner, file, portableHistoryVersion(r))
 		if err != nil {
+			if errors.Is(err, portable.ErrPrecision) {
+				utils.WriteError(w, "use portable history v3 to export precise timestamps", http.StatusConflict)
+				return
+			}
 			logger.FromContext(ctx).Err(err).Msg("portable history export")
 			utils.WriteError(w, "could not complete portable export", http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", portableMediaType)
-		w.Header().Set("Content-Disposition", `attachment; filename="koito-history-v2.ndjson"`)
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="koito-history-v%d.ndjson"`, portableHistoryVersion(r)))
 		w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 		if _, err = io.Copy(w, file); err != nil {
 			logger.FromContext(ctx).Debug().Err(err).Msg("portable history download interrupted")
@@ -110,7 +120,7 @@ func PortableHistoryRoutes(r chi.Router, store db.PortableHistoryStore) {
 		owner := middleware.GetUserFromContext(ctx).ID
 		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || media != portableMediaType {
-			utils.WriteError(w, "expected a v2 NDJSON history file", http.StatusUnsupportedMediaType)
+			utils.WriteError(w, "expected a portable NDJSON history file", http.StatusUnsupportedMediaType)
 			return
 		}
 		if r.Header.Get("X-Koito-History-Destination") != strconv.FormatInt(int64(owner), 10) {
@@ -126,7 +136,7 @@ func PortableHistoryRoutes(r chi.Router, store db.PortableHistoryStore) {
 		previews.prune(now)
 		var previewID string
 		var digest [32]byte
-		opts := portable.RestoreOptions{Preview: mode == "preview"}
+		opts := portable.RestoreOptions{Preview: mode == "preview", MaxVersion: portableHistoryVersion(r)}
 		if opts.Preview {
 			delete(previews, owner)
 			if len(previews) >= maxPortablePreviews {
@@ -185,8 +195,15 @@ func PortableHistoryRoutes(r chi.Router, store db.PortableHistoryStore) {
 	})
 }
 
-func spoolPortableExport(ctx context.Context, store db.PortableHistoryStore, owner int32, file *os.File) (os.FileInfo, error) {
-	if err := store.ExportPortableHistory(ctx, owner, file); err != nil {
+func portableHistoryVersion(r *http.Request) int {
+	if chi.URLParam(r, "version") == "v3" {
+		return portable.Version3
+	}
+	return portable.Version2
+}
+
+func spoolPortableExport(ctx context.Context, store db.PortableHistoryStore, owner int32, file *os.File, version int) (os.FileInfo, error) {
+	if err := store.ExportPortableHistoryVersion(ctx, owner, file, version); err != nil {
 		return nil, err
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {

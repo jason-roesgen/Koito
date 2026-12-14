@@ -11,6 +11,7 @@ import (
 	"github.com/gabehf/koito/internal/catalog"
 	"github.com/gabehf/koito/internal/db"
 	"github.com/gabehf/koito/internal/models"
+	"github.com/gabehf/koito/internal/portable"
 	"github.com/google/uuid"
 )
 
@@ -24,8 +25,11 @@ func (s *Sqlite) InsertListen(ctx context.Context, opts db.SaveListenOpts) (bool
 	if opts.TrackID == 0 {
 		return false, errors.New("SaveListen: required parameter TrackID missing")
 	}
-	if opts.Time.IsZero() {
+	if opts.Time.IsZero() && opts.ListenedAtNanos == nil {
 		opts.Time = time.Now()
+	}
+	if opts.ListenedAtNanos != nil && !portable.ValidPrecision(opts.Time.Unix(), *opts.ListenedAtNanos) {
+		return false, errors.New("invalid precise listening timestamp")
 	}
 	if opts.Source == "" {
 		opts.Source = "unknown"
@@ -64,20 +68,20 @@ func (s *Sqlite) InsertListen(ctx context.Context, opts db.SaveListenOpts) (bool
 		return false, errors.New("external event key requires an identified replay namespace and a non-blank key")
 	}
 
-	const insert = `INSERT INTO listens(track_id,listened_at,user_id,client,source,provenance,ingestion,measured_ms,replay_namespace,external_key)
-		SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,NULLIF(?10,'') `
+	const insert = `INSERT INTO listens(track_id,listened_at,user_id,client,source,provenance,ingestion,measured_ms,replay_namespace,external_key,listened_at_nanos)
+		SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,NULLIF(?10,''),?11 `
 	// Match within the origin context even if the analytical source or its provenance changes.
-	const keylessMatch = `track_id=?1 AND listened_at=?2 AND user_id=?3 AND replay_namespace=?9 AND external_key IS NULL`
+	const keylessMatch = `track_id=?1 AND listened_at=?2 AND user_id=?3 AND replay_namespace=?9 AND external_key IS NULL AND (?11 IS NULL OR listened_at_nanos=?11)`
 	predicate := `WHERE NOT EXISTS (SELECT 1 FROM listens WHERE ` + keylessMatch + `)`
 	if opts.ExternalKey != "" {
 		// Conflicting immutable evidence hits the unique index without replacing the original row.
 		predicate = `WHERE NOT EXISTS (SELECT 1 FROM listens WHERE
 			user_id=?3 AND replay_namespace=?9 AND external_key=?10 AND track_id=?1 AND listened_at=?2
-			AND measured_ms IS ?8 AND client=?4 AND ingestion=?7)`
+			AND listened_at_nanos IS ?11 AND measured_ms IS ?8 AND client=?4 AND ingestion=?7)`
 	}
 	at := opts.Time.Unix()
 	result, err := s.db.ExecContext(ctx, insert+predicate, opts.TrackID, at, opts.UserID, opts.Client,
-		opts.Source, opts.Provenance, opts.Ingestion, opts.MeasuredMS, opts.ReplayNamespace, opts.ExternalKey)
+		opts.Source, opts.Provenance, opts.Ingestion, opts.MeasuredMS, opts.ReplayNamespace, opts.ExternalKey, opts.ListenedAtNanos)
 	if err != nil {
 		return false, err
 	}
@@ -89,8 +93,8 @@ func (s *Sqlite) InsertListen(ctx context.Context, opts db.SaveListenOpts) (bool
 	// without inserting or choosing an event to overwrite.
 	var matches int
 	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM listens
-		WHERE track_id=? AND listened_at=? AND user_id=? AND replay_namespace=? AND external_key IS NULL LIMIT 2)`,
-		opts.TrackID, at, opts.UserID, opts.ReplayNamespace).Scan(&matches)
+		WHERE track_id=? AND listened_at=? AND user_id=? AND replay_namespace=? AND external_key IS NULL AND (?5 IS NULL OR listened_at_nanos=?5) LIMIT 2)`,
+		opts.TrackID, at, opts.UserID, opts.ReplayNamespace, opts.ListenedAtNanos).Scan(&matches)
 	if err == nil && matches > 1 {
 		return false, db.ErrAmbiguousListen
 	}
@@ -195,7 +199,7 @@ func (s *Sqlite) GetListensPaginated(ctx context.Context, opts db.GetItemsOpts) 
 			FROM listens l
 			JOIN tracks_with_title t ON l.track_id = t.id
 			WHERE l.listened_at BETWEEN ? AND ? AND t.id = ?
-			ORDER BY l.listened_at DESC, l.event_id DESC LIMIT ? OFFSET ?`,
+			ORDER BY l.listened_at DESC, coalesce(l.listened_at_nanos,0) DESC, l.event_id DESC LIMIT ? OFFSET ?`,
 			t1.Unix(), t2.Unix(), opts.TrackID, opts.Limit, offset,
 		)
 	case opts.AlbumID > 0:
@@ -204,7 +208,7 @@ func (s *Sqlite) GetListensPaginated(ctx context.Context, opts db.GetItemsOpts) 
 			FROM listens l
 			JOIN tracks_with_title t ON l.track_id = t.id
 			WHERE l.listened_at BETWEEN ? AND ? AND t.release_id = ?
-			ORDER BY l.listened_at DESC, l.event_id DESC LIMIT ? OFFSET ?`,
+			ORDER BY l.listened_at DESC, coalesce(l.listened_at_nanos,0) DESC, l.event_id DESC LIMIT ? OFFSET ?`,
 			t1.Unix(), t2.Unix(), opts.AlbumID, opts.Limit, offset,
 		)
 	case opts.ArtistID > 0:
@@ -214,7 +218,7 @@ func (s *Sqlite) GetListensPaginated(ctx context.Context, opts db.GetItemsOpts) 
 			JOIN tracks_with_title t ON l.track_id = t.id
 			JOIN artist_tracks at2 ON t.id = at2.track_id
 			WHERE l.listened_at BETWEEN ? AND ? AND at2.artist_id = ?
-			ORDER BY l.listened_at DESC, l.event_id DESC LIMIT ? OFFSET ?`,
+			ORDER BY l.listened_at DESC, coalesce(l.listened_at_nanos,0) DESC, l.event_id DESC LIMIT ? OFFSET ?`,
 			t1.Unix(), t2.Unix(), opts.ArtistID, opts.Limit, offset,
 		)
 	default:
@@ -223,7 +227,7 @@ func (s *Sqlite) GetListensPaginated(ctx context.Context, opts db.GetItemsOpts) 
 			FROM listens l
 			JOIN tracks_with_title t ON l.track_id = t.id
 			WHERE l.listened_at BETWEEN ? AND ?
-			ORDER BY l.listened_at DESC, l.event_id DESC LIMIT ? OFFSET ?`,
+			ORDER BY l.listened_at DESC, coalesce(l.listened_at_nanos,0) DESC, l.event_id DESC LIMIT ? OFFSET ?`,
 			t1.Unix(), t2.Unix(), opts.Limit, offset,
 		)
 	}
