@@ -69,7 +69,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 .github/scripts/test_wrapped_upgrade.py /path/
 
 ### Upgrade to a build with Listening Sources
 
-Keep the previous image digest, Compose configuration and a verified backup of the stopped service's complete data directory. Allow room for a replacement listens table, indexes and the SQLite journal. Migrations 005–010 preserve listens, owners, track references, timestamps and client labels. Migration 008 adds listening-source preferences to API keys and leaves existing keys unconfigured. Migration 009 adds portable identity fields for v2 transfers. Migration 010 persists collision-resistant identities and replay evidence. Rehearse startup, login, scrobbling and SQLite integrity on a disposable copy before upgrading a live instance.
+Keep the previous image digest, Compose configuration and a verified backup of the stopped service's complete data directory. Allow room for a replacement listens table, indexes and the SQLite journal. Migrations 005–012 preserve listens, owners, track references, timestamps and client labels. Migration 008 adds listening-source preferences to API keys and leaves existing keys unconfigured. Migration 009 adds portable identity fields for v2 transfers. Migration 010 persists collision-resistant identities and replay evidence. Migration 011 preserves optional fractional timestamps for portable v3 exports. Migration 012 adds owner-scoped Spotify Preview account settings. Rehearse startup, login, scrobbling and SQLite integrity on a disposable copy before upgrading a live instance.
 
 Use backup-based rollback only.
 
@@ -80,7 +80,7 @@ Use backup-based rollback only.
 
 Do not point an older image at a database upgraded to schema 005 or later. In a disposable test, v0.4.0 started, inserted duplicate events and deleted multiple events via a single legacy delete. A successful health check cannot detect that incompatibility. An older image already shipped cannot be guarded by new startup code.
 
-Use a consistent SQLite backup for lossless recovery. Portable history JSON v1 omits immutable event identity, classification provenance, replay namespace and measured milliseconds. Updated v1 tooling reports those losses and refuses known ambiguous restores. Portable history v2 preserves the signed-in listener’s event data. Use the full SQLite backup for accounts, settings, artwork and archives.
+Use a consistent SQLite backup for lossless recovery. Portable history JSON v1 omits immutable event identity, classification provenance, replay namespace and measured milliseconds. Updated v1 tooling reports those losses and refuses known ambiguous restores. Portable history v3 preserves the signed-in listener’s event data, including any fractional timestamp precision. The v3 reader accepts compatible v2 files. Older v2 endpoints cannot export recorded fractional precision. Use the full SQLite backup for accounts, settings, artwork and archives.
 
 ### Manage listening sources
 

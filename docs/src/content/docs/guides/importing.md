@@ -18,7 +18,7 @@ You can also use [your own MusicBrainz mirror](https://musicbrainz.org/doc/Music
 
 ## Koito JR portable listening history
 
-Sign in on the source server and open **Settings → Export → Download portable history v2**. On the target server, sign in to the destination account, choose the `.ndjson` file, select **Preview restore**, then confirm **Restore to** the displayed account. A successful restore preserves event identity, sources and measured durations. Repeat restores of current files recognize existing events. Older v2 files can report ambiguous replays when the file has no identity evidence. A confirmation is single-use and covers only the previewed file. Conflicts and interrupted uploads leave the destination unchanged.
+Sign in on the source server and open **Settings → Export → Download portable history v3**. On the target server, sign in to the destination account, choose the `.ndjson` file, select **Preview restore**, then confirm **Restore to** the displayed account. A successful restore preserves event identity, sources, measured durations and any recorded fractional timestamps. Repeat restores of current files recognize existing events. V3 restore also accepts compatible v2 files. Older v2 files can report ambiguous replays when the file has no identity evidence. A confirmation is single-use and covers only the previewed file. Conflicts and interrupted uploads leave the destination unchanged.
 
 For a large restore, pause the sender during a maintenance window if possible. Preview and restore can temporarily block scrobbles. Requests that hit SQLite writer contention return a retryable 503. Verify how the sender handles failed scrobbles before resuming.
 
@@ -26,7 +26,7 @@ Legacy v1 downloads and startup imports remain available for older Koito version
 
 ## Spotify
 
-Koito JR can preview Spotify Extended Streaming History from **Settings → Listening Sources → Preview Spotify history**. Select one or more JSON files to compare completed, minimum-duration, or positive-duration play policies and review possible duplicates and catalog matches. The preview does not import anything. The existing startup workflow below still uses the legacy import policy.
+Koito JR can preview Spotify Extended Streaming History from **Settings → Listening Sources → Preview Spotify history**. Create or select a local account scope, use it for exports from the same Spotify account, and select one or more JSON files to compare completed, minimum-duration, or positive-duration play policies and review possible duplicates and catalog matches. The preview does not import anything. The existing startup workflow below still uses the legacy import policy.
 
 
 To get your data from Spotify, you first need to request your extended streaming history from [the Spotify privacy page](https://www.spotify.com/us/account/privacy/).
