@@ -19,6 +19,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"golang.org/x/sync/singleflight"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 type LbzListenType string
@@ -246,9 +248,7 @@ func LbzSubmitListenHandler(store submitListenHandlerStore, mbzc mbz.MusicBrainz
 			}
 			if err != nil {
 				l.Err(err).Msg("LbzSubmitListenHandler: Failed to submit listen")
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusInternalServerError)
-				w.Write([]byte("{\"status\": \"internal server error\"}"))
+				writeListenPersistenceError(w, err)
 				return
 			}
 		}
@@ -258,6 +258,20 @@ func LbzSubmitListenHandler(store submitListenHandlerStore, mbzc mbz.MusicBrainz
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("{\"status\": \"ok\"}"))
 	}
+}
+
+// Extended result codes keep their primary SQLite code in the low byte.
+func writeListenPersistenceError(w http.ResponseWriter, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	var databaseError *sqlite.Error
+	if errors.As(err, &databaseError) && databaseError.Code()&0xff == sqlite3.SQLITE_BUSY {
+		w.Header().Set("Retry-After", "5")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"status":"temporarily unavailable","error":"database busy, retry the original submission"}`))
+		return
+	}
+	w.WriteHeader(http.StatusInternalServerError)
+	_, _ = w.Write([]byte(`{"status": "internal server error"}`))
 }
 
 func doLbzRelay(requestBytes []byte, l *zerolog.Logger) {

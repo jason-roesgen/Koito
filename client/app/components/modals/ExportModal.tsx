@@ -58,6 +58,7 @@ export default function ExportModal({ username, userID }: { username: string; us
       <section className="space-y-3">
         <h3 className="text-lg font-semibold">Restore portable history</h3>
         <p>Restores into <strong>{username}</strong>, your signed-in account. Existing classifications are kept on repeat restores.</p>
+        <p>Previewing or restoring a large file can temporarily block scrobbles. Use a maintenance window and verify any failed submissions before resuming.</p>
         <label className="block">
           <span className="block">Portable v2 file</span>
           <input type="file" accept=".ndjson,application/x-ndjson" disabled={!!busy} onChange={e => {

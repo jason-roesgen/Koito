@@ -18,7 +18,9 @@ You can also use [your own MusicBrainz mirror](https://musicbrainz.org/doc/Music
 
 ## Koito JR portable listening history
 
-Sign in on the source server and open **Settings → Export → Download portable history v2**. On the target server, sign in to the destination account, choose the `.ndjson` file, select **Preview restore**, then confirm **Restore to** the displayed account. A successful restore preserves event identity, sources and measured durations. Repeating the same file recognizes existing events. Conflicts and interrupted uploads leave the destination unchanged.
+Sign in on the source server and open **Settings → Export → Download portable history v2**. On the target server, sign in to the destination account, choose the `.ndjson` file, select **Preview restore**, then confirm **Restore to** the displayed account. A successful restore preserves event identity, sources and measured durations. Repeat restores of current files recognize existing events. Older v2 files can report ambiguous replays when the file has no identity evidence. A confirmation is single-use and covers only the previewed file. Conflicts and interrupted uploads leave the destination unchanged.
+
+For a large restore, pause the sender during a maintenance window if possible. Preview and restore can temporarily block scrobbles. Requests that hit SQLite writer contention return a retryable 503. Verify how the sender handles failed scrobbles before resuming.
 
 Legacy v1 downloads and startup imports remain available for older Koito versions. Use a consistent SQLite backup to restore a complete installation, including users, archives and configuration. Allow temporary disk space for large v2 transfers and verify the [backup-based rollback procedure](/guides/installation/#upgrade-to-a-build-with-listening-sources) before upgrading a server.
 

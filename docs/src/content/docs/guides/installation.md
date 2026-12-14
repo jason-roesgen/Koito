@@ -69,7 +69,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 .github/scripts/test_wrapped_upgrade.py /path/
 
 ### Upgrade to a build with Listening Sources
 
-Keep the previous image digest, Compose configuration and a verified backup of the stopped service's complete data directory. Allow room for a replacement listens table, indexes and the SQLite journal. Migrations 005–009 preserve listens, owners, track references, timestamps and client labels. Migration 008 adds listening-source preferences to API keys and leaves existing keys unconfigured. Migration 009 adds the portable identity fields for v2 transfers. Rehearse startup, login, scrobbling and SQLite integrity on a disposable copy before upgrading a live instance.
+Keep the previous image digest, Compose configuration and a verified backup of the stopped service's complete data directory. Allow room for a replacement listens table, indexes and the SQLite journal. Migrations 005–010 preserve listens, owners, track references, timestamps and client labels. Migration 008 adds listening-source preferences to API keys and leaves existing keys unconfigured. Migration 009 adds portable identity fields for v2 transfers. Migration 010 persists collision-resistant identities and replay evidence. Rehearse startup, login, scrobbling and SQLite integrity on a disposable copy before upgrading a live instance.
 
 Use backup-based rollback only.
 
