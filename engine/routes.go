@@ -46,6 +46,12 @@ func bindRoutes(
 	r.With(chimiddleware.RequestSize(5<<20)).
 		Get("/image/{image_id}/{filename}", handlers.ImageHandler(db))
 
+	r.Route("/apis/portable-history/v2", func(r chi.Router) {
+		r.Use(http.NewCrossOriginProtection().Handler)
+		r.Use(middleware.Authenticate(db, middleware.AuthModeSessionCookie))
+		handlers.PortableHistoryRoutes(r, db)
+	})
+
 	r.Route("/apis/web/v1", func(r chi.Router) {
 		r.Use(http.NewCrossOriginProtection().Handler)
 		r.Use(chimiddleware.RequestSize(10 << 20))

@@ -3,9 +3,11 @@ package db
 
 import (
 	"context"
+	"io"
 	"time"
 
 	"github.com/gabehf/koito/internal/models"
+	"github.com/gabehf/koito/internal/portable"
 	"github.com/google/uuid"
 )
 
@@ -112,7 +114,13 @@ type ExportStore interface {
 	GetExportPage(ctx context.Context, opts GetExportPageOpts) ([]*ExportItem, error)
 }
 
+type PortableHistoryStore interface {
+	ExportPortableHistory(context.Context, int32, io.Writer) error
+	RestorePortableHistory(context.Context, int32, io.Reader, bool) (portable.Result, error)
+}
+
 type DB interface {
+	PortableHistoryStore
 	ListeningSourcesStore
 	WrappedStore
 	WrappedArchiveStore

@@ -1,0 +1,128 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+
+	"github.com/gabehf/koito/internal/portable"
+)
+
+// The kind is always one of these static projections. Their ordering also makes
+// catalog definitions deterministic and available before their event references.
+type portableEntity struct {
+	kind, table, aliasTable, key, links string
+}
+
+var portableEntities = []portableEntity{
+	{"artist", "artists", "artist_aliases", "artist_id", ""},
+	{"album", "releases", "release_aliases", "release_id", "artist_releases"},
+	{"track", "tracks", "track_aliases", "track_id", "artist_tracks"},
+}
+
+const portableTrackSet = `WITH owned_tracks AS (
+	SELECT DISTINCT track_id FROM listens WHERE user_id=?
+), owned_albums AS (
+	SELECT DISTINCT release_id FROM tracks JOIN owned_tracks ON track_id=id
+), owned_artists AS (
+	SELECT artist_id FROM artist_tracks JOIN owned_tracks USING(track_id)
+	UNION SELECT artist_id FROM artist_releases JOIN owned_albums USING(release_id)
+) `
+
+func (e portableEntity) projection() string {
+	credits, properties := "'[]'", "0,0,0"
+	if e.links != "" {
+		credits = fmt.Sprintf(`(SELECT json_group_array(json_object('artist',CAST(artist_id AS TEXT),'primary',json(iif(is_primary<>0,'true','false'))) ORDER BY artist_id)
+			FROM %s WHERE %s=t.id)`, e.links, e.key)
+	}
+	switch e.kind {
+	case "album":
+		properties = "0,t.various_artists,0"
+	case "track":
+		properties = "t.release_id,0,t.duration"
+	}
+	return fmt.Sprintf(`SELECT t.id,t.musicbrainz_id,(SELECT json_group_array(json_object('name',alias,'source',source,'primary',json(iif(is_primary<>0,'true','false'))) ORDER BY alias)
+		FROM %s WHERE %s=t.id),%s,%s FROM %s t `, e.aliasTable, e.key, credits, properties, e.table)
+}
+
+type portableScanner interface{ Scan(...any) error }
+
+func (e portableEntity) scan(row portableScanner) (portable.Catalog, error) {
+	item := portable.Catalog{Kind: e.kind}
+	var aliases, credits string
+	var various int
+	err := row.Scan(&item.Ref, &item.MBID, &aliases, &credits, &item.Album, &various, &item.Duration)
+	item.Various = various != 0
+	if err == nil {
+		err = json.Unmarshal([]byte(aliases), &item.Aliases)
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(credits), &item.Credits)
+	}
+	return item, err
+}
+
+func (s *Sqlite) ExportPortableHistory(ctx context.Context, owner int32, out io.Writer) error {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var origin string
+	if err = tx.QueryRowContext(ctx, "SELECT origin FROM portable_instance WHERE singleton=1").Scan(&origin); err != nil {
+		return err
+	}
+	writer, err := portable.NewEncoder(out)
+	if err != nil {
+		return err
+	}
+	for _, e := range portableEntities {
+		owned := map[string]string{"artist": "owned_artists", "album": "owned_albums", "track": "owned_tracks"}[e.kind]
+		column := map[string]string{"artist": "artist_id", "album": "release_id", "track": "track_id"}[e.kind]
+		if err = exportPortableCatalog(ctx, tx, writer, e, owned, column, owner); err != nil {
+			return err
+		}
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT coalesce(portable_origin,?),coalesce(portable_event,event_id),track_id,listened_at,client,source,provenance,ingestion,replay_namespace,external_key,measured_ms
+	  FROM listens WHERE user_id=? ORDER BY listened_at,track_id,event_id`, origin, owner)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		item := portable.Event{Kind: "event"}
+		if err = rows.Scan(&item.Origin, &item.ID, &item.Track, &item.Second, &item.Client, &item.Source, &item.Provenance, &item.Ingestion, &item.Namespace, &item.ExternalKey, &item.MeasuredMS); err != nil {
+			return err
+		}
+		if err = writer.Write(item); err != nil {
+			return err
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	return writer.Close()
+}
+
+func exportPortableCatalog(ctx context.Context, tx *sql.Tx, writer *portable.Encoder, e portableEntity, owned, column string, owner int32) error {
+	rows, err := tx.QueryContext(ctx, portableTrackSet+e.projection()+" JOIN "+owned+" ON "+column+"=t.id ORDER BY t.id", owner)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		item, err := e.scan(rows)
+		if err != nil {
+			return err
+		}
+		if err = writer.Write(item); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}

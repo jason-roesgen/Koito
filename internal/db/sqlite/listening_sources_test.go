@@ -19,7 +19,7 @@ func TestSourceConnectionMigration(t *testing.T) {
 	_, err := raw.Exec(`INSERT INTO users(id,username,password) VALUES(1,'owner','fixture'),(2,'other','fixture');
 		INSERT INTO api_keys(id,user_id,key,label,created_at) VALUES(12,1,'synthetic-secret','old key',1234)`)
 	require.NoError(t, err)
-	require.NoError(t, goose.Up(raw, "."))
+	require.NoError(t, goose.UpTo(raw, ".", 8))
 	s := &Sqlite{db: raw}
 	ctx := t.Context()
 	user, err := s.GetUserByApiKey(ctx, "synthetic-secret")
@@ -30,7 +30,7 @@ func TestSourceConnectionMigration(t *testing.T) {
 	user, err = s.GetUserByApiKey(ctx, "synthetic-secret")
 	require.NoError(t, err)
 	require.Equal(t, db.SourceNavidrome, user.ListeningSource)
-	require.NoError(t, goose.Up(raw, "."))
+	require.NoError(t, goose.UpTo(raw, ".", 8))
 	verifyEventIntegrity(t, raw)
 	require.NoError(t, goose.DownTo(raw, ".", 7))
 	var key string
