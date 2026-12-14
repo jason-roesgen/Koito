@@ -116,7 +116,7 @@ type ExportStore interface {
 
 type PortableHistoryStore interface {
 	ExportPortableHistory(context.Context, int32, io.Writer) error
-	RestorePortableHistory(context.Context, int32, io.Reader, bool) (portable.Result, error)
+	RestorePortableHistory(context.Context, int32, io.Reader, portable.RestoreOptions) (portable.Result, error)
 }
 
 type DB interface {

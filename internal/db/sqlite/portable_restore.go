@@ -3,6 +3,7 @@ package sqlite
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -22,8 +23,8 @@ const portableStage = `
 	CREATE TEMP TABLE portable_events(seq INTEGER PRIMARY KEY, origin TEXT NOT NULL, event INTEGER NOT NULL, track INTEGER NOT NULL,
 		body TEXT NOT NULL, UNIQUE(origin,event));`
 
-func (s *Sqlite) RestorePortableHistory(ctx context.Context, owner int32, input io.Reader, preview bool) (portable.Result, error) {
-	result := portable.Result{Preview: preview}
+func (s *Sqlite) RestorePortableHistory(ctx context.Context, owner int32, input io.Reader, opts portable.RestoreOptions) (portable.Result, error) {
+	result := portable.Result{Preview: opts.Preview}
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return result, err
@@ -40,7 +41,20 @@ func (s *Sqlite) RestorePortableHistory(ctx context.Context, owner int32, input 
 	if _, err = tx.ExecContext(ctx, portableStage); err != nil {
 		return result, err
 	}
-	if err = stagePortableHistory(ctx, tx, input); err != nil {
+	hash := sha256.New()
+	if opts.Verify != nil {
+		input = io.TeeReader(input, hash)
+	}
+	err = stagePortableHistory(ctx, tx, input)
+	if err == nil && opts.Verify != nil {
+		var digest [32]byte
+		copy(digest[:], hash.Sum(nil))
+		err = opts.Verify(digest)
+	}
+	if err != nil {
+		if errors.Is(err, portable.ErrConflict) {
+			result.Conflicts = 1
+		}
 		if errors.Is(err, portable.ErrInvalid) {
 			result.Rejected = 1
 		}
@@ -98,7 +112,7 @@ func (s *Sqlite) RestorePortableHistory(ctx context.Context, owner int32, input 
 		}
 		return result, err
 	}
-	if preview {
+	if opts.Preview {
 		return result, tx.Rollback()
 	}
 	if _, err = tx.ExecContext(ctx, "DROP TABLE temp.portable_catalog; DROP TABLE temp.portable_events"); err == nil {

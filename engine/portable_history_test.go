@@ -28,7 +28,7 @@ func TestPortableHistoryAuthorizationAndDestination(t *testing.T) {
 	require.NoError(t, store.Exec(`INSERT INTO releases(id) VALUES(9100); INSERT INTO tracks(id,release_id) VALUES(9100,9100);
 		INSERT INTO listens(track_id,user_id,listened_at,client) VALUES(9100,1,123,'owner-fixture')`))
 
-	request := func(method, path, cookie, destination, mode string, body []byte, site string, status int) []byte {
+	request := func(method, path, cookie, destination, mode string, body []byte, site string, status int, previewID ...string) []byte {
 		t.Helper()
 		req, err := http.NewRequestWithContext(ctx, method, host()+path, bytes.NewReader(body))
 		require.NoError(t, err)
@@ -39,6 +39,9 @@ func TestPortableHistoryAuthorizationAndDestination(t *testing.T) {
 			req.Header.Set("Content-Type", "application/x-ndjson")
 			req.Header.Set("X-Koito-History-Destination", destination)
 			req.Header.Set("X-Koito-History-Mode", mode)
+			if len(previewID) > 0 {
+				req.Header.Set("X-Koito-History-Preview", previewID[0])
+			}
 		}
 		if site != "" {
 			req.Header.Set("Sec-Fetch-Site", site)
@@ -60,17 +63,35 @@ func TestPortableHistoryAuthorizationAndDestination(t *testing.T) {
 	request("POST", endpoint, otherSession.ID.String(), "1", "restore", exported, "", 403)
 	destination := strconv.Itoa(int(other.ID))
 	request("POST", endpoint, otherSession.ID.String(), destination, "restore", exported, "cross-site", 403)
-	preview := request("POST", endpoint, otherSession.ID.String(), destination, "preview", exported, "same-origin", 200)
-	var result portable.Result
-	require.NoError(t, json.Unmarshal(preview, &result))
-	require.Equal(t, portable.Result{Preview: true, Inserted: 1}, result)
+	type previewResponse struct {
+		portable.Result
+		ID string `json:"preview_id"`
+	}
+	previewFor := func(file []byte) previewResponse {
+		var p previewResponse
+		raw := request("POST", endpoint, otherSession.ID.String(), destination, "preview", file, "same-origin", 200)
+		require.NoError(t, json.Unmarshal(raw, &p))
+		require.NotEmpty(t, p.ID)
+		return p
+	}
+	approval := previewFor(exported)
+	require.Equal(t, portable.Result{Preview: true, Inserted: 1}, approval.Result)
+	request("POST", endpoint, session, "1", "restore", exported, "same-origin", 409, approval.ID)
+	request("POST", endpoint, otherSession.ID.String(), destination, "restore", otherExport, "same-origin", 409, approval.ID)
+	request("POST", endpoint, otherSession.ID.String(), destination, "restore", exported, "same-origin", 409, approval.ID)
 	var n int
 	require.NoError(t, store.QueryRow("SELECT count(*) FROM listens WHERE user_id=?", other.ID).Scan(&n))
 	require.Zero(t, n)
-	restored := request("POST", endpoint, otherSession.ID.String(), destination, "restore", exported, "same-origin", 200)
+	approval = previewFor(exported)
+	var result portable.Result
+	restored := request("POST", endpoint, otherSession.ID.String(), destination, "restore", exported, "same-origin", 200, approval.ID)
 	require.NoError(t, json.Unmarshal(restored, &result))
 	require.Equal(t, portable.Result{Inserted: 1}, result)
-	present := request("POST", endpoint, otherSession.ID.String(), destination, "restore", exported, "same-origin", 200)
+	require.NoError(t, store.QueryRow("SELECT count(*) FROM listens WHERE user_id=?", other.ID).Scan(&n))
+	require.Equal(t, 1, n)
+	request("POST", endpoint, otherSession.ID.String(), destination, "restore", exported, "same-origin", 409, approval.ID)
+	approval = previewFor(exported)
+	present := request("POST", endpoint, otherSession.ID.String(), destination, "restore", exported, "same-origin", 200, approval.ID)
 	require.NoError(t, json.Unmarshal(present, &result))
 	require.Equal(t, portable.Result{Replays: 1}, result)
 	require.Contains(t, string(request("GET", "/apis/web/v1/export", session, "", "", nil, "", 200)), `"version": "1"`)

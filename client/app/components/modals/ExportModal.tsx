@@ -10,6 +10,7 @@ type RestoreResult = {
   rejected: number;
   conflicts: number;
   preview: boolean;
+  preview_id?: string;
   error?: string;
 };
 
@@ -20,14 +21,19 @@ export default function ExportModal({ username, userID }: { username: string; us
   const [error, setError] = useState("");
 
   const restore = async (mode: "preview" | "restore") => {
-    if (!file) return;
+    if (!file || mode === "restore" && !result?.preview_id) return;
     setBusy(mode);
     setError("");
     setResult(undefined);
     try {
       const response = await fetch(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/x-ndjson", "X-Koito-History-Mode": mode, "X-Koito-History-Destination": String(userID) },
+        headers: {
+          "Content-Type": "application/x-ndjson",
+          "X-Koito-History-Mode": mode,
+          "X-Koito-History-Destination": String(userID),
+          ...(mode === "restore" && result?.preview_id ? { "X-Koito-History-Preview": result.preview_id } : {}),
+        },
         body: file,
       });
       const data: RestoreResult = await response.json();
@@ -62,13 +68,13 @@ export default function ExportModal({ username, userID }: { username: string; us
         </label>
         <div className="flex flex-wrap gap-2">
           <AsyncButton loading={busy === "preview"} disabled={!file || !!busy} onClick={() => restore("preview")}>Preview restore</AsyncButton>
-          <AsyncButton loading={busy === "restore"} disabled={!result?.preview || !!result.error || !!busy} onClick={() => restore("restore")}>
+          <AsyncButton loading={busy === "restore"} disabled={!result?.preview_id || !!result.error || !!busy} onClick={() => restore("restore")}>
             Restore to {username}
           </AsyncButton>
         </div>
         {error && <p role="alert">{error}</p>}
         {result && <p role="status">
-          {result.preview && !result.error ? "Preview only. " : ""}
+          {result.preview && !result.error ? "Preview only. Confirmation expires after five minutes. " : ""}
           {result.inserted.toLocaleString()} {result.preview ? "would be inserted" : "inserted"} · {result.replays.toLocaleString()} replays · {result.rejected.toLocaleString()} rejected · {result.conflicts.toLocaleString()} conflicts
         </p>}
       </section>

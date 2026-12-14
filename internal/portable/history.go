@@ -62,6 +62,12 @@ type Event struct {
 	RecordingEvidence *string `json:"recording_evidence,omitempty"`
 }
 
+// Verify runs after the complete stream has been validated and before a database write.
+type RestoreOptions struct {
+	Preview bool
+	Verify  func([32]byte) error
+}
+
 type Result struct {
 	Inserted  int64 `json:"inserted"`
 	Replays   int64 `json:"replays"`
