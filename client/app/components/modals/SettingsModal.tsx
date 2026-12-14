@@ -81,7 +81,7 @@ export default function SettingsModal({ open, setOpen }: Props) {
           <ApiKeysModal />
         </TabsContent>
         <TabsContent value="Export" className={contentClasses}>
-          <ExportModal />
+          {user && <ExportModal key={user.id} username={user.username} userID={user.id} />}
         </TabsContent>
         {(user || demo) && <TabsContent value="Listening Sources" className={contentClasses}>
           <ListeningSources key={user?.id ?? "demo"} owner={user?.id} demo={demo} />

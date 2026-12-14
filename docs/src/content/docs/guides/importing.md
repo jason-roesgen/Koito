@@ -16,6 +16,12 @@ However, this means that artist aliases will not be automatically fetched for im
 You can also use [your own MusicBrainz mirror](https://musicbrainz.org/doc/MusicBrainz_Server/Setup) and [disable MusicBrainz rate limiting](/reference/configuration/#koito_musicbrainz_url) in the config if you want imports to be faster.
 :::
 
+## Koito JR portable listening history
+
+Sign in on the source server and open **Settings → Export → Download portable history v2**. On the target server, sign in to the destination account, choose the `.ndjson` file, select **Preview restore**, then confirm **Restore to** the displayed account. A successful restore preserves event identity, sources and measured durations. Repeating the same file recognizes existing events. Conflicts and interrupted uploads leave the destination unchanged.
+
+Legacy v1 downloads and startup imports remain available for older Koito versions. Use a consistent SQLite backup to restore a complete installation, including users, archives and configuration. Allow temporary disk space for large v2 transfers and verify the [backup-based rollback procedure](/guides/installation/#upgrade-to-a-build-with-listening-sources) before upgrading a server.
+
 ## Spotify
 
 To get your data from Spotify, you first need to request your extended streaming history from [the Spotify privacy page](https://www.spotify.com/us/account/privacy/).

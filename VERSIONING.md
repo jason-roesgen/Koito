@@ -72,6 +72,8 @@ Keep existing estimated listening time as positive stored catalog duration per r
 
 The Phase 2 Settings APIs require a session and operate on the signed-in owner's history and keys. Migration 008 adds a key preference defaulting to Unknown. Removing the preference loses connection configuration and leaves previously assigned listens intact. Backup-based rollback to before schema 005 still applies. Classification only changes source and provenance. Replay keys, existing totals and the all-recorded analytics contract remain in force. [Listening Sources Manager](LISTENING_SOURCES.md#phase-2-listening-sources-manager)
 
+Portable listening history v2 is a separately versioned NDJSON format. Migration 009 adds an installation identifier and persistent portable identity for restored events. Existing v1 JSON, annual Wrapped JSON and archive formats keep their meaning. Restore schema 008 or earlier only from a verified compatible backup. [Portable v2 contract and transfer workflow](PORTABLE_HISTORY.md)
+
 ## Export compatibility checks
 
 - **Listening export v1.** The Go suite checks user scope, field names, nullable IDs, aliases and catalog duration in seconds. The disposable rehearsal uses the actual old and new importers in both directions, including repeated import, unknown optional fields and a same-second pagination boundary. The v1 importer attaches records to the instance's import user, and the existing SQLite v1 round trip does not preserve the primary-artist credit flag. A full backup preserves these details. [Contract test](internal/db/sqlite/export_contract_test.go) · [Rehearsal](.github/scripts/test_wrapped_upgrade.py)

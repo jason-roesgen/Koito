@@ -20,3 +20,5 @@ correctness test. Date grouping follows the development server's timezone.
 Open **Settings → Listening Sources**. Review Navidrome, Spotify and Unknown totals. The fixture includes an empty client label, a long label and one client shared by multiple sources. Try a client-group preview, cancel it, confirm a new preview, then correct the group back to Unknown. Try **All unclassified** and the fictional ListenBrainz connection. Restart Vite to reset these simulations.
 
 Run `corepack yarn test:sources` from `client/` to check the simulated API behavior.
+
+Portable listening-history v2 downloads and restores are disabled in synthetic demo mode. Requests are handled by the demo server so they cannot reach a real local Koito instance.

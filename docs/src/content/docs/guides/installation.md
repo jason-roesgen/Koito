@@ -69,7 +69,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 .github/scripts/test_wrapped_upgrade.py /path/
 
 ### Upgrade to a build with Listening Sources
 
-Keep the previous image digest, Compose configuration and a verified backup of the stopped service's complete data directory. Allow room for a replacement listens table, indexes and the SQLite journal. Migrations 005–008 preserve listens, owners, track references, timestamps and client labels. Migration 008 adds listening-source preferences to API keys and leaves existing keys unconfigured. Rehearse startup, login, scrobbling and SQLite integrity on a disposable copy before upgrading a live instance.
+Keep the previous image digest, Compose configuration and a verified backup of the stopped service's complete data directory. Allow room for a replacement listens table, indexes and the SQLite journal. Migrations 005–009 preserve listens, owners, track references, timestamps and client labels. Migration 008 adds listening-source preferences to API keys and leaves existing keys unconfigured. Migration 009 adds the portable identity fields for v2 transfers. Rehearse startup, login, scrobbling and SQLite integrity on a disposable copy before upgrading a live instance.
 
 Use backup-based rollback only.
 
@@ -80,7 +80,7 @@ Use backup-based rollback only.
 
 Do not point an older image at a database upgraded to schema 005 or later. In a disposable test, v0.4.0 started, inserted duplicate events and deleted multiple events via a single legacy delete. A successful health check cannot detect that incompatibility. An older image already shipped cannot be guarded by new startup code.
 
-Use a consistent SQLite backup for lossless recovery. Portable history JSON v1 omits immutable event identity, classification provenance, replay namespace and measured milliseconds. Updated v1 tooling reports those losses and refuses known ambiguous restores.
+Use a consistent SQLite backup for lossless recovery. Portable history JSON v1 omits immutable event identity, classification provenance, replay namespace and measured milliseconds. Updated v1 tooling reports those losses and refuses known ambiguous restores. Portable history v2 preserves the signed-in listener’s event data. Use the full SQLite backup for accounts, settings, artwork and archives.
 
 ### Manage listening sources
 

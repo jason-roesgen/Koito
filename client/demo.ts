@@ -473,8 +473,9 @@ export function demoDataPlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const url = new URL(req.url ?? "/", "http://localhost");
-        if (!url.pathname.startsWith("/apis/web/v1/")) return next();
         const send = (body: unknown, status = 200) => { res.statusCode = status; res.setHeader("Content-Type", "application/json"); res.setHeader("Cache-Control", "no-store"); res.end(JSON.stringify(body)); };
+        if (url.pathname.startsWith("/apis/portable-history/")) return send({ error: "Portable history is unavailable in synthetic demo mode." }, 403);
+        if (!url.pathname.startsWith("/apis/web/v1/")) return next();
         const path = url.pathname.slice("/apis/web/v1/".length), p = url.searchParams;
         if (/^wrapped\/editions(?:\/[^/]+)?$/.test(path)) {
           void archiveDemo(path, p, req, send);
