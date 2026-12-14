@@ -323,6 +323,40 @@ func TestPortableHistoryLegacyIdentityCollisionMigration(t *testing.T) {
 	verifyEventIntegrity(t, raw)
 }
 
+func TestPortableHistoryCatalogAliasProvenance(t *testing.T) {
+	src, dst := portableFixture(t), portableFixture(t)
+	for _, s := range []*Sqlite{src, dst} {
+		require.NoError(t, s.Exec(`INSERT INTO artists(id) VALUES(1); INSERT INTO artist_aliases VALUES(1,'Artist','original',1);
+   INSERT INTO releases(id) VALUES(1); INSERT INTO artist_releases VALUES(1,1,1);
+   INSERT INTO release_aliases VALUES(1,'Album','original',1);
+   INSERT INTO tracks(id,release_id,duration) VALUES(1,1,180);
+   INSERT INTO track_aliases VALUES(1,'Track','original',1);
+   INSERT INTO artist_tracks VALUES(1,1,1)`))
+	}
+	require.NoError(t, src.Exec("INSERT INTO listens(track_id,user_id,listened_at) VALUES(1,1,55)"))
+	require.NoError(t, dst.Exec("UPDATE artist_aliases SET source='local'; UPDATE release_aliases SET source='local'; UPDATE track_aliases SET source='local'"))
+	file := portableDump(t, src, 1)
+	ctx := t.Context()
+	result, err := dst.RestorePortableHistory(ctx, 2, bytes.NewReader(file), portable.RestoreOptions{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.Inserted)
+	for _, table := range []string{"artist_aliases", "release_aliases", "track_aliases"} {
+		var total int
+		var source string
+		require.NoError(t, dst.db.QueryRow("SELECT count(*),min(source) FROM "+table).Scan(&total, &source))
+		require.Equal(t, 1, total)
+		require.Equal(t, "local", source)
+	}
+	require.NoError(t, dst.Exec("INSERT INTO artists(id) VALUES(2); INSERT INTO artist_aliases VALUES(2,'Artist','other',1)"))
+	result, err = dst.RestorePortableHistory(ctx, 1, bytes.NewReader(file), portable.RestoreOptions{})
+	require.ErrorIs(t, err, portable.ErrConflict)
+	require.EqualValues(t, 1, result.Conflicts)
+	require.Zero(t, result.Inserted)
+	n, err := dst.Count("SELECT count(*) FROM listens")
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+}
+
 func BenchmarkPortableHistory(b *testing.B) {
 	src := portableFixture(b)
 	require.NoError(b, src.Exec(`INSERT INTO artists(id) VALUES(1); INSERT INTO artist_aliases VALUES(1,'Fixture Artist','fixture',1);

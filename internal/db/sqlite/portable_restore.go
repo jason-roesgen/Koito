@@ -327,7 +327,11 @@ func matchPortableEntity(ctx context.Context, tx *sql.Tx, e portableEntity, item
 		if err != nil {
 			return 0, err
 		}
-		sameCatalog := candidate.Album == item.Album && slices.Equal(candidate.Aliases, item.Aliases) && slices.Equal(candidate.Credits, item.Credits)
+		sameCatalog := candidate.Album == item.Album && slices.EqualFunc(candidate.Aliases, item.Aliases, func(a, b portable.Alias) bool {
+			// Source records where the alias came from. It does not change
+			// the name, primary credit, or identity of the catalog entry.
+			return a.Name == b.Name && a.Primary == b.Primary
+		}) && slices.Equal(candidate.Credits, item.Credits)
 		if !sameCatalog || candidate.Duration != item.Duration || candidate.Various != item.Various {
 			if item.MBID != nil {
 				return 0, fmt.Errorf("%w: %s MusicBrainz ID has different catalog details", portable.ErrConflict, e.kind)
