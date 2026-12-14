@@ -1,0 +1,242 @@
+// Package spotifyhistory reads Extended Streaming History for the preview only.
+package spotifyhistory
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	MaxFiles       = 16
+	MaxUpload      = 256 << 20
+	MaxRecords     = 600000
+	maxRecordBytes = 128 << 10
+	MaxMeasuredMS  = 7 * 24 * 60 * 60 * 1000
+	// Reserved for events with preview-v1 fingerprints as their external key.
+	ReplayNamespace = "spotify:extended:v1"
+)
+
+var (
+	ErrFormat    = errors.New("expected Spotify Extended Streaming History JSON")
+	ErrMalformed = errors.New("malformed history JSON")
+	ErrLimit     = errors.New("history exceeds the preview limits")
+	trackURI     = regexp.MustCompile(`^spotify:track:[0-9A-Za-z]{22}$`)
+	timestamp    = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$`)
+)
+
+type Policy struct {
+	Mode      string `json:"mode"`
+	MinimumMS int64  `json:"minimum_ms"`
+}
+
+func (p Policy) Valid() bool {
+	switch p.Mode {
+	case "completed", "positive":
+		return p.MinimumMS == 0
+	case "minimum":
+		return p.MinimumMS > 0 && p.MinimumMS <= MaxMeasuredMS
+	}
+	return false
+}
+
+type Event struct {
+	Time                   time.Time
+	Title, Artist, Album   string
+	URI                    string
+	MeasuredMS             *int64
+	ReasonStart, ReasonEnd string
+	Skipped                *bool
+	Invalid                string
+}
+
+func (p Policy) Exclusion(e Event) string {
+	if e.Invalid != "" {
+		return e.Invalid
+	}
+	if p.Mode == "completed" {
+		if e.ReasonEnd != "trackdone" {
+			return "not_completed"
+		}
+		return ""
+	}
+	if e.MeasuredMS == nil {
+		return "missing_duration"
+	}
+	if *e.MeasuredMS == 0 {
+		return "zero_duration"
+	}
+	if p.Mode == "minimum" && *e.MeasuredMS < p.MinimumMS {
+		return "below_minimum"
+	}
+	return ""
+}
+
+// Fingerprint identifies evidence for an observation, not a unique provider
+// event. Preserve occurrence multiplicity and review collisions separately.
+func (e Event) Fingerprint() string {
+	recording := []string{e.URI}
+	if e.URI == "" {
+		recording = []string{e.Title, e.Artist, e.Album}
+	}
+	evidence, _ := json.Marshal([]any{recording, e.Time.UTC().Format(time.RFC3339Nano), e.MeasuredMS, e.ReasonStart, e.ReasonEnd, e.Skipped})
+	sum := sha256.Sum256(evidence)
+	return hex.EncodeToString(sum[:])
+}
+
+type wireEvent struct {
+	Time         json.RawMessage `json:"ts"`
+	Title        string          `json:"master_metadata_track_name"`
+	Artist       string          `json:"master_metadata_album_artist_name"`
+	Album        string          `json:"master_metadata_album_album_name"`
+	URI          string          `json:"spotify_track_uri"`
+	Measured     json.RawMessage `json:"ms_played"`
+	ReasonStart  string          `json:"reason_start"`
+	ReasonEnd    string          `json:"reason_end"`
+	Skipped      *bool           `json:"skipped"`
+	Episode      string          `json:"episode_name"`
+	Show         string          `json:"episode_show_name"`
+	EpisodeURI   string          `json:"spotify_episode_uri"`
+	Audiobook    string          `json:"audiobook_title"`
+	AudiobookURI string          `json:"audiobook_uri"`
+	Chapter      string          `json:"audiobook_chapter_title"`
+	ChapterURI   string          `json:"audiobook_chapter_uri"`
+}
+
+func decode(raw []byte) (Event, bool) {
+	var row wireEvent
+	err := json.Unmarshal(raw, &row)
+	recognized := len(row.Time) > 0 || len(row.Measured) > 0 || row.URI != "" || row.Title != "" || row.EpisodeURI != "" || row.AudiobookURI != ""
+	var stamp string
+	var parsed time.Time
+	if json.Unmarshal(row.Time, &stamp) == nil && timestamp.MatchString(stamp) {
+		parsed, _ = time.Parse(time.RFC3339Nano, stamp)
+	}
+	out := Event{
+		Time: parsed.UTC(), Title: strings.TrimSpace(row.Title), Artist: strings.TrimSpace(row.Artist), Album: strings.TrimSpace(row.Album),
+		URI: row.URI, ReasonStart: row.ReasonStart, ReasonEnd: row.ReasonEnd, Skipped: row.Skipped,
+	}
+	switch {
+	case err != nil:
+		out.Invalid = "invalid_fields"
+	case parsed.IsZero() || parsed.Year() < 1:
+		out.Invalid = "invalid_timestamp"
+	case row.Episode != "" || row.Show != "" || row.EpisodeURI != "" || row.Audiobook != "" || row.AudiobookURI != "" || row.Chapter != "" || row.ChapterURI != "" ||
+		row.URI != "" && !trackURI.MatchString(row.URI):
+		out.Invalid = "unsupported_media"
+	case out.Title == "" || out.Artist == "":
+		out.Invalid = "missing_metadata"
+	case len(row.Measured) > 0 && (json.Unmarshal(row.Measured, &out.MeasuredMS) != nil ||
+		out.MeasuredMS != nil && (*out.MeasuredMS < 0 || *out.MeasuredMS > MaxMeasuredMS)):
+		out.Invalid = "invalid_duration"
+	}
+	return out, recognized
+}
+
+func nonSpace(reader *bufio.Reader) (byte, error) {
+	for {
+		b, err := reader.ReadByte()
+		if err != nil || b != ' ' && b != '\t' && b != '\r' && b != '\n' {
+			return b, err
+		}
+	}
+}
+
+// ReadFile frames one bounded JSON object at a time. Unknown fields are never
+// copied into the Event passed to the visitor. The visitor must stage results
+// until the complete file (including its closing bracket) has been validated.
+func ReadFile(ctx context.Context, input io.Reader, visit func(Event) error) error {
+	reader := bufio.NewReader(input)
+	first, err := nonSpace(reader)
+	if err != nil || first != '[' {
+		return ErrFormat
+	}
+	next, err := nonSpace(reader)
+	recognized := false
+	empty := next == ']'
+	for !empty {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err != nil || next != '{' {
+			return ErrMalformed
+		}
+		raw, err := readObject(reader)
+		if err != nil {
+			return err
+		}
+		if !utf8.Valid(raw) || !json.Valid(raw) {
+			return ErrMalformed
+		}
+		event, known := decode(raw)
+		recognized = recognized || known
+		if err = visit(event); err != nil {
+			return err
+		}
+		next, err = nonSpace(reader)
+		if err != nil {
+			return ErrMalformed
+		}
+		if next == ']' {
+			break
+		}
+		if next != ',' {
+			return ErrMalformed
+		}
+		next, err = nonSpace(reader)
+	}
+	if _, err = nonSpace(reader); !errors.Is(err, io.EOF) {
+		return ErrMalformed
+	}
+	if !empty && !recognized {
+		return ErrFormat
+	}
+	return nil
+}
+
+func readObject(reader *bufio.Reader) ([]byte, error) {
+	raw := []byte{'{'}
+	depth := 1
+	quoted, escaped := false, false
+	for depth > 0 {
+		if len(raw) >= maxRecordBytes {
+			return nil, ErrLimit
+		}
+		b, err := reader.ReadByte()
+		if err != nil {
+			return nil, ErrMalformed
+		}
+		raw = append(raw, b)
+		if quoted {
+			switch {
+			case escaped:
+				escaped = false
+			case b == '\\':
+				escaped = true
+			case b == '"':
+				quoted = false
+			}
+			continue
+		}
+		switch b {
+		case '"':
+			quoted = true
+		case '[', '{':
+			depth++
+			if depth > 64 {
+				return nil, ErrLimit
+			}
+		case ']', '}':
+			depth--
+		}
+	}
+	return raw, nil
+}
