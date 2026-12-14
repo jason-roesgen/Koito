@@ -1,0 +1,83 @@
+package engine_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"testing"
+
+	"github.com/gabehf/koito/internal/spotifyhistory"
+	"github.com/stretchr/testify/require"
+)
+
+func TestSpotifyPreviewRequiresSessionAndReturnsOnlyAggregates(t *testing.T) {
+	truncateTestData(t)
+	t.Cleanup(func() { truncateTestData(t) })
+	login(t)
+	file := `[{"ts":"2021-01-01T00:00:00Z","spotify_track_uri":"spotify:track:AAAAAAAAAAAAAAAAAAAAAA",
+	   "master_metadata_track_name":"Private fixture title","master_metadata_album_artist_name":"Artist",
+	   "ms_played":3456,"reason_end":"trackdone","platform":"fixture-device","ip_addr":"fixture-address"}]`
+	send := func(cookie, site string, expected int, files ...string) []byte {
+		t.Helper()
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		for _, data := range files {
+			part, err := writer.CreateFormFile("history", "private-filename.json")
+			require.NoError(t, err)
+			_, err = io.WriteString(part, data)
+			require.NoError(t, err)
+		}
+		require.NoError(t, writer.Close())
+		req, err := http.NewRequestWithContext(t.Context(), "POST", host()+"/apis/spotify-history/preview?policy=completed", &body)
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		req.Header.Set("X-Koito-Spotify-Preview", "1")
+		if site != "" {
+			req.Header.Set("Sec-Fetch-Site", site)
+		}
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: "koito_session", Value: cookie})
+		}
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.Equal(t, expected, resp.StatusCode, "%s", raw)
+		return raw
+	}
+	send("", "", 401, file)
+	send(session, "cross-site", 403, file)
+	bad := send(session, "same-origin", 400, file, `[{"ts":null}`)
+	require.NotContains(t, string(bad), "private-filename.json")
+	raw := send(session, "same-origin", 200, file, file)
+	for _, value := range []string{"fixture-device", "fixture-address", "Private fixture title", "private-filename.json"} {
+		require.NotContains(t, string(raw), value)
+	}
+	type message struct {
+		Progress *spotifyhistory.Progress
+		Report   *spotifyhistory.Report
+	}
+	reader := json.NewDecoder(bytes.NewReader(raw))
+	var m message
+	require.NoError(t, reader.Decode(&m))
+	require.Equal(t, &spotifyhistory.Progress{Eligible: 2}, m.Progress)
+	m = message{}
+	require.NoError(t, reader.Decode(&m))
+	require.Equal(t, &spotifyhistory.Progress{Analyzed: 2, Eligible: 2}, m.Progress)
+	m = message{}
+	require.NoError(t, reader.Decode(&m))
+	require.NotNil(t, m.Report)
+	require.EqualValues(t, 2, m.Report.Eligible)
+	require.EqualValues(t, 1, m.Report.Repeated)
+	require.EqualValues(t, 1, m.Report.Review)
+	require.Zero(t, m.Report.New)
+	require.ErrorIs(t, reader.Decode(&m), io.EOF)
+	for _, table := range []string{"listens", "tracks", "releases", "artists"} {
+		n, err := store.Count("SELECT count(*) FROM " + table)
+		require.NoError(t, err)
+		require.Zero(t, n)
+	}
+}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/gabehf/koito/internal/models"
 	"github.com/gabehf/koito/internal/portable"
+	"github.com/gabehf/koito/internal/spotifyhistory"
 	"github.com/google/uuid"
 )
 
@@ -119,7 +120,12 @@ type PortableHistoryStore interface {
 	RestorePortableHistory(context.Context, int32, io.Reader, portable.RestoreOptions) (portable.Result, error)
 }
 
+type SpotifyHistoryPreviewStore interface {
+	PreviewSpotifyHistory(context.Context, int32, spotifyhistory.Policy, spotifyhistory.Files, func(spotifyhistory.Progress) error) (spotifyhistory.Report, error)
+}
+
 type DB interface {
+	SpotifyHistoryPreviewStore
 	PortableHistoryStore
 	ListeningSourcesStore
 	WrappedStore
