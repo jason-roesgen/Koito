@@ -47,18 +47,19 @@ type Catalog struct {
 }
 
 type Event struct {
-	Kind        string  `json:"kind"`
-	Origin      string  `json:"origin"`
-	ID          int64   `json:"id,string"`
-	Track       int64   `json:"track,string"`
-	Second      *int64  `json:"listened_at_unix_second"`
-	Client      string  `json:"client"`
-	Source      string  `json:"source"`
-	Provenance  string  `json:"provenance"`
-	Ingestion   string  `json:"ingestion"`
-	Namespace   string  `json:"replay_namespace"`
-	ExternalKey *string `json:"external_key"`
-	MeasuredMS  *int64  `json:"measured_ms"`
+	Kind              string  `json:"kind"`
+	Origin            string  `json:"origin"`
+	ID                int64   `json:"id,string"`
+	Track             int64   `json:"track,string"`
+	Second            *int64  `json:"listened_at_unix_second"`
+	Client            string  `json:"client"`
+	Source            string  `json:"source"`
+	Provenance        string  `json:"provenance"`
+	Ingestion         string  `json:"ingestion"`
+	Namespace         string  `json:"replay_namespace"`
+	ExternalKey       *string `json:"external_key"`
+	MeasuredMS        *int64  `json:"measured_ms"`
+	RecordingEvidence *string `json:"recording_evidence,omitempty"`
 }
 
 type Result struct {
@@ -183,7 +184,7 @@ func Read(r io.Reader, catalog func(Catalog, []byte) error, event func(Event, []
 		case "event":
 			lastKind = 4
 			var item Event
-			if decode(raw, &item) != nil || item.ID <= 0 || item.Track <= 0 || item.Second == nil || !ValidOrigin(item.Origin) {
+			if decode(raw, &item) != nil || item.ID <= 0 || item.Track <= 0 || item.Second == nil || !ValidOrigin(item.Origin) || item.RecordingEvidence != nil && !ValidOrigin(*item.RecordingEvidence) {
 				return bad
 			}
 			if err := event(item, raw); err != nil {

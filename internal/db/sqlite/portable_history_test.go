@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gabehf/koito/internal/db"
 	"github.com/gabehf/koito/internal/portable"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/require"
@@ -207,8 +208,10 @@ func TestPortableHistoryConcurrentSnapshot(t *testing.T) {
 	catalog, events := portableEvents(t, writer.out.Bytes())
 	require.Len(t, events, 1550)
 	require.EqualValues(t, 180, catalog[1].Duration)
-	for i, e := range events {
-		require.EqualValues(t, i+1, e.ID)
+	origins := make(map[string]bool)
+	for _, e := range events {
+		require.False(t, origins[e.Origin])
+		origins[e.Origin] = true
 		require.Equal(t, "unknown", e.Source)
 		require.EqualValues(t, 100, *e.Second)
 	}
@@ -233,6 +236,90 @@ func TestPortableHistoryMigrationAndForwardRecovery(t *testing.T) {
 	require.Equal(t, "original", events[0].Client)
 	require.Error(t, goose.DownTo(raw, ".", 8))
 	require.Equal(t, first, portableDump(t, store, 1))
+	verifyEventIntegrity(t, raw)
+}
+
+func TestPortableHistoryDivergentClones(t *testing.T) {
+	base := portableFixture(t)
+	require.NoError(t, base.Exec(`INSERT INTO releases(id) VALUES(1);
+  INSERT INTO tracks(id,release_id,duration) VALUES(1,1,180),(2,1,200);
+  INSERT INTO track_aliases VALUES(1,'First track','test',1),(2,'Second track','test',1);
+  INSERT INTO listens(track_id,user_id,listened_at) VALUES(1,1,10)`))
+	clone := func() *Sqlite {
+		file := filepath.Join(t.TempDir(), "copy.sqlite")
+		require.NoError(t, base.Exec("VACUUM INTO ?", file))
+		return &Sqlite{db: eventDatabase(t, file)}
+	}
+	a, b := clone(), clone()
+	ctx := t.Context()
+	for i, store := range []*Sqlite{a, b} {
+		require.NoError(t, store.SaveListen(ctx, db.SaveListenOpts{TrackID: int32(i + 1), UserID: 1, Time: time.Unix(20, 0)}))
+	}
+	data := portableDump(t, a, 1)
+	_, left := portableEvents(t, data)
+	_, right := portableEvents(t, portableDump(t, b, 1))
+	require.Equal(t, left[0], right[0])
+	require.NotEqual(t, left[1].Origin, right[1].Origin)
+	result, err := b.RestorePortableHistory(ctx, 1, bytes.NewReader(data), false)
+	require.NoError(t, err)
+	require.Equal(t, portable.Result{Inserted: 1, Replays: 1}, result)
+	// Retry a live legacy submission after restore using its original track.
+	require.NoError(t, b.SaveListen(ctx, db.SaveListenOpts{TrackID: 1, UserID: 1, Time: time.Unix(20, 0)}))
+	require.NoError(t, b.SaveListen(ctx, db.SaveListenOpts{TrackID: 1, UserID: 1, Time: time.Unix(21, 0)}))
+	exported := portableDump(t, b, 1)
+	_, all := portableEvents(t, exported)
+	require.Len(t, all, 4)
+	require.Equal(t, left[1], all[1])
+	require.Equal(t, right[1], all[2])
+	c := portableFixture(t)
+	result, err = c.RestorePortableHistory(ctx, 1, bytes.NewReader(exported), false)
+	require.NoError(t, err)
+	require.EqualValues(t, 4, result.Inserted)
+	_, roundTrip := portableEvents(t, portableDump(t, c, 1))
+	require.Len(t, roundTrip, 4)
+	for i := range all {
+		all[i].Track = roundTrip[i].Track
+	}
+	require.Equal(t, all, roundTrip)
+	verifyEventIntegrity(t, c.db)
+}
+
+func TestPortableHistoryLegacyIdentityCollisionMigration(t *testing.T) {
+	raw := eventDatabase(t, filepath.Join(t.TempDir(), "schema-009.sqlite"))
+	require.NoError(t, goose.UpTo(raw, ".", 9))
+	_, err := raw.Exec(`INSERT INTO users(id,username,password) VALUES(1,'fixture','fixture');
+  INSERT INTO releases(id) VALUES(1); INSERT INTO tracks(id,release_id) VALUES(1,1);
+  INSERT INTO listens(event_id,track_id,user_id,listened_at) VALUES(2,1,1,20);
+  INSERT INTO listens(event_id,track_id,user_id,listened_at,portable_origin,portable_event)
+  SELECT 3,1,1,30,origin,2 FROM portable_instance;`)
+	require.NoError(t, err)
+	require.NoError(t, goose.Up(raw, "."))
+	s := &Sqlite{db: raw}
+	catalog, events := portableEvents(t, portableDump(t, s, 1))
+	require.Len(t, events, 2)
+	require.NotEqual(t, events[0].Origin, events[1].Origin)
+	// Recreate a schema-009 portable record without immutable evidence.
+	legacy := events[1]
+	legacy.RecordingEvidence = nil
+	var file bytes.Buffer
+	writer, err := portable.NewEncoder(&file)
+	require.NoError(t, err)
+	for _, entry := range catalog {
+		require.NoError(t, writer.Write(entry))
+	}
+	require.NoError(t, writer.Write(legacy))
+	require.NoError(t, writer.Close())
+	_, err = s.RestorePortableHistory(t.Context(), 1, bytes.NewReader(file.Bytes()), false)
+	require.ErrorIs(t, err, portable.ErrConflict)
+	dest := portableFixture(t)
+	result, err := dest.RestorePortableHistory(t.Context(), 1, bytes.NewReader(file.Bytes()), false)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.Inserted)
+	_, err = dest.RestorePortableHistory(t.Context(), 1, bytes.NewReader(file.Bytes()), false)
+	require.ErrorIs(t, err, portable.ErrConflict)
+	require.Error(t, s.Exec("UPDATE listens SET portable_event=10 WHERE event_id=2"))
+	require.Error(t, s.Exec(`INSERT INTO listens(track_id,user_id,listened_at,portable_origin,portable_event)
+    SELECT 1,1,99,portable_origin,portable_event FROM listens WHERE event_id=3`))
 	verifyEventIntegrity(t, raw)
 }
 

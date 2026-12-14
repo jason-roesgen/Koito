@@ -70,10 +70,6 @@ func (s *Sqlite) ExportPortableHistory(ctx context.Context, owner int32, out io.
 		return err
 	}
 	defer tx.Rollback()
-	var origin string
-	if err = tx.QueryRowContext(ctx, "SELECT origin FROM portable_instance WHERE singleton=1").Scan(&origin); err != nil {
-		return err
-	}
 	writer, err := portable.NewEncoder(out)
 	if err != nil {
 		return err
@@ -85,16 +81,19 @@ func (s *Sqlite) ExportPortableHistory(ctx context.Context, owner int32, out io.
 			return err
 		}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT coalesce(portable_origin,?),coalesce(portable_event,event_id),track_id,listened_at,client,source,provenance,ingestion,replay_namespace,external_key,measured_ms
-	  FROM listens WHERE user_id=? ORDER BY listened_at,track_id,event_id`, origin, owner)
+	rows, err := tx.QueryContext(ctx, `SELECT portable_origin,portable_event,track_id,listened_at,client,source,provenance,ingestion,replay_namespace,external_key,measured_ms,portable_recording_evidence
+	  FROM listens WHERE user_id=? ORDER BY listened_at,track_id,event_id`, owner)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		item := portable.Event{Kind: "event"}
-		if err = rows.Scan(&item.Origin, &item.ID, &item.Track, &item.Second, &item.Client, &item.Source, &item.Provenance, &item.Ingestion, &item.Namespace, &item.ExternalKey, &item.MeasuredMS); err != nil {
+		if err = rows.Scan(&item.Origin, &item.ID, &item.Track, &item.Second, &item.Client, &item.Source, &item.Provenance, &item.Ingestion, &item.Namespace, &item.ExternalKey, &item.MeasuredMS, &item.RecordingEvidence); err != nil {
 			return err
+		}
+		if item.RecordingEvidence == nil || !portable.ValidOrigin(item.Origin) || !portable.ValidOrigin(*item.RecordingEvidence) || item.ID <= 0 {
+			return fmt.Errorf("invalid stored portable event identity")
 		}
 		if err = writer.Write(item); err != nil {
 			return err

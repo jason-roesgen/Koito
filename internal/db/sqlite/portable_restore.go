@@ -51,10 +51,6 @@ func (s *Sqlite) RestorePortableHistory(ctx context.Context, owner int32, input 
 	if _, err = tx.ExecContext(ctx, "UPDATE portable_instance SET origin=origin WHERE singleton=1"); err != nil {
 		return result, err
 	}
-	var origin string
-	if err = tx.QueryRowContext(ctx, "SELECT origin FROM portable_instance WHERE singleton=1").Scan(&origin); err != nil {
-		return result, err
-	}
 	var exists bool
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=?)", owner).Scan(&exists); err != nil {
 		return result, err
@@ -78,7 +74,7 @@ func (s *Sqlite) RestorePortableHistory(ctx context.Context, owner int32, input 
 			break
 		}
 		var replay bool
-		replay, err = restorePortableEvent(ctx, tx, owner, origin, event)
+		replay, err = restorePortableEvent(ctx, tx, owner, event)
 		if err != nil {
 			err = fmt.Errorf("event %d: %w", seq, err)
 			break
@@ -203,20 +199,17 @@ func validPortableEvent(e portable.Event) error {
 	return nil
 }
 
-func restorePortableEvent(ctx context.Context, tx *sql.Tx, owner int32, origin string, e portable.Event) (bool, error) {
+func restorePortableEvent(ctx context.Context, tx *sql.Tx, owner int32, e portable.Event) (bool, error) {
 	// Source/provenance and track assignment are mutable. A recognized replay
 	// keeps the destination's current classification and corrected catalog link.
 	const facts = `SELECT listened_at=? AND client=? AND ingestion=? AND measured_ms IS ?
-		AND replay_namespace=? AND external_key IS ? FROM listens WHERE user_id=? AND `
-	args := []any{e.Second, e.Client, e.Ingestion, e.MeasuredMS, e.Namespace, e.ExternalKey, owner}
-	var same bool
+		AND replay_namespace=? AND external_key IS ? AND portable_recording_evidence=? FROM listens WHERE user_id=? AND `
+	args := []any{e.Second, e.Client, e.Ingestion, e.MeasuredMS, e.Namespace, e.ExternalKey, e.RecordingEvidence, owner}
+	var same sql.NullBool
 	err := tx.QueryRowContext(ctx, facts+"portable_origin=? AND portable_event=?", append(args, e.Origin, e.ID)...).Scan(&same)
-	if errors.Is(err, sql.ErrNoRows) && e.Origin == origin {
-		err = tx.QueryRowContext(ctx, facts+"event_id=? AND portable_origin IS NULL", append(args, e.ID)...).Scan(&same)
-	}
 	if err == nil {
-		if !same {
-			return false, fmt.Errorf("%w: portable identity has different immutable data", portable.ErrConflict)
+		if !same.Valid || !same.Bool {
+			return false, fmt.Errorf("%w: portable identity has missing or different immutable evidence", portable.ErrConflict)
 		}
 		return true, nil
 	}
@@ -240,8 +233,8 @@ func restorePortableEvent(ctx context.Context, tx *sql.Tx, owner int32, origin s
 	}
 	// Do not use legacy keyless deduplication for independent portable identities.
 	_, err = tx.ExecContext(ctx, `INSERT INTO listens(track_id,listened_at,user_id,client,source,provenance,ingestion,measured_ms,
-		replay_namespace,external_key,portable_origin,portable_event) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-		track, e.Second, owner, e.Client, e.Source, e.Provenance, e.Ingestion, e.MeasuredMS, e.Namespace, e.ExternalKey, e.Origin, e.ID)
+		replay_namespace,external_key,portable_origin,portable_event,portable_recording_evidence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		track, e.Second, owner, e.Client, e.Source, e.Provenance, e.Ingestion, e.MeasuredMS, e.Namespace, e.ExternalKey, e.Origin, e.ID, e.RecordingEvidence)
 	return false, err
 }
 
