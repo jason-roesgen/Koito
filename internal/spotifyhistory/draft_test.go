@@ -31,6 +31,13 @@ func TestSpotifyDraftScopeExactBytesAndCleanup(t *testing.T) {
 	duplicate, err := drafts.Upload(t.Context(), 1, id, strings.NewReader(input))
 	require.NoError(t, err)
 	require.True(t, duplicate.Repeated)
+	drafts.draft.inputBytes = DraftMaxInputBytes
+	drafts.draft.spoolBytes = DraftMaxSpoolBytes
+	retry, err := drafts.Upload(t.Context(), 1, id, strings.NewReader(input))
+	require.NoError(t, err)
+	require.True(t, retry.Repeated)
+	_, err = drafts.Upload(t.Context(), 1, id, strings.NewReader(input+" "))
+	require.ErrorIs(t, err, ErrLimit)
 
 	_, err = drafts.Upload(t.Context(), 1, id, strings.NewReader(input+"x"))
 	require.ErrorIs(t, err, ErrMalformed)
@@ -75,4 +82,24 @@ func TestSpotifyDraftRawLimit(t *testing.T) {
 	_, err = drafts.Upload(t.Context(), 1, id, strings.NewReader(input))
 	require.ErrorIs(t, err, ErrLimit)
 	require.Empty(t, drafts.draft.files)
+}
+
+func TestSpotifyDraftExpiryClosesSpool(t *testing.T) {
+	var drafts Drafts
+	id, err := drafts.Start(1, "00000000000000000000000000000001", Policy{Mode: "completed"})
+	require.NoError(t, err)
+	_, err = drafts.Upload(t.Context(), 1, id, strings.NewReader("[]"))
+	require.NoError(t, err)
+	drafts.mu.Lock()
+	file := drafts.draft.files[0].spool
+	drafts.draft.expires = time.Now().Add(-time.Second)
+	drafts.draft.timer.Reset(time.Millisecond)
+	drafts.mu.Unlock()
+	require.Eventually(t, func() bool {
+		drafts.mu.Lock()
+		defer drafts.mu.Unlock()
+		return drafts.draft == nil
+	}, time.Second, time.Millisecond)
+	_, err = file.Stat()
+	require.Error(t, err)
 }

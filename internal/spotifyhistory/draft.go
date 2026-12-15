@@ -137,10 +137,7 @@ func (m *Drafts) Upload(ctx context.Context, owner int32, id string, input io.Re
 	err := m.withDraft(owner, id, func(d *draft) error {
 		ctx, cancel := context.WithDeadline(ctx, d.expires)
 		defer cancel()
-		limit := min(int64(DraftMaxFileBytes), DraftMaxInputBytes-d.inputBytes)
-		if limit <= 0 {
-			return ErrLimit
-		}
+		limit := int64(DraftMaxFileBytes)
 		raw := &io.LimitedReader{R: input, N: limit + 1}
 		hash := sha256.New()
 		file, err := os.CreateTemp("", "koito-spotify-draft-*")
@@ -186,7 +183,8 @@ func (m *Drafts) Upload(ctx context.Context, owner int32, id string, input io.Re
 				return nil
 			}
 		}
-		if len(d.files) >= DraftMaxFiles || d.records+receipt.Records > DraftMaxRecords {
+		if len(d.files) >= DraftMaxFiles || d.records+receipt.Records > DraftMaxRecords ||
+			d.inputBytes+receipt.Bytes > DraftMaxInputBytes || spool.overflow {
 			return ErrLimit
 		}
 		if err := buffer.Flush(); err != nil {
@@ -206,11 +204,15 @@ type spoolWriter struct {
 	writer    io.Writer
 	remaining int64
 	written   int64
+	overflow  bool
 }
 
 func (w *spoolWriter) Write(p []byte) (int, error) {
-	if int64(len(p)) > w.remaining {
-		return 0, ErrLimit
+	if w.overflow || int64(len(p)) > w.remaining {
+		// Continue hashing a bounded input so exact retries can still be
+		// recognized at quota. A new file with discarded bytes is rejected.
+		w.overflow = true
+		return len(p), nil
 	}
 	n, err := w.writer.Write(p)
 	w.remaining -= int64(n)
@@ -219,13 +221,24 @@ func (w *spoolWriter) Write(p []byte) (int, error) {
 }
 
 func (m *Drafts) Analyze(ctx context.Context, owner int32, id string, analyze func(context.Context, string, Policy, Observations) error) error {
+	return m.Review(ctx, owner, id, func(ctx context.Context, account string, policy Policy, _ []FileReceipt, records Observations) error {
+		return analyze(ctx, account, policy, records)
+	})
+}
+
+func (m *Drafts) Review(ctx context.Context, owner int32, id string,
+	analyze func(context.Context, string, Policy, []FileReceipt, Observations) error) error {
 	return m.withDraft(owner, id, func(d *draft) error {
 		if len(d.files) == 0 {
 			return ErrFormat
 		}
 		ctx, cancel := context.WithDeadline(ctx, d.expires)
 		defer cancel()
-		return analyze(ctx, d.account, d.policy, func(visit func(ObservationFile) error) error {
+		receipts := make([]FileReceipt, len(d.files))
+		for i, file := range d.files {
+			receipts[i] = file.receipt
+		}
+		return analyze(ctx, d.account, d.policy, receipts, func(visit func(ObservationFile) error) error {
 			for _, file := range d.files {
 				if err := visit(func(consume func(Event) error) error {
 					if _, err := file.spool.Seek(0, io.SeekStart); err != nil {

@@ -126,6 +126,15 @@ type SpotifyHistoryPreviewStore interface {
 	PreviewSpotifyHistory(context.Context, int32, string, spotifyhistory.Policy, spotifyhistory.Files, func(spotifyhistory.Progress) error) (spotifyhistory.Report, error)
 	PreviewSpotifyObservations(context.Context, int32, string, spotifyhistory.Policy, spotifyhistory.Observations, spotifyhistory.PreviewLimits, func(spotifyhistory.Progress) error) (spotifyhistory.Report, error)
 	HasSpotifyAccount(context.Context, int32, string) (bool, error)
+	PrepareSpotifyPlan(context.Context, int32, string, spotifyhistory.Policy, []spotifyhistory.FileReceipt, spotifyhistory.Observations, func(spotifyhistory.Progress) error) (spotifyhistory.Plan, error)
+	ListSpotifyPlans(context.Context, int32) ([]string, error)
+	GetSpotifyPlan(context.Context, int32, string) (spotifyhistory.Plan, error)
+	ListSpotifyPlanGroups(context.Context, int32, string, int64) (spotifyhistory.PlanPage, error)
+	ListSpotifyPlanFiles(context.Context, int32, string) ([]spotifyhistory.FileReceipt, error)
+	DecideSpotifyPlanGroup(context.Context, int32, string, int64, spotifyhistory.Decision) (spotifyhistory.Plan, error)
+	ChallengeSpotifyPlan(context.Context, int32, string, int64) (spotifyhistory.Confirmation, error)
+	ConfirmSpotifyPlan(context.Context, int32, string, spotifyhistory.Confirmation) (spotifyhistory.Plan, error)
+	DeleteSpotifyPlan(context.Context, int32, string) error
 }
 
 type DB interface {

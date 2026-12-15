@@ -149,6 +149,8 @@ func writeSpotifyAnalysis(ctx context.Context, w http.ResponseWriter, oversized 
 		status, message = http.StatusTooManyRequests, err.Error()
 	case errors.Is(err, spotifyhistory.ErrDraftUnavailable):
 		status, message = http.StatusNotFound, err.Error()
+	case errors.Is(err, spotifyhistory.ErrPlanStale), errors.Is(err, spotifyhistory.ErrPlanConflict):
+		status, message = http.StatusConflict, err.Error()
 	case errors.Is(err, spotifyhistory.ErrAccount):
 		status, message = http.StatusBadRequest, err.Error()
 	case errors.Is(err, spotifyhistory.ErrMalformed), errors.Is(err, spotifyhistory.ErrFormat):

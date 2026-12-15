@@ -3,6 +3,7 @@ package engine_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -130,7 +131,11 @@ func TestSpotifyStagedPreviewHTTP(t *testing.T) {
 	require.NoError(t, err)
 	request := func(method, path, contentType, body, cookie, site string, status int) []byte {
 		t.Helper()
-		req, err := http.NewRequestWithContext(t.Context(), method, host()+"/apis/spotify-history/drafts"+path, strings.NewReader(body))
+		prefix := "/apis/spotify-history/drafts"
+		if strings.HasPrefix(path, "/plans") {
+			prefix = "/apis/spotify-history"
+		}
+		req, err := http.NewRequestWithContext(t.Context(), method, host()+prefix+path, strings.NewReader(body))
 		require.NoError(t, err)
 		req.Header.Set("X-Koito-Spotify-Preview", "1")
 		if contentType != "" {
@@ -185,6 +190,30 @@ func TestSpotifyStagedPreviewHTTP(t *testing.T) {
 	stream := request("POST", path+"/preview", "", "", session, "same-origin", 200)
 	require.Contains(t, string(stream), `"measured_ms":1234`)
 	require.Contains(t, string(stream), `"files":1`)
+	stream = request("POST", path+"/plan", "", "", session, "same-origin", 200)
+	lines := bytes.Split(bytes.TrimSpace(stream), []byte("\n"))
+	var terminal struct{ Report spotifyhistory.Report }
+	require.NoError(t, json.Unmarshal(lines[len(lines)-1], &terminal))
+	require.NotEmpty(t, terminal.Report.PlanID)
+	planURL := "/plans/" + terminal.Report.PlanID
+	request("GET", planURL, "", "", "", "", 401)
+	var page spotifyhistory.PlanPage
+	require.NoError(t, json.Unmarshal(request("GET", planURL+"/groups", "", "", session, "same-origin", 200), &page))
+	require.Len(t, page.Groups, 1)
+	groupURL := fmt.Sprintf("%s/groups/%d", planURL, page.Groups[0].ID)
+	request("POST", planURL+"/challenge", "application/json", `{"revision":1}`, session, "same-origin", 409)
+	request("POST", groupURL, "application/json", `{"revision":1,"action":"exclude"}`, session, "cross-site", 403)
+	request("POST", groupURL, "application/json", `{"revision":1,"action":"exclude"}`, session, "same-origin", 200)
+	var confirmation spotifyhistory.Confirmation
+	require.NoError(t, json.Unmarshal(request("POST", planURL+"/challenge", "application/json", `{"revision":2}`, session, "same-origin", 200), &confirmation))
+	payload, err := json.Marshal(confirmation)
+	require.NoError(t, err)
+	var approved spotifyhistory.Plan
+	require.NoError(t, json.Unmarshal(request("POST", planURL+"/confirm", "application/json", string(payload), session, "same-origin", 200), &approved))
+	require.True(t, approved.Approved)
+	require.EqualValues(t, 1, approved.Excluded)
+	request("POST", planURL+"/confirm", "application/json", string(payload), session, "same-origin", 409)
+
 	request("DELETE", path, "", "", session, "same-origin", 204)
 	request("POST", path+"/preview", "", "", session, "same-origin", 404)
 	for _, table := range []string{"tracks", "artists", "releases", "listens"} {

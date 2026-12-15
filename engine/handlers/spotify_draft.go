@@ -20,22 +20,9 @@ func SpotifyPreviewRoutes(r chi.Router, store db.SpotifyHistoryPreviewStore) {
 	slot := make(chan struct{}, 1)
 	var drafts spotifyhistory.Drafts
 	r.Post("/preview", spotifyHistoryPreviewHandler(store, slot))
+	r.Route("/plans", func(r chi.Router) { spotifyPlanRoutes(r, store) })
 	r.Route("/drafts", func(r chi.Router) {
-		r.Use(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Cache-Control", "private, no-store")
-				w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-				if middleware.GetUserFromContext(r.Context()) == nil {
-					utils.WriteError(w, "session required", http.StatusUnauthorized)
-					return
-				}
-				if r.Header.Get("X-Koito-Spotify-Preview") != "1" {
-					utils.WriteError(w, "preview header required", http.StatusBadRequest)
-					return
-				}
-				next.ServeHTTP(w, r)
-			})
-		})
+		r.Use(spotifyDraftAuthorization)
 		r.Post("/", func(w http.ResponseWriter, r *http.Request) {
 			var request struct {
 				Account string                `json:"account"`
@@ -88,30 +75,8 @@ func SpotifyPreviewRoutes(r chi.Router, store db.SpotifyHistoryPreviewStore) {
 			}
 			utils.WriteJSON(w, http.StatusOK, receipt)
 		})
-		r.Post("/{id}/preview", func(w http.ResponseWriter, r *http.Request) {
-			select {
-			case slot <- struct{}{}:
-				defer func() { <-slot }()
-			default:
-				writeSpotifyDraftError(w, spotifyhistory.ErrDraftBusy)
-				return
-			}
-			ctx, cancel, ok := spotifyDraftDeadline(w, r, 12*time.Minute)
-			if !ok {
-				return
-			}
-			defer cancel()
-			owner := middleware.GetUserFromContext(ctx).ID
-			writeSpotifyAnalysis(ctx, w, func() bool { return false }, func(progress func(spotifyhistory.Progress) error) (report spotifyhistory.Report, err error) {
-				err = drafts.Analyze(ctx, owner, chi.URLParam(r, "id"), func(ctx context.Context, account string, policy spotifyhistory.Policy, records spotifyhistory.Observations) error {
-					var analyzeErr error
-					report, analyzeErr = store.PreviewSpotifyObservations(ctx, owner, account, policy, records,
-						spotifyhistory.PreviewLimits{Files: spotifyhistory.DraftMaxFiles, Records: spotifyhistory.DraftMaxRecords}, progress)
-					return analyzeErr
-				})
-				return report, err
-			})
-		})
+		r.Post("/{id}/preview", spotifyDraftAnalyze(store, &drafts, slot, false))
+		r.Post("/{id}/plan", spotifyDraftAnalyze(store, &drafts, slot, true))
 		r.Delete("/{id}", func(w http.ResponseWriter, r *http.Request) {
 			err := drafts.Delete(middleware.GetUserFromContext(r.Context()).ID, chi.URLParam(r, "id"))
 			if err != nil {
@@ -121,6 +86,56 @@ func SpotifyPreviewRoutes(r chi.Router, store db.SpotifyHistoryPreviewStore) {
 			w.WriteHeader(http.StatusNoContent)
 		})
 	})
+}
+
+func spotifyDraftAnalyze(store db.SpotifyHistoryPreviewStore, drafts *spotifyhistory.Drafts, slot chan struct{}, preparePlan bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case slot <- struct{}{}:
+			defer func() { <-slot }()
+		default:
+			writeSpotifyDraftError(w, spotifyhistory.ErrDraftBusy)
+			return
+		}
+		ctx, cancel, ok := spotifyDraftDeadline(w, r, 12*time.Minute)
+		if !ok {
+			return
+		}
+		defer cancel()
+		owner := middleware.GetUserFromContext(ctx).ID
+		writeSpotifyAnalysis(ctx, w, func() bool { return false }, func(progress func(spotifyhistory.Progress) error) (report spotifyhistory.Report, err error) {
+			err = drafts.Review(ctx, owner, chi.URLParam(r, "id"), func(ctx context.Context, account string, policy spotifyhistory.Policy, receipts []spotifyhistory.FileReceipt, records spotifyhistory.Observations) error {
+				if preparePlan {
+					plan, err := store.PrepareSpotifyPlan(ctx, owner, account, policy, receipts, records, progress)
+					report = plan.Report
+					report.PlanID = plan.ID
+					return err
+				}
+				var analyzeErr error
+				report, analyzeErr = store.PreviewSpotifyObservations(ctx, owner, account, policy, records,
+					spotifyhistory.PreviewLimits{Files: spotifyhistory.DraftMaxFiles, Records: spotifyhistory.DraftMaxRecords}, progress)
+				return analyzeErr
+			})
+			return report, err
+		})
+	}
+}
+
+func spotifyDraftAuthorization(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		if middleware.GetUserFromContext(r.Context()) == nil {
+			utils.WriteError(w, "session required", http.StatusUnauthorized)
+			return
+		}
+		if r.Header.Get("X-Koito-Spotify-Preview") != "1" {
+			utils.WriteError(w, "preview header required", http.StatusBadRequest)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+
 }
 
 func spotifyDraftDeadline(w http.ResponseWriter, r *http.Request, timeout time.Duration) (context.Context, context.CancelFunc, bool) {

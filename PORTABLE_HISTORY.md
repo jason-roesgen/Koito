@@ -47,7 +47,7 @@ Preview and restore both hold SQLite’s writer while checking destination confl
 
 For a large restore, take a consistent backup, choose a window when scrobbles can be paused at the sender, and record the cutoff and counts. Preview, restore, and verify the result before resuming submission. Reconcile any scrobbles that failed during the interruption. Verify this procedure on isolated hardware first.
 
-Migrations 009 through 011 are forward-only. Migration 012 adds local Spotify scope labels. Portable files retain scoped replay keys but omit account labels and scopes with no events. To roll back, restore the verified compatible backup into a separate location and retain the upgraded database for reconciliation.
+Migrations 009 through 011 are forward-only. Migration 012 adds local Spotify scope labels. Portable files retain scoped replay keys but omit account labels and scopes with no events. Migration 013 adds Spotify plan, decision and occurrence-ledger state. Even confirmed plans require a full SQLite backup, because portable v3 carries committed listens rather than pending work. To roll back, restore the verified compatible backup into a separate location and retain the upgraded database for reconciliation.
 
 ## Local verification
 

@@ -42,7 +42,12 @@ func New() (*Sqlite, error) {
 		return nil, fmt.Errorf("sqlite.New: goose: %w", err)
 	}
 
-	return &Sqlite{db: db}, nil
+	store := &Sqlite{db: db}
+	if err := store.pruneSpotifyPlans(context.Background(), time.Now().Unix()); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("sqlite.New: expire Spotify import plans: %w", err)
+	}
+	return store, nil
 }
 
 // NewInMemory opens an isolated in-memory SQLite database and runs migrations.

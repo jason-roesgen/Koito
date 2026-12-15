@@ -44,6 +44,7 @@ type RecordingCounts struct {
 }
 
 type Report struct {
+	PlanID            string           `json:"plan_id,omitempty"`
 	Files             int64            `json:"files"`
 	Detected          int64            `json:"detected"`
 	Earliest          *time.Time       `json:"earliest"`
