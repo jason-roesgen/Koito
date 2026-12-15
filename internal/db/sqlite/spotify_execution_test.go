@@ -227,7 +227,9 @@ func TestSpotifyExecutionStalePartialRequiresReplacement(t *testing.T) {
 	require.NoError(t, err)
 	_, err = s.commitSpotifyBatch(ctx, plan.ID, lease)
 	require.NoError(t, err)
-	require.NoError(t, s.Exec("INSERT INTO listens(track_id,user_id,listened_at,ingestion) VALUES(1,1,?,'listenbrainz')", offlineFirst/1000))
+	var pendingOffline int64
+	require.NoError(t, s.db.QueryRow("SELECT offline_second FROM spotify_plan_occurrences WHERE execution_outcome='pending'").Scan(&pendingOffline))
+	require.NoError(t, s.Exec("INSERT INTO listens(track_id,user_id,listened_at,ingestion) VALUES(1,1,?,'listenbrainz')", pendingOffline))
 	s.RunSpotifyExecution(ctx, plan.ID, lease)
 	status, err := s.GetSpotifyExecution(ctx, 1, plan.ID)
 	require.NoError(t, err)
