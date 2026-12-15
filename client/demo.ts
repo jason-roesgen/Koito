@@ -6,8 +6,8 @@ import { wrappedDemoCharts } from "./wrappedDemoCharts";
 import { demoAchievementPeriod, demoAchievements } from "./wrappedDemoAchievements";
 import { syntheticWrappedArchive } from "./wrappedDemoArchive";
 import { spotifyDemoAccounts } from "./api/spotifyPreview";
-import { demoSpotifyHistory } from "./spotifyHistoryDemo";
-import type { SpotifyPolicy } from "./api/spotifyPreview";
+import { demoSpotifyHistory, syntheticSpotifyPlans } from "./spotifyHistoryDemo";
+import type { SpotifyPlanGroup, SpotifyPolicy } from "./api/spotifyPreview";
 import { syntheticListeningSources } from "./listeningSourcesDemo";
 import { demoHallOfFame } from "./app/utils/hallOfFame";
 import type { Plugin } from "vite";
@@ -471,6 +471,7 @@ export function demoDataPlugin(): Plugin {
   }
   const archiveDemo = syntheticWrappedArchive(wrapped);
   const sourcesDemo = syntheticListeningSources();
+  const spotifyPlansDemo = syntheticSpotifyPlans();
   return {
     name: "koito-synthetic-history", apply: "serve",
     configureServer(server) {
@@ -480,20 +481,42 @@ export function demoDataPlugin(): Plugin {
         if (url.pathname === "/apis/spotify-history/accounts") {
           return req.method === "GET" ? send(spotifyDemoAccounts) : send({ error: "Synthetic demo is read-only." }, 403);
         }
+        if (/^\/apis\/spotify-history\/plans(?:\/|$)/.test(url.pathname)) {
+          if (req.headers["x-koito-spotify-preview"] !== "1") return send({ error: "Preview header required." }, 400);
+          void (async () => {
+            try {
+              let data = "";
+              if (req.method === "POST") {
+                for await (const chunk of req) {
+                  data += String(chunk);
+                  if (data.length > 4096) return send({ error: "Invalid fictional review request." }, 400);
+                }
+              }
+              const result = spotifyPlansDemo.route(url.pathname.slice("/apis/spotify-history/plans".length), req.method,
+                data ? JSON.parse(data) : undefined);
+              send(result.value, result.status);
+            } catch {
+              send({ error: "Invalid fictional review request." }, 400);
+            }
+          })();
+          return;
+        }
         if (url.pathname === "/apis/spotify-history/preview") {
           const account = spotifyDemoAccounts.find(item => item.id === url.searchParams.get("account"));
           const policy = url.searchParams.get("policy") as SpotifyPolicy;
           const minimum = Number(url.searchParams.get("minimum_ms") ?? 0);
-          const report = demoSpotifyHistory(policy, minimum, url.searchParams.getAll("demo_file"), account?.id === spotifyDemoAccounts[0].id);
+          const groups: SpotifyPlanGroup[] = [];
+          const report = demoSpotifyHistory(policy, minimum, url.searchParams.getAll("demo_file"), account?.id === spotifyDemoAccounts[0].id, groups);
           if (req.method !== "POST" || req.headers["x-koito-spotify-preview"] !== "1" || !report || !account) {
             return send({ error: "Select fictional history files and a valid policy." }, 400);
           }
           res.setHeader("Content-Type", "application/x-ndjson");
           res.setHeader("Cache-Control", "no-store");
           res.write(JSON.stringify({ progress: { analyzed: 0, eligible: report.eligible } }) + "\n");
-          const pending = setTimeout(() => res.end(
-            JSON.stringify({ progress: { analyzed: report.eligible, eligible: report.eligible } }) + "\n" + JSON.stringify({ report }) + "\n",
-          ), 850);
+          const pending = setTimeout(() => {
+            report.plan_id = spotifyPlansDemo.create(account.id, policy, minimum, { ...report }, groups);
+            res.end(JSON.stringify({ progress: { analyzed: report.eligible, eligible: report.eligible } }) + "\n" + JSON.stringify({ report }) + "\n");
+          }, 850);
           res.on("close", () => clearTimeout(pending));
           return;
         }

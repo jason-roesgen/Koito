@@ -1,6 +1,7 @@
 export type SpotifyPolicy = "completed" | "minimum" | "positive";
 
 export interface SpotifyReport {
+  plan_id?: string;
   files: number;
   detected: number;
   earliest: string | null;
@@ -110,7 +111,7 @@ export async function previewSpotify(
       if (receipt.repeated) repeated++;
       onUpload({ staged: index + 1, repeated });
     }
-    const response = await fetch(url + "/preview", { method: "POST", headers: previewHeaders, signal });
+    const response = await fetch(url + "/plan", { method: "POST", headers: previewHeaders, signal });
     return await readSpotifyPreview(await requirePreviewResponse(response), onProgress);
   } finally {
     // Cancel can race with the server unwinding its current operation.
@@ -163,3 +164,61 @@ export async function readSpotifyPreview(
     reader.releaseLock();
   }
 }
+
+export interface SpotifyPlan {
+  id: string;
+  account: string;
+  policy: { mode: SpotifyPolicy; minimum_ms: number };
+  revision: number;
+  approved: boolean;
+  stale: boolean;
+  expires_at: number;
+  unresolved: number;
+  keep: number;
+  replays: number;
+  excluded: number;
+  report: SpotifyReport;
+}
+
+export type SpotifyDecision = "review" | "keep" | "new_recording" | "replay" | "exclude";
+
+export interface SpotifyPlanGroup {
+  id: number;
+  title: string;
+  artist: string;
+  album: string;
+  flags: number;
+  suggested_track: number | null;
+  selected_track: number | null;
+  observations: number;
+  decision: SpotifyDecision;
+}
+
+interface SpotifyPlanPage { groups: SpotifyPlanGroup[]; next?: number }
+interface SpotifyPlanFile { sha256: string; bytes: number; records: number }
+export interface SpotifyConfirmation { token: string; revision: number; expires_at: number }
+
+const plansEndpoint = "/apis/spotify-history/plans";
+
+async function requestPlan<T>(path: string, body?: object, method?: string): Promise<T> {
+  const response = await fetch(plansEndpoint + path, {
+    method: method ?? (body ? "POST" : "GET"),
+    headers: { ...previewHeaders, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  await requirePreviewResponse(response);
+  return response.status === 204 ? undefined as T : response.json();
+}
+
+export const spotifyPlans = {
+  list: () => requestPlan<string[]>(""),
+  get: (id: string) => requestPlan<SpotifyPlan>("/" + encodeURIComponent(id)),
+  files: (id: string) => requestPlan<SpotifyPlanFile[]>("/" + encodeURIComponent(id) + "/files"),
+  groups: (id: string, after: number) => requestPlan<SpotifyPlanPage>("/" + encodeURIComponent(id) + "/groups?after=" + after),
+  decide: (id: string, group: number, revision: number, action: SpotifyDecision, track?: number) =>
+    requestPlan<SpotifyPlan>("/" + encodeURIComponent(id) + "/groups/" + group, { revision, action, track }),
+  challenge: (id: string, revision: number) => requestPlan<SpotifyConfirmation>("/" + encodeURIComponent(id) + "/challenge", { revision }),
+  confirm: (id: string, confirmation: SpotifyConfirmation) =>
+    requestPlan<SpotifyPlan>("/" + encodeURIComponent(id) + "/confirm", { revision: confirmation.revision, token: confirmation.token }),
+  discard: (id: string) => requestPlan<void>("/" + encodeURIComponent(id), undefined, "DELETE"),
+};

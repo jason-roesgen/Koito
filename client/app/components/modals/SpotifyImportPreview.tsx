@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { createSpotifyAccount, listSpotifyAccounts, previewSpotify, spotifyDemoAccounts, spotifyDemoFiles, spotifyDraftMaxFileBytes, spotifyDraftMaxFiles, type SpotifyAccount, type SpotifyPolicy, type SpotifyProgress, type SpotifyReport, type SpotifyUploadProgress } from "api/spotifyPreview";
+import { createSpotifyAccount, listSpotifyAccounts, previewSpotify, spotifyDemoAccounts, spotifyDemoFiles, spotifyPlans, spotifyDraftMaxFileBytes, spotifyDraftMaxFiles, type SpotifyAccount, type SpotifyPolicy, type SpotifyProgress, type SpotifyReport, type SpotifyUploadProgress } from "api/spotifyPreview";
+
+import { SpotifyPlanReview } from "./SpotifyPlanReview";
 
 const exclusionLabels: Record<string, string> = {
   not_completed: "Ended before completion",
@@ -29,6 +31,8 @@ export function SpotifyImportPreview({ demo }: { demo: boolean }) {
   const [progress, setProgress] = useState<SpotifyProgress>();
   const [upload, setUpload] = useState<SpotifyUploadProgress>();
   const [result, setResult] = useState<SpotifyReport>();
+  const [planID, setPlanID] = useState("");
+  const [savedPlans, setSavedPlans] = useState<string[]>([]);
   const [feedback, setFeedback] = useState("");
   const controller = useRef<AbortController | undefined>(undefined);
   const analyzeButton = useRef<HTMLButtonElement>(null);
@@ -47,6 +51,12 @@ export function SpotifyImportPreview({ demo }: { demo: boolean }) {
     });
     return () => request.abort();
   }, [demo]);
+
+  useEffect(() => {
+    let current = true;
+    spotifyPlans.list().then(ids => { if (current) setSavedPlans(ids); }).catch(() => undefined);
+    return () => { current = false; };
+  }, []);
 
   const clear = () => { setResult(undefined); setUpload(undefined); setProgress(undefined); setFeedback(""); };
   const selectionCount = demo ? demoFiles.length : files.length;
@@ -80,7 +90,13 @@ export function SpotifyImportPreview({ demo }: { demo: boolean }) {
     clear();
     setBusy(true);
     try {
-      setResult(await previewSpotify(account, files, demo ? demoFiles : undefined, policy, Number(minimum) * 1000, request.signal, setProgress, setUpload));
+      const report = await previewSpotify(account, files, demo ? demoFiles : undefined, policy, Number(minimum) * 1000, request.signal, setProgress, setUpload);
+      setResult(report);
+      if (report.plan_id) {
+        const id = report.plan_id;
+        setPlanID(id);
+        setSavedPlans(current => [id, ...current.filter(saved => saved !== id)]);
+      }
     } catch (error) {
       setFeedback(request.signal.aborted ? "Preview canceled." : error instanceof Error ? error.message : "The preview failed.");
     } finally {
@@ -93,7 +109,7 @@ export function SpotifyImportPreview({ demo }: { demo: boolean }) {
     <section className="space-y-4" aria-labelledby="spotify-preview">
       <header>
         <h2 id="spotify-preview" className="text-xl font-semibold">Spotify Import Manager</h2>
-        <p className="mt-1 text-(--color-fg-tertiary)">Preview Extended Streaming History to see which plays qualify and which need review. The preview leaves your library and listening history untouched.</p>
+        <p className="mt-1 text-(--color-fg-tertiary)">Preview Extended Streaming History to see which plays qualify and which need review. Analysis saves a temporary review plan. Your catalog and listening history stay untouched.</p>
       </header>
       <form onSubmit={analyze} className="space-y-3 rounded-md border bg p-3">
         <fieldset disabled={busy || savingAccount} className="space-y-3">
@@ -178,6 +194,14 @@ export function SpotifyImportPreview({ demo }: { demo: boolean }) {
         </div>}
         {feedback && <p role={feedback === "Preview canceled." ? "status" : "alert"}>{feedback}</p>}
       </form>
+      {!!savedPlans.length && <label className="grid max-w-sm gap-1">Open saved import plan
+        <select className="rounded border bg p-2" disabled={busy} value={planID} onChange={event => setPlanID(event.target.value)}>
+          <option value="">Select a plan</option>
+          {savedPlans.map(id => <option key={id} value={id}>{id.slice(0, 8)}</option>)}
+        </select>
+      </label>}
+      {planID && <SpotifyPlanReview key={planID} id={planID} accounts={accounts}
+        onDiscard={() => { setSavedPlans(current => current.filter(id => id !== planID)); setPlanID(""); }} />}
       {result && <>
         {!!upload?.repeated && <p>{upload.repeated} byte-identical files already staged. The report counts each exact file once.</p>}
         <SpotifyPreviewReport report={result} />

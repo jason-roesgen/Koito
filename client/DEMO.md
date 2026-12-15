@@ -23,6 +23,6 @@ Run `corepack yarn test:sources` from `client/` to check the simulated API behav
 
 Portable listening-history v2 and v3 downloads, previews and restore confirmations are disabled in synthetic demo mode. Requests are handled by the demo server so they cannot reach a real local Koito instance.
 
-**Spotify preview.** Open **Settings → Listening Sources → Preview Spotify history** to analyze three fictional files covering 2019–2026. Try the two fictional account scopes, overlapping files, each eligibility policy and canceling a preview. Demo requests accept only fictional scopes and file selections. The demo exercises read-only results and cancellation. Staged upload and draft cleanup have separate disposable HTTP coverage.
+**Spotify preview.** Open **Settings → Listening Sources → Preview Spotify history** to analyze three fictional files covering 2019–2026. Try the two fictional account scopes, overlapping files, each eligibility policy and canceling a preview. Demo requests accept only fictional scopes and file selections. The demo exercises cancellation, fictional group decisions and two-step confirmation. Confirmed fictional plans remain in memory until the demo dev server restarts. Staged upload and draft cleanup have separate disposable HTTP coverage.
 
-To repeat the browser keyboard regression while the demo runs locally, use Chromium and ChromeDriver and run `python3 .github/scripts/test_spotify_preview_keyboard.py http://127.0.0.1:5197/` from the repository root.
+To repeat the browser keyboard regression while the demo runs locally, use Chromium and ChromeDriver and run `python3 .github/scripts/test_spotify_preview_keyboard.py http://127.0.0.1:5197/ --review` from the repository root.

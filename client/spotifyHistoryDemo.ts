@@ -1,4 +1,4 @@
-import type { SpotifyPolicy, SpotifyReport } from "./api/spotifyPreview";
+import type { SpotifyConfirmation, SpotifyPlan, SpotifyPlanGroup, SpotifyPolicy, SpotifyReport } from "./api/spotifyPreview";
 
 type DemoEvent = {
   key: string;
@@ -39,7 +39,7 @@ const files: Record<string, DemoEvent[]> = {
   overlap: [repeating, recent],
 };
 
-export function demoSpotifyHistory(policy: SpotifyPolicy, minimum: number, selection: string[], primaryAccount = true): SpotifyReport | undefined {
+export function demoSpotifyHistory(policy: SpotifyPolicy, minimum: number, selection: string[], primaryAccount = true, groups?: SpotifyPlanGroup[]): SpotifyReport | undefined {
   if (!["completed", "minimum", "positive"].includes(policy) ||
       (policy === "minimum" ? !Number.isInteger(minimum) || minimum < 1 || minimum > 604800000 : minimum !== 0) ||
       !selection.length || selection.length > Object.keys(files).length ||
@@ -94,6 +94,14 @@ export function demoSpotifyHistory(policy: SpotifyPolicy, minimum: number, selec
     if ((seconds.get(event.date.slice(0, 19)) ?? 0) > 1) report.same_second++;
     report.repeated += count - 1;
     const suggestion = event.suggestion === "recognized" && !primaryAccount ? undefined : event.suggestion;
+    if (groups) {
+      const flags = (event.match === "unmatched" ? 2 : event.match === "ambiguous" ? 1 : 0) |
+        (suggestion === "recognized" && count === 1 ? 4 : 0) | (suggestion === "legacy" ? 8 : suggestion === "overlap" ? 16 : 0) |
+        (count > 1 ? 64 : 0);
+      groups.push({ id: groups.length + 1, title: event.recording, artist: "Paper Satellites", album: "Fictional archive",
+        flags, suggested_track: event.match === "matched" ? 8 : null, selected_track: flags ? null : 8,
+        observations: count, decision: flags ? "review" : "keep" });
+    }
     if (suggestion === "recognized" && count === 1) {
       report.recognized++;
       continue;
@@ -105,4 +113,74 @@ export function demoSpotifyHistory(policy: SpotifyPolicy, minimum: number, selec
     else report.new++;
   }
   return report;
+}
+
+export function syntheticSpotifyPlans() {
+  const plans = new Map<string, { plan: SpotifyPlan; groups: SpotifyPlanGroup[]; challenge?: SpotifyConfirmation }>();
+  const now = () => Math.floor(Date.now() / 1000);
+  function totals(plan: SpotifyPlan, groups: SpotifyPlanGroup[]) {
+    plan.unresolved = plan.keep = plan.replays = plan.excluded = 0;
+    for (const group of groups) {
+      const key = group.decision === "review" ? "unresolved" : group.decision === "replay" ? "replays" :
+        group.decision === "exclude" ? "excluded" : "keep";
+      plan[key] += group.observations;
+    }
+  }
+  return {
+    create(account: string, policy: SpotifyPolicy, minimum: number, report: SpotifyReport, groups: SpotifyPlanGroup[]) {
+      const id = crypto.randomUUID();
+      const plan = { id, account, policy: { mode: policy, minimum_ms: minimum }, revision: 1,
+        expires_at: now() + 86400, approved: false, stale: false, report, unresolved: 0, keep: 0, excluded: 0, replays: 0 };
+      totals(plan, groups);
+      plans.set(id, { plan, groups });
+      if (plans.size > 4) plans.delete(plans.keys().next().value!);
+      return id;
+    },
+    route(path: string, method: string | undefined, body: Record<string, unknown> = {}) {
+      const [id, command, groupID] = path.split("/").filter(Boolean);
+      if (!id && method === "GET") return { value: [...plans.keys()].reverse() };
+      const entry = plans.get(id);
+      if (!entry) return { status: 404, value: { error: "Fictional import plan unavailable." } };
+      const { plan, groups } = entry;
+      if (method === "GET") {
+        if (command === "groups") return { value: { groups } };
+        if (command === "files") return { value: Array.from({ length: plan.report.files }, (_, i) => ({
+          sha256: String(i + 1).padStart(64, "0"), records: i === 0 ? plan.report.detected : 0, bytes: 512,
+        })) };
+        if (!command) return { value: plan };
+      }
+      if (method === "DELETE" && !command && !plan.approved) {
+        plans.delete(id);
+        return { status: 204, value: undefined };
+      }
+      if (method !== "POST" || plan.approved || body.revision !== plan.revision) {
+        return { status: 409, value: { error: "Fictional plan revision or confirmation conflicts." } };
+      }
+      if (command === "groups") {
+        const group = groups.find(group => group.id === Number(groupID));
+        const action = body.action;
+        if (!group || (action !== "review" && action !== "exclude" &&
+          !(action === "keep" && typeof body.track === "number" && Number.isSafeInteger(body.track) && body.track > 0) &&
+          !(action === "replay" && group.flags & 4) && !(action === "new_recording" && group.flags & 2))) {
+          return { status: 400, value: { error: "Invalid fictional review decision." } };
+        }
+        group.decision = action;
+        group.selected_track = action === "keep" ? body.track as number : null;
+        plan.revision++;
+        entry.challenge = undefined;
+        totals(plan, groups);
+        return { value: plan };
+      }
+      if (command === "challenge" && plan.unresolved === 0) {
+        entry.challenge = { token: crypto.randomUUID(), revision: plan.revision, expires_at: now() + 300 };
+        return { value: entry.challenge };
+      }
+      if (command === "confirm" && entry.challenge && entry.challenge.expires_at > now() && entry.challenge.token === body.token) {
+        plan.approved = true;
+        entry.challenge = undefined;
+        return { value: plan };
+      }
+      return { status: 409, value: { error: "Complete review and request a new confirmation." } };
+    },
+  };
 }

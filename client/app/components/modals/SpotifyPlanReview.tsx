@@ -1,0 +1,141 @@
+import { useEffect, useState } from "react";
+import { spotifyPlans, type SpotifyAccount, type SpotifyConfirmation, type SpotifyDecision, type SpotifyPlan, type SpotifyPlanGroup } from "api/spotifyPreview";
+
+const flags = ["Ambiguous catalog", "Unmatched recording", "Possible replay", "Legacy match",
+  "Other listening source", "Competing recording IDs", "Ambiguous occurrences", "Inconsistent recording labels"];
+const status = {
+  review: "Unresolved", keep: "Keep as independent plays", new_recording: "Create a separate recording",
+  replay: "Treat as replays", exclude: "Exclude",
+};
+const number = new Intl.NumberFormat();
+
+export function SpotifyPlanReview({ id, accounts, onDiscard }: { id: string; accounts: SpotifyAccount[]; onDiscard: () => void }) {
+  const [plan, setPlan] = useState<SpotifyPlan>();
+  const [page, setPage] = useState<Awaited<ReturnType<typeof spotifyPlans.groups>>>();
+  const [cursors, setCursors] = useState([0]);
+  const [files, setFiles] = useState<Awaited<ReturnType<typeof spotifyPlans.files>>>();
+  const [challenge, setChallenge] = useState<SpotifyConfirmation>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const cursor = cursors[cursors.length - 1];
+  const message = (failure: unknown) => failure instanceof Error ? failure.message : "The plan request failed.";
+
+  useEffect(() => {
+    let current = true;
+    Promise.all([spotifyPlans.get(id), spotifyPlans.files(id)]).then(([next, manifest]) => {
+      if (current) { setPlan(next); setFiles(manifest); }
+    }).catch(failure => { if (current) setError(message(failure)); });
+    return () => { current = false; };
+  }, [id]);
+
+  useEffect(() => {
+    let current = true;
+    spotifyPlans.groups(id, cursor).then(next => { if (current) setPage(next); })
+      .catch(failure => { if (current) setError(message(failure)); });
+    return () => { current = false; };
+  }, [id, cursor]);
+
+  async function run(action: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try { await action(); }
+    catch (failure) {
+      setError(message(failure));
+      try { setPlan(await spotifyPlans.get(id)); setPage(await spotifyPlans.groups(id, cursor)); } catch { /* keep the original error */ }
+    } finally { setBusy(false); }
+  }
+
+  const decide = (group: number, action: SpotifyDecision, track?: number) => run(async () => {
+    if (!plan) return;
+    setChallenge(undefined);
+    setPlan(await spotifyPlans.decide(id, group, plan.revision, action, track));
+    setPage(await spotifyPlans.groups(id, cursor));
+  });
+
+  if (!plan) return <p role={error ? "alert" : "status"}>{error || "Loading import plan…"}</p>;
+
+  const accountLabel = accounts.find(account => account.id === plan.account)?.label;
+  const locked = busy || plan.approved || plan.stale || !!challenge;
+  return (
+    <section className="space-y-4 rounded-md border bg p-3" aria-labelledby="spotify-plan-title">
+      <h3 id="spotify-plan-title" className="font-semibold">Spotify import plan</h3>
+      <p>{accountLabel || `Account scope ${plan.account.slice(0, 8)}`} · {plan.policy.mode === "minimum"
+        ? `At least ${plan.policy.minimum_ms / 1000} seconds` : plan.policy.mode === "completed" ? "Completed tracks" : "Positive duration"} · Revision {plan.revision}</p>
+      <p role="status">{plan.approved ? "Plan confirmed and saved. Spotify import execution remains unavailable." :
+        plan.stale ? "The destination changed. Analyze the files again before confirming." :
+        "Confirmation saves your decisions. This step creates no listens or catalog entries."}</p>
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Reviewed plan totals">
+        {([["Unresolved", plan.unresolved], ["Keep", plan.keep], ["Replays", plan.replays], ["Excluded by review", plan.excluded]] as const)
+          .map(([title, count]) => <div key={title} className="rounded border p-2"><dt>{title}</dt><dd className="font-semibold">{number.format(count)}</dd></div>)}
+      </dl>
+      <p>{number.format(plan.report.eligible)} eligible source rows · {number.format(plan.report.detected - plan.report.eligible)} excluded by policy or validation</p>
+      <details>
+        <summary className="cursor-pointer">{files?.length ?? 0} exact uploaded file digests</summary>
+        <ul className="mt-2 max-h-48 overflow-auto text-sm">
+          {files?.map(file => <li key={file.sha256} className="break-all"><code>{file.sha256}</code> · {number.format(file.records)} rows</li>)}
+        </ul>
+      </details>
+      <ul className="space-y-2" aria-label="Recording review groups">
+        {page?.groups.map(group => <GroupReview key={group.id} group={group} locked={locked} decide={decide} />)}
+      </ul>
+      {(cursors.length > 1 || page?.next) && <nav aria-label="Recording review pages" className="flex flex-wrap items-center gap-2">
+        <button className="default" disabled={busy || cursors.length === 1} onClick={() => { setPage(undefined); setCursors(current => current.slice(0, -1)); }}>Previous page</button>
+        <span>Page {cursors.length}</span>
+        <button className="default" disabled={busy || !page?.next} onClick={() => {
+          const next = page?.next;
+          if (next) { setPage(undefined); setCursors(current => [...current, next]); }
+        }}>Next page</button>
+      </nav>}
+      {error && <p role="alert">{error}</p>}
+      {!plan.approved && <div className="flex flex-wrap gap-2">
+        {challenge ? <>
+          <button className="default" disabled={busy || plan.stale || challenge.revision !== plan.revision} onClick={() => void run(async () => {
+            setPlan(await spotifyPlans.confirm(id, challenge));
+            setChallenge(undefined);
+          })}>Confirm and save plan</button>
+          <button className="default" disabled={busy} onClick={() => setChallenge(undefined)}>Back to review</button>
+        </> : <button className="default" disabled={locked || plan.unresolved > 0}
+          onClick={() => void run(async () => setChallenge(await spotifyPlans.challenge(id, plan.revision)))}>Review confirmation</button>}
+        <button className="default" disabled={busy} onClick={() => void run(async () => { await spotifyPlans.discard(id); onDiscard(); })}>Discard plan</button>
+      </div>}
+      {challenge && <p role="status">Confirm revision {challenge.revision} for {number.format(plan.keep)} planned plays. Confirmation expires at {new Date(challenge.expires_at * 1000).toLocaleTimeString()}.</p>}
+    </section>
+  );
+}
+
+function GroupReview({ group, locked, decide }: {
+  group: SpotifyPlanGroup;
+  locked: boolean;
+  decide: (id: number, action: SpotifyDecision, track?: number) => Promise<void>;
+}) {
+  const [track, setTrack] = useState(String(group.selected_track ?? group.suggested_track ?? ""));
+  const [action, setAction] = useState(group.decision);
+  const resolvedTrack = /^[1-9]\d*$/.test(track) && Number.isSafeInteger(Number(track)) ? Number(track) : undefined;
+  return (
+    <li className="rounded border p-3">
+      <p className="font-medium break-words">{group.title} · {group.artist}</p>
+      <p className="text-sm break-words">{group.album && `${group.album} · `}{number.format(group.observations)} observations · {status[group.decision]}{group.selected_track && ` · Track #${group.selected_track}`}</p>
+      {!!group.flags && <p className="text-sm">{flags.filter((_, i) => group.flags & (1 << i)).join(" · ")}</p>}
+      {!locked && <details className="mt-2">
+        <summary className="cursor-pointer">Review group</summary>
+        <div className="mt-2 flex flex-wrap items-end gap-2">
+          <label className="grid gap-1">Decision
+            <select className="max-w-full rounded border bg p-1.5" value={action} onChange={event => setAction(event.target.value as SpotifyDecision)}>
+              <option value="review">Leave unresolved</option>
+              {!(group.flags & 128) && <option value="keep">Keep as independent plays on an existing track</option>}
+              {!!(group.flags & 2) && !(group.flags & 33) && <option value="new_recording">Create a separate recording</option>}
+              {!!(group.flags & 4) && <option value="replay">Treat as replays</option>}
+              <option value="exclude">Exclude group</option>
+            </select>
+          </label>
+          {action === "keep" && <label className="grid gap-1">Track ID
+            <input className="w-28 rounded border bg p-1.5" inputMode="numeric" value={track} onChange={event => setTrack(event.target.value)} />
+          </label>}
+          <button className="default" disabled={action === "keep" && !resolvedTrack}
+            onClick={() => void decide(group.id, action, action === "keep" ? resolvedTrack : undefined)}>Save decision</button>
+        </div>
+      </details>}
+    </li>
+  );
+}
