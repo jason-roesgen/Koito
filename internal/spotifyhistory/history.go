@@ -46,6 +46,14 @@ type Account struct {
 
 func ValidAccount(id string) bool { return accountID.MatchString(id) }
 
+var occurrenceKey = regexp.MustCompile(`^[a-f0-9]{64}:[a-f0-9]{32}:[a-f0-9]{64}$`)
+
+// ScopedOccurrence identifies the reserved, credential-free Spotify key format.
+func ScopedOccurrence(namespace, key string) bool {
+	scope, ok := strings.CutPrefix(namespace, AccountPrefix)
+	return ok && ValidAccount(scope) && occurrenceKey.MatchString(key)
+}
+
 // ReplayCandidate locates potentially identical observations within an account.
 // It does not identify a unique occurrence or depend on optional playback evidence.
 func (e Event) ReplayCandidate() string {

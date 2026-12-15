@@ -7,6 +7,9 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/gabehf/koito/internal/db"
 
 	"github.com/gabehf/koito/internal/portable"
 	"github.com/gabehf/koito/internal/spotifyhistory"
@@ -211,4 +214,57 @@ func TestSpotifyCompetingRecordingURIsNeedReview(t *testing.T) {
 	require.EqualValues(t, 2, report.Review)
 	require.EqualValues(t, 2, report.Recordings.Ambiguous)
 	require.EqualValues(t, 2, report.SameSecond)
+}
+
+func TestSpotifyPersistedRecordingConflictAndCorrectedRetry(t *testing.T) {
+	ctx := t.Context()
+	src, dst := portableFixture(t), portableFixture(t)
+	require.NoError(t, src.Exec(`INSERT INTO artists(id) VALUES(1);
+		INSERT INTO artist_aliases VALUES(1,'Artist','fixture',1);
+		INSERT INTO releases(id) VALUES(1);
+		INSERT INTO release_aliases VALUES(1,'Studio','fixture',1);
+		INSERT INTO tracks(id,release_id,duration) VALUES(1,1,180),(2,1,200);
+		INSERT INTO track_aliases VALUES(1,'Song','fixture',1),(2,'Corrected','fixture',1);
+		INSERT INTO artist_tracks VALUES(1,1,1),(1,2,1)`))
+	account, err := src.CreateSpotifyAccount(ctx, 1, "Fixture")
+	require.NoError(t, err)
+	var event spotifyhistory.Event
+	require.NoError(t, spotifyhistory.ReadFile(ctx, strings.NewReader(spotifyPreviewRepeat), func(e spotifyhistory.Event) error {
+		event = e
+		return nil
+	}))
+	nanos := int32(event.Time.Nanosecond())
+	opts := db.SaveListenOpts{TrackID: 1, UserID: 1, Time: event.Time, ListenedAtNanos: &nanos, MeasuredMS: event.MeasuredMS,
+		Ingestion: "spotify_import", Source: "spotify", Provenance: "import_format",
+		ReplayNamespace: spotifyhistory.AccountPrefix + account.ID, ExternalKey: event.ReplayCandidate() + ":" + account.ID + ":" + event.Fingerprint()}
+	added, err := src.InsertListen(ctx, opts)
+	require.NoError(t, err)
+	require.True(t, added)
+	alternate := strings.Replace(spotifyPreviewRepeat, "AAAAAAAAAAAAAAAAAAAAAA", "BBBBBBBBBBBBBBBBBBBBBB", 1)
+	report, err := src.PreviewSpotifyHistory(ctx, 1, account.ID, spotifyhistory.Policy{Mode: "positive"}, spotifyFiles(alternate), func(spotifyhistory.Progress) error { return nil })
+	require.NoError(t, err)
+	require.Zero(t, report.New)
+	require.EqualValues(t, 1, report.Review)
+
+	var data bytes.Buffer
+	require.NoError(t, src.ExportPortableHistoryVersion(ctx, 1, &data, portable.Version3))
+	result, err := dst.RestorePortableHistory(ctx, 2, &data, portable.RestoreOptions{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.Inserted)
+	opts.UserID = 2
+	// The restore only transfers referenced catalog rows.
+	require.NoError(t, dst.db.QueryRow("SELECT track_id FROM listens WHERE user_id=2").Scan(&opts.TrackID))
+	require.NoError(t, dst.Exec(`INSERT INTO tracks(id,release_id,duration) SELECT 100,release_id,200 FROM tracks WHERE id=?`, opts.TrackID))
+	require.NoError(t, dst.Exec(`UPDATE listens SET track_id=100,source='navidrome',provenance='user_confirmed' WHERE user_id=2`))
+	added, err = dst.InsertListen(ctx, opts)
+	require.NoError(t, err)
+	require.False(t, added)
+	var track int32
+	var source string
+	require.NoError(t, dst.db.QueryRow("SELECT track_id,source FROM listens WHERE user_id=2").Scan(&track, &source))
+	require.EqualValues(t, 100, track)
+	require.Equal(t, "navidrome", source)
+	opts.Time = opts.Time.Add(time.Second)
+	_, err = dst.InsertListen(ctx, opts)
+	require.Error(t, err)
 }

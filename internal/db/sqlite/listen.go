@@ -12,6 +12,7 @@ import (
 	"github.com/gabehf/koito/internal/db"
 	"github.com/gabehf/koito/internal/models"
 	"github.com/gabehf/koito/internal/portable"
+	"github.com/gabehf/koito/internal/spotifyhistory"
 	"github.com/google/uuid"
 )
 
@@ -78,6 +79,11 @@ func (s *Sqlite) InsertListen(ctx context.Context, opts db.SaveListenOpts) (bool
 		predicate = `WHERE NOT EXISTS (SELECT 1 FROM listens WHERE
 			user_id=?3 AND replay_namespace=?9 AND external_key=?10 AND track_id=?1 AND listened_at=?2
 			AND listened_at_nanos IS ?11 AND measured_ms IS ?8 AND client=?4 AND ingestion=?7)`
+		if opts.Ingestion == "spotify_import" && spotifyhistory.ScopedOccurrence(opts.ReplayNamespace, opts.ExternalKey) {
+			// Spotify occurrence identity survives catalog correction. Other
+			// keyed ingestion retains the original track constraint.
+			predicate = strings.Replace(predicate, " AND track_id=?1", "", 1)
+		}
 	}
 	at := opts.Time.Unix()
 	result, err := s.db.ExecContext(ctx, insert+predicate, opts.TrackID, at, opts.UserID, opts.Client,

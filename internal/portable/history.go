@@ -12,6 +12,8 @@ import (
 	"hash"
 	"io"
 	"strconv"
+	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -161,7 +163,59 @@ func (e *Encoder) Close() error {
 	return e.w.Flush()
 }
 
+// checkObjectKeys rejects duplicate members before typed decoding. Go matches
+// struct fields case-insensitively, so case aliases count as duplicates too.
+func checkObjectKeys(decoder *json.Decoder) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	delimiter, ok := token.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delimiter {
+	case '{':
+		seen := make(map[string]struct{})
+		for decoder.More() {
+			token, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			key := strings.Map(func(r rune) rune {
+				minimum := r
+				for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+					minimum = min(minimum, next)
+				}
+				return minimum
+			}, token.(string))
+			if _, duplicate := seen[key]; duplicate {
+				return ErrInvalid
+			}
+			seen[key] = struct{}{}
+			if err := checkObjectKeys(decoder); err != nil {
+				return err
+			}
+		}
+	case '[':
+		for decoder.More() {
+			if err := checkObjectKeys(decoder); err != nil {
+				return err
+			}
+		}
+	default:
+		return ErrInvalid
+	}
+	_, err = decoder.Token()
+	return err
+}
+
 func decode(raw []byte, into any) error {
+	keys := json.NewDecoder(bytes.NewReader(raw))
+	keys.UseNumber()
+	if err := checkObjectKeys(keys); err != nil {
+		return err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(into); err != nil {

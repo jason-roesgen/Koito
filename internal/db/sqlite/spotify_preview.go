@@ -302,15 +302,20 @@ func classifySpotifyObservation(ctx context.Context, tx *sql.Tx, owner int32, na
 		uncertain = uncertain || count > 0
 	}
 
-	var legacy, cross bool
+	var legacy, cross, recordingConflict bool
 	// Older Spotify evidence has no account scope. A matching second remains
 	// a review signal even if playback evidence or its local track changed.
 	err := tx.QueryRowContext(ctx, `SELECT
         EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND listened_at=?2 AND ingestion='spotify_import'
             AND replay_namespace IN (?4,'legacy'))
         OR EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND replay_namespace=?4 AND external_key=?5),
-        EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND listened_at=?2 AND track_id=?3 AND ingestion<>'spotify_import')`,
-		owner, o.second, track, spotifyhistory.ReplayNamespace, o.fingerprint).Scan(&legacy, &cross)
+        EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND listened_at=?2 AND track_id=?3 AND ingestion<>'spotify_import'),
+        EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND listened_at=?2 AND track_id=?3
+            AND listened_at_nanos IS ?6 AND ingestion='spotify_import'
+            AND replay_namespace>=?7 AND replay_namespace<?8 AND external_key IS NOT NULL
+            AND (external_key<?9 OR external_key>=?10))`,
+		owner, o.second, track, spotifyhistory.ReplayNamespace, o.fingerprint, o.nanos,
+		spotifyhistory.AccountPrefix, spotifyhistory.AccountPrefixEnd, o.candidate+":", o.candidate+";").Scan(&legacy, &cross, &recordingConflict)
 	if err != nil {
 		return err
 	}
@@ -320,10 +325,10 @@ func classifySpotifyObservation(ctx context.Context, tx *sql.Tx, owner int32, na
 	if cross {
 		r.CrossSource += o.multiplicity
 	}
-	if uncertain {
+	if uncertain || recordingConflict {
 		r.EvidenceAmbiguity += o.multiplicity
 	}
-	if uncertain || legacy || cross || status == spotifyAmbiguous {
+	if uncertain || legacy || cross || recordingConflict || status == spotifyAmbiguous {
 		r.Review += o.multiplicity
 	} else {
 		r.New += o.multiplicity
@@ -353,7 +358,7 @@ func spotifyReplayCandidates(ctx context.Context, tx *sql.Tx, owner int32, names
 		count++
 		// A syntactically valid occurrence token and exact immutable evidence
 		// are both required. Do not rely on mutable source or track assignment.
-		if len(key) == 162 && key[97] == ':' && spotifyhistory.ValidAccount(key[65:97]) && key[98:] == o.fingerprint && exact {
+		if spotifyhistory.ScopedOccurrence(namespace, key) && key[98:] == o.fingerprint && exact {
 			same = true
 		}
 	}
