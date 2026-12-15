@@ -73,6 +73,20 @@ func spotifyPlanRoutes(r chi.Router, store db.SpotifyHistoryPreviewStore) {
 		plan, err := store.ConfirmSpotifyPlan(r.Context(), owner(r), id(r), input)
 		writeSpotifyPlan(w, plan, err)
 	})
+	r.Post("/{id}/abandon", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Revision int64 `json:"revision"`
+		}
+		if !readSpotifyPlanBody(w, r, &input) || input.Revision < 1 {
+			writeSpotifyPlan(w, nil, spotifyhistory.ErrPlanDecision)
+			return
+		}
+		if err := store.AbandonSpotifyPlan(r.Context(), owner(r), id(r), input.Revision); err != nil {
+			writeSpotifyPlan(w, nil, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	r.Delete("/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if err := store.DeleteSpotifyPlan(r.Context(), owner(r), id(r)); err != nil {
 			writeSpotifyPlan(w, nil, err)

@@ -135,6 +135,7 @@ type SpotifyHistoryPreviewStore interface {
 	ChallengeSpotifyPlan(context.Context, int32, string, int64) (spotifyhistory.Confirmation, error)
 	ConfirmSpotifyPlan(context.Context, int32, string, spotifyhistory.Confirmation) (spotifyhistory.Plan, error)
 	DeleteSpotifyPlan(context.Context, int32, string) error
+	AbandonSpotifyPlan(context.Context, int32, string, int64) error
 }
 
 type DB interface {

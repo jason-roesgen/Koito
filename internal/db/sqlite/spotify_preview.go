@@ -336,7 +336,7 @@ func classifySpotifyObservation(ctx context.Context, tx *sql.Tx, owner int32, na
 		}
 	}
 
-	var legacy, cross, recordingConflict bool
+	var legacy, cross, recordingConflict, precisionConflict bool
 	// Older Spotify evidence has no account scope. A matching second remains
 	// a review signal even if playback evidence or its local track changed.
 	err := tx.QueryRowContext(ctx, `SELECT
@@ -347,9 +347,12 @@ func classifySpotifyObservation(ctx context.Context, tx *sql.Tx, owner int32, na
         EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND listened_at=?2
             AND (track_id=?3 OR replay_namespace=?11) AND listened_at_nanos IS ?6 AND ingestion='spotify_import'
             AND replay_namespace>=?7 AND replay_namespace<?8 AND external_key IS NOT NULL
-            AND (external_key<?9 OR external_key>=?10))`,
+            AND (external_key<?9 OR external_key>=?10)),
+        EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND listened_at=?2 AND replay_namespace=?11
+            AND ingestion='spotify_import' AND external_key IS NOT NULL AND
+            (listened_at_nanos IS NULL OR (listened_at_nanos<>?6 AND (listened_at_nanos=0 OR ?6=0))))`,
 		owner, o.second, track, spotifyhistory.ReplayNamespace, o.fingerprint, o.nanos,
-		spotifyhistory.AccountPrefix, spotifyhistory.AccountPrefixEnd, o.candidate+":", o.candidate+";", namespace).Scan(&legacy, &cross, &recordingConflict)
+		spotifyhistory.AccountPrefix, spotifyhistory.AccountPrefixEnd, o.candidate+":", o.candidate+";", namespace).Scan(&legacy, &cross, &recordingConflict, &precisionConflict)
 	if err != nil {
 		return assessment, err
 	}
@@ -364,6 +367,7 @@ func classifySpotifyObservation(ctx context.Context, tx *sql.Tx, owner int32, na
 	if recordingConflict {
 		assessment.flags |= spotifyhistory.ReviewRecording
 	}
+	uncertain = uncertain || precisionConflict
 	if uncertain {
 		assessment.flags |= spotifyhistory.ReviewOccurrence
 	}

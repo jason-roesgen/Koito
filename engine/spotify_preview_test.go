@@ -213,6 +213,10 @@ func TestSpotifyStagedPreviewHTTP(t *testing.T) {
 	require.True(t, approved.Approved)
 	require.EqualValues(t, 1, approved.Excluded)
 	request("POST", planURL+"/confirm", "application/json", string(payload), session, "same-origin", 409)
+	request("POST", planURL+"/abandon", "application/json", `{"revision":2}`, session, "cross-site", 403)
+	request("POST", planURL+"/abandon", "application/json", `{"revision":1}`, session, "same-origin", 404)
+	request("POST", planURL+"/abandon", "application/json", `{"revision":2}`, session, "same-origin", 204)
+	request("GET", planURL, "", "", session, "same-origin", 404)
 
 	request("DELETE", path, "", "", session, "same-origin", 204)
 	request("POST", path+"/preview", "", "", session, "same-origin", 404)

@@ -23,10 +23,11 @@ const (
 
 const spotifyCatalogRevision = "(SELECT revision FROM spotify_plan_catalog_revision)"
 const spotifyOwnerRevision = "coalesce((SELECT SUM(revision) FROM spotify_plan_history_revision WHERE owner=? AND day BETWEEN ? AND ?),0)"
-const spotifyPlanUnchanged = "catalog_revision=" + spotifyCatalogRevision +
-	" AND history_revision=coalesce((SELECT SUM(revision) FROM spotify_plan_history_revision h WHERE h.owner=spotify_import_plans.owner AND h.day BETWEEN first_day AND last_day),0)"
+const spotifyPlanUnchanged = "catalog_stale=0 AND history_stale=0"
 
-type spotifyPlanSnapshot struct{ catalog, history, firstDay, lastDay int64 }
+type spotifyPlanSnapshot struct {
+	catalog, history, firstDay, lastDay, firstSecond, lastSecond int64
+}
 
 const stageSpotifyPlan = `
 CREATE TEMP TABLE plan_ordinals (file INTEGER, ordinal INTEGER, fingerprint TEXT NOT NULL, occurrence_id TEXT NOT NULL, portable_origin TEXT NOT NULL, PRIMARY KEY(file,ordinal)) WITHOUT ROWID;
@@ -129,8 +130,9 @@ func analyzeSpotifyPlan(ctx context.Context, conn *sql.Conn, owner int32, accoun
 	}
 	// Staging touched TEMP only. Capture the destination snapshot immediately
 	// before matching and restrict history invalidation to the staged UTC-day range.
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(min(second/86400),0),coalesce(max(second/86400),-1)
-		FROM temp.spotify_preview_observations`).Scan(&snapshot.firstDay, &snapshot.lastDay); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(min(second/86400),0),coalesce(max(second/86400),-1),
+		coalesce(min(second),0),coalesce(max(second),-1)
+		FROM temp.spotify_preview_observations`).Scan(&snapshot.firstDay, &snapshot.lastDay, &snapshot.firstSecond, &snapshot.lastSecond); err != nil {
 		return snapshot, err
 	}
 	if err := tx.QueryRowContext(ctx, "SELECT "+spotifyCatalogRevision+","+spotifyOwnerRevision,
@@ -170,19 +172,23 @@ func persistSpotifyPlan(ctx context.Context, conn *sql.Conn, owner int32, accoun
 	now := time.Now()
 	// The first statement acquires the writer and revalidates the snapshot.
 	result, err := tx.ExecContext(ctx, `INSERT INTO spotify_import_plans
-		(id,owner,account,policy,minimum_ms,catalog_revision,history_revision,first_day,last_day,created_at,expires_at,report,input_digest)
-		SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE `+spotifyCatalogRevision+`=? AND `+spotifyOwnerRevision+`=?
+		(id,owner,account,policy,minimum_ms,catalog_revision,history_revision,first_day,last_day,first_second,last_second,created_at,expires_at,report,input_digest)
+		SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE `+spotifyCatalogRevision+`=? AND `+spotifyOwnerRevision+`=?
+			AND NOT EXISTS(SELECT 1 FROM spotify_import_plans WHERE owner=? AND account=? AND policy=? AND minimum_ms=?
+				AND input_digest=? AND (approved_at IS NOT NULL OR expires_at>?) AND `+spotifyPlanUnchanged+`)
 		ON CONFLICT(owner,account,policy,minimum_ms,input_digest,catalog_revision,history_revision) DO NOTHING`,
-		id, owner, account, policy.Mode, policy.MinimumMS, snapshot.catalog, snapshot.history, snapshot.firstDay, snapshot.lastDay, now.Unix(), now.Add(spotifyPlanLifetime).Unix(), string(report), inputDigest,
-		snapshot.catalog, owner, snapshot.firstDay, snapshot.lastDay, snapshot.history)
+		id, owner, account, policy.Mode, policy.MinimumMS, snapshot.catalog, snapshot.history, snapshot.firstDay, snapshot.lastDay, snapshot.firstSecond, snapshot.lastSecond, now.Unix(), now.Add(spotifyPlanLifetime).Unix(), string(report), inputDigest,
+		snapshot.catalog, owner, snapshot.firstDay, snapshot.lastDay, snapshot.history,
+		owner, account, policy.Mode, policy.MinimumMS, inputDigest, now.Unix())
 	if err := requireSpotifyChange(result, err, spotifyhistory.ErrPlanStale); err != nil {
 		if !errors.Is(err, spotifyhistory.ErrPlanStale) {
 			return "", err
 		}
 		var existing string
 		err = tx.QueryRowContext(ctx, `SELECT id FROM spotify_import_plans WHERE owner=? AND account=? AND policy=? AND minimum_ms=?
-			AND input_digest=? AND catalog_revision=? AND history_revision=? AND `+spotifyPlanUnchanged,
-			owner, account, policy.Mode, policy.MinimumMS, inputDigest, snapshot.catalog, snapshot.history).Scan(&existing)
+			AND input_digest=? AND (approved_at IS NOT NULL OR expires_at>?) AND `+spotifyPlanUnchanged+
+			" ORDER BY approved_at IS NOT NULL DESC,created_at DESC,id LIMIT 1",
+			owner, account, policy.Mode, policy.MinimumMS, inputDigest, now.Unix()).Scan(&existing)
 		if errors.Is(err, sql.ErrNoRows) {
 			err = spotifyhistory.ErrPlanStale
 		}
@@ -308,7 +314,7 @@ func (s *Sqlite) ListSpotifyPlanGroups(ctx context.Context, owner int32, id stri
 	if err := s.requireSpotifyPlanAccess(ctx, owner, id); err != nil {
 		return spotifyhistory.PlanPage{}, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT g.id,g.recording,g.title,g.artist,g.album,g.flags,g.suggested_track,g.selected_track,g.observations,g.decision
+	rows, err := s.db.QueryContext(ctx, `SELECT g.id,g.recording,g.title,g.artist,g.album,g.flags|g.target_flags,g.target_flags,g.suggested_track,g.selected_track,g.observations,g.decision
 		FROM spotify_plan_groups g JOIN spotify_import_plans p ON p.id=g.plan
 		WHERE p.id=? AND p.owner=? AND g.id>? ORDER BY g.id LIMIT ?`,
 		id, owner, after, spotifyhistory.PlanPageSize+1)
@@ -323,7 +329,7 @@ func (s *Sqlite) ListSpotifyPlanGroups(ctx context.Context, owner int32, id stri
 			break
 		}
 		var g spotifyhistory.PlanGroup
-		if err := rows.Scan(&g.ID, &g.Recording, &g.Title, &g.Artist, &g.Album, &g.Flags, &g.SuggestedTrack, &g.SelectedTrack, &g.Observations, &g.Decision); err != nil {
+		if err := rows.Scan(&g.ID, &g.Recording, &g.Title, &g.Artist, &g.Album, &g.Flags, &g.TargetFlags, &g.SuggestedTrack, &g.SelectedTrack, &g.Observations, &g.Decision); err != nil {
 			return page, err
 		}
 		page.Groups = append(page.Groups, g)
@@ -392,13 +398,17 @@ func (s *Sqlite) DecideSpotifyPlanGroup(ctx context.Context, owner int32, id str
 		}
 		return spotifyhistory.Plan{}, err
 	}
-	result, err = tx.ExecContext(ctx, `UPDATE spotify_plan_groups SET decision=?1,selected_track=?2 WHERE id=?3 AND plan=?4 AND
+	targetFlags, err := reassessSpotifyTarget(ctx, tx, owner, id, group, &decision)
+	if err != nil {
+		return spotifyhistory.Plan{}, err
+	}
+	result, err = tx.ExecContext(ctx, `UPDATE spotify_plan_groups SET decision=?1,selected_track=?2,target_flags=?9 WHERE id=?3 AND plan=?4 AND
 		(?1 IN ('review','exclude') OR
 		(?1='keep' AND flags & ?8 = 0 AND EXISTS(SELECT 1 FROM tracks WHERE id=?2)) OR
 		(?1='new_recording' AND flags & ?5 <> 0 AND flags & ?6 = 0 AND title<>'' AND artist<>'') OR
 		(?1='replay' AND flags & ?7 <> 0))`,
 		decision.Action, decision.Track, group, id, spotifyhistory.ReviewUnmatched,
-		spotifyhistory.ReviewCatalog|spotifyhistory.ReviewRecording|spotifyhistory.ReviewLabelConflict, spotifyhistory.ReviewPossibleReplay, spotifyhistory.ReviewLabelConflict)
+		spotifyhistory.ReviewCatalog|spotifyhistory.ReviewRecording|spotifyhistory.ReviewLabelConflict, spotifyhistory.ReviewPossibleReplay, spotifyhistory.ReviewLabelConflict, targetFlags)
 	if err := requireSpotifyChange(result, err, spotifyhistory.ErrPlanDecision); err != nil {
 		return spotifyhistory.Plan{}, err
 	}
@@ -407,6 +417,78 @@ func (s *Sqlite) DecideSpotifyPlanGroup(ctx context.Context, owner int32, id str
 	}
 	return s.GetSpotifyPlan(ctx, owner, id)
 }
+
+// Reassess the actual target before a keep decision can take effect. Matching
+// the same target and flags on a later revision explicitly accepts the evidence.
+func reassessSpotifyTarget(ctx context.Context, tx *sql.Tx, owner int32, id string, group int64, decision *spotifyhistory.Decision) (int, error) {
+	if decision.Action != "keep" {
+		return 0, nil
+	}
+	var selected sql.NullInt64
+	var sourceFlags, previousFlags int
+	err := tx.QueryRowContext(ctx, `SELECT selected_track,flags,target_flags FROM spotify_plan_groups
+		WHERE id=? AND plan=? AND EXISTS(SELECT 1 FROM tracks WHERE id=?)`, group, id, *decision.Track).
+		Scan(&selected, &sourceFlags, &previousFlags)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && sourceFlags&spotifyhistory.ReviewLabelConflict != 0 {
+		return 0, spotifyhistory.ErrPlanDecision
+	}
+	if err != nil {
+		return 0, err
+	}
+	var overlap, recording, replay bool
+	err = tx.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM spotify_plan_occurrences o JOIN listens l ON l.listened_at=o.second
+			WHERE o.group_id=?1 AND l.user_id=?2 AND l.track_id=?3 AND l.ingestion<>'spotify_import'),
+		EXISTS(SELECT 1 FROM spotify_plan_occurrences o JOIN listens l ON l.listened_at=o.second
+			WHERE o.group_id=?1 AND l.user_id=?2 AND l.track_id=?3 AND l.ingestion='spotify_import'
+				AND l.replay_namespace>=?4 AND l.replay_namespace<?5 AND l.external_key IS NOT NULL
+				AND l.listened_at_nanos=o.nanos
+				AND (l.external_key<o.candidate||':' OR l.external_key>=o.candidate||';')),
+		EXISTS(SELECT 1 FROM spotify_plan_occurrences o JOIN listens l ON l.listened_at=o.second
+			WHERE o.group_id=?1 AND l.user_id=?2 AND l.ingestion='spotify_import' AND (
+				(l.track_id=?3 AND l.replay_namespace>=?4 AND l.replay_namespace<?5 AND l.external_key IS NOT NULL AND
+					(l.listened_at_nanos IS NULL OR (l.listened_at_nanos<>o.nanos AND (l.listened_at_nanos=0 OR o.nanos=0)))) OR
+				(l.replay_namespace=(SELECT ?4||account FROM spotify_import_plans WHERE id=?6) AND l.external_key=o.possible_replay_key
+					AND l.listened_at_nanos IS o.nanos AND l.measured_ms IS o.measured_ms)))`,
+		group, owner, *decision.Track, spotifyhistory.AccountPrefix, spotifyhistory.AccountPrefixEnd, id).
+		Scan(&overlap, &recording, &replay)
+	if err != nil {
+		return 0, err
+	}
+	var flags int
+	if overlap {
+		flags |= spotifyhistory.ReviewOverlap
+	}
+	// Manual choices can create conflicts between groups which had no
+	// shared catalog candidate during analysis.
+	const competingGroups = `plan=?1 AND selected_track=?2 AND id<>?3
+		AND recording LIKE 'spotify:track:%' AND recording<>(SELECT recording FROM spotify_plan_groups WHERE id=?3)
+		AND (SELECT recording FROM spotify_plan_groups WHERE id=?3) LIKE 'spotify:track:%'`
+	var competing bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM spotify_plan_groups WHERE "+competingGroups+")",
+		id, *decision.Track, group).Scan(&competing); err != nil {
+		return 0, err
+	}
+	if recording || competing {
+		flags |= spotifyhistory.ReviewRecording
+	}
+	if competing && (!selected.Valid || selected.Int64 != *decision.Track) {
+		if _, err := tx.ExecContext(ctx, `UPDATE spotify_plan_groups SET decision='review',target_flags=target_flags|?4
+			WHERE decision='keep' AND `+competingGroups, id, *decision.Track, group, spotifyhistory.ReviewRecording); err != nil {
+			return 0, err
+		}
+	}
+	if replay {
+		flags |= spotifyhistory.ReviewOccurrence
+	}
+	if (!selected.Valid || selected.Int64 != *decision.Track || previousFlags != flags) && flags != 0 {
+		decision.Action = "review"
+	}
+	return flags, nil
+}
+
+const spotifyPlanReviewReady = `NOT EXISTS(SELECT 1 FROM spotify_plan_groups g WHERE g.plan=spotify_import_plans.id AND
+	(g.decision='review' OR (g.decision='keep' AND NOT EXISTS(SELECT 1 FROM tracks t WHERE t.id=g.selected_track))))`
 
 func (s *Sqlite) ChallengeSpotifyPlan(ctx context.Context, owner int32, id string, revision int64) (spotifyhistory.Confirmation, error) {
 	return s.challengeSpotifyPlan(ctx, owner, id, revision, time.Now())
@@ -420,7 +502,7 @@ func (s *Sqlite) challengeSpotifyPlan(ctx context.Context, owner int32, id strin
 	challenge := spotifyhistory.Confirmation{Revision: revision, Token: token.String(), ExpiresAt: now.Add(spotifyConfirmationLifetime).Unix()}
 	result, err := s.db.ExecContext(ctx, `UPDATE spotify_import_plans SET challenge_hash=?,challenge_expires=min(?,expires_at)
 		WHERE id=? AND owner=? AND revision=? AND approved_at IS NULL AND expires_at>?
-			AND NOT EXISTS(SELECT 1 FROM spotify_plan_groups g WHERE g.plan=spotify_import_plans.id AND g.decision='review')
+			AND `+spotifyPlanReviewReady+`
 			AND `+spotifyPlanUnchanged+` AND `+spotifyPlanAccountExists,
 		spotifyTokenHash(challenge.Token), challenge.ExpiresAt, id, owner, revision, now.Unix())
 	if err := requireSpotifyChange(result, err, spotifyhistory.ErrPlanConflict); err != nil {
@@ -446,7 +528,7 @@ func (s *Sqlite) confirmSpotifyPlan(ctx context.Context, owner int32, id string,
 	result, err := s.db.ExecContext(ctx, `UPDATE spotify_import_plans SET approved_at=?1,challenge_hash=NULL,challenge_expires=NULL
 		WHERE id=?2 AND owner=?3 AND revision=?4 AND challenge_hash=?5 AND challenge_expires>?1
 			AND approved_at IS NULL AND expires_at>?1
-			AND NOT EXISTS(SELECT 1 FROM spotify_plan_groups g WHERE g.plan=spotify_import_plans.id AND g.decision='review')
+			AND `+spotifyPlanReviewReady+`
 			AND NOT EXISTS(SELECT 1 FROM spotify_import_plans a WHERE a.owner=?3 AND a.account=spotify_import_plans.account AND a.approved_at IS NOT NULL)
 			AND `+spotifyPlanUnchanged+` AND `+spotifyPlanAccountExists,
 		now.Unix(), id, owner, confirmation.Revision, spotifyTokenHash(confirmation.Token))
@@ -465,4 +547,13 @@ func (s *Sqlite) DeleteSpotifyPlan(ctx context.Context, owner int32, id string) 
 		return err
 	}
 	return nil
+}
+
+// AbandonSpotifyPlan removes an approved but unexecuted plan. The planner
+// has no execution entry point. A future writer must add its lease/status to
+// this atomic predicate before allowing any plan to be executed.
+func (s *Sqlite) AbandonSpotifyPlan(ctx context.Context, owner int32, id string, revision int64) error {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM spotify_import_plans WHERE id=? AND owner=? AND revision=? AND approved_at IS NOT NULL`,
+		id, owner, revision)
+	return requireSpotifyChange(result, err, spotifyhistory.ErrPlanUnavailable)
 }
