@@ -1,6 +1,6 @@
 # Spotify Extended Streaming History preview
 
-Open **Settings → Listening Sources → Preview Spotify history**. Select one or more Extended Streaming History JSON files, choose a policy and select **Analyze files**. The manager validates the complete upload, reports analysis progress and can cancel the request. It performs no imports. The startup Spotify importer retains its existing rules and behavior.
+Open **Settings → Listening Sources → Preview Spotify history**. Select one or more Extended Streaming History JSON files, choose a policy and select **Analyze files**. The manager validates the complete upload, reports analysis progress and can cancel the request. Analysis writes only temporary preview data and a review plan. The separately enabled writer requires owner confirmation before it can commit listens. The startup Spotify importer retains its existing rules and behavior.
 
 Spotify’s [Extended Streaming History documentation](https://support.spotify.com/cg-en/article/understanding-your-data/) describes the timestamp as the end of playback, measured playback in milliseconds, and a track URI as a recording identifier. The preview retains the instant at the precision available in the file, up to nine fractional digits, and normalizes offsets to UTC. It requires offsets within ±23:59 and a normalized UTC year from 1 through 9999. Exact precision is used for scoped replay candidates. Broader overlap checks use the stored second. It retains title, artist, album, recording URI, measured milliseconds, start and end reasons and the skip flag during analysis. Missing and zero measurements remain distinct. The report's earliest and latest dates cover detected valid timestamps, including excluded records.
 
@@ -96,11 +96,11 @@ Migration 017 checks only pending occurrences in active plans. Other-source scro
 
 A focused AMD64 comparison inserted one synthetic scrobble in each of 200 rolled-back transactions against 300 retired jobs. Migration 016 marked all 300 retired jobs stale and averaged 0.800 ms per insert. Migration 017 marked none stale and averaged 0.099 ms. This comparison excludes transaction commit and active-plan workload.
 
-Native ARM64, the production-scale end-to-end stress test, and isolated Pi 4 mixed scrobbling and restart validation remain release gates. Use generated fixtures during development.
+The varied million-observation desktop writer run reconciled all events after cancellation and restart. It exposed growing batch latency and a five-minute HTTP restore-preview limit for the complete export. Production-scale import and recovery remain gated on performance work. Native ARM64, isolated Pi 4 mixed scrobbling and restart validation remain release gates. [Measurements and reproduction](SPOTIFY_VALIDATION.md)
 
 
 ### Representative catalog benchmark
 
-On Arch Linux AMD64, Ryzen 7 5800X with 31 GiB RAM, the synthetic plan benchmark staged eight files totaling 8,677,440 bytes and 32,000 observations across 4,000 distinct songs, artists and albums. There were 400 competing exact catalog matches. The measured matching and plan-persistence interval was 5.12 seconds with about 70.6 MiB peak process RSS in one local run. This complements the single-recording archive preview benchmark above. A million-row *persistent plan*, execution throughput and Pi 4 latency remain unverified.
+On Arch Linux AMD64, Ryzen 7 5800X with 31 GiB RAM, the synthetic plan benchmark staged eight files totaling 8,677,440 bytes and 32,000 observations across 4,000 distinct songs, artists and albums. There were 400 competing exact catalog matches. The measured matching and plan-persistence interval was 5.12 seconds with about 70.6 MiB peak process RSS in one local run. This smaller fixture complements the single-recording archive preview and the varied million-observation campaign. [Full desktop measurements and Pi gates](SPOTIFY_VALIDATION.md)
 
 Run `go test ./internal/db/sqlite -run '^$' -bench '^BenchmarkSpotifyReviewedPlanCatalog$' -benchtime=1x`.

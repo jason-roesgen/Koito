@@ -554,13 +554,22 @@ def campaign(args):
         log("restart", committed_before_resume=committed, recovery_seconds=time.monotonic()-time_before)
         app.call(route+"/execution/start","POST",{"revision":rev})
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            task=pool.submit(observe, app, route, lambda s:s["state"]=="completed")
+            task = pool.submit(observe, app, route, lambda status: status["state"] == "completed",
+                               timeout=args.execution_timeout)
             for _ in range(args.execution_scrobbles):
                 if task.done():
                     break
                 scrobble("running_after_restart")
                 time.sleep(args.scrobble_interval)
-            final=task.result()
+            if args.late_scrobbles and not task.done():
+                observe(app, route, lambda status: status["committed"] >= args.late_after or status["state"] == "completed",
+                        timeout=args.execution_timeout)
+                for _ in range(args.late_scrobbles):
+                    if task.done():
+                        break
+                    scrobble("running_late")
+                    time.sleep(args.scrobble_interval)
+            final = task.result()
         assert final["committed"]==expected["committed"] and final["pending"]==0 and final["replayed"]==0,final
         log("completion", seconds=time.monotonic()-start, **final)
         verify(app, index, scope, expected, my_scrobbles)
@@ -610,11 +619,16 @@ if __name__ == "__main__":
     p.add_argument("--files", type=int, default=100)
     p.add_argument("--retired", type=int, default=300)
     p.add_argument("--portable", action="store_true")
+    p.add_argument("--execution-timeout", type=int, default=7200,
+                   help="Maximum seconds to wait for execution after the forced restart")
     p.add_argument("--execution-scrobbles", type=int, default=12)
     p.add_argument("--scrobble-interval", type=float, default=.1)
+    p.add_argument("--late-scrobbles", type=int, default=0)
+    p.add_argument("--late-after", type=int, default=410_000, help="Committed listens before the late traffic wave")
     options=p.parse_args()
     if not (20 <= options.recordings < options.observations - 100 and 2 <= options.files <= 128
             and options.files * 10 < options.observations <= 1_200_000 and options.retired >= 0
-            and options.execution_scrobbles >= 0 and options.scrobble_interval >= 0):
+            and options.execution_timeout > 0 and options.execution_scrobbles >= 0 and options.scrobble_interval >= 0
+            and options.late_scrobbles >= 0 and options.late_after >= 0):
         p.error("dataset or traffic settings are outside supported synthetic bounds")
     campaign(options)

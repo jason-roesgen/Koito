@@ -1,0 +1,91 @@
+# Spotify import writer acceptance
+
+This campaign exercised the development writer at `1496018` with migration 017 on 15 December 2026. It used exclusively generated listening history and isolated localhost instances. The writer passed the desktop integrity and recovery checks. Production-scale operation remains gated on writer scaling and HTTP restore. The writer remains disabled by default.
+
+## Reproduce locally
+
+Build from the repository root on Linux with Go and Python 3.11 or later. Use a fresh directory with room for the generated archive, the source and restore databases and WALs, both portable files and their comparison database. The harness starts loopback-only servers, supplies its own synthetic login and skips normal startup imports and external providers. Use the same storage class as the hardware under evaluation.
+
+```sh
+bench_dir=$(mktemp -d /tmp/koito-spotify-writer.XXXXXXXX)
+python .github/scripts/spotify_benchmark_overlay.py "$bench_dir"
+go build -overlay "$bench_dir/timings.json" -o "$bench_dir/koito" ./cmd/api
+PYTHONDONTWRITEBYTECODE=1 python .github/scripts/benchmark_spotify_execution.py \
+  "$bench_dir/koito" "$bench_dir/campaign" --portable \
+  --execution-scrobbles 132 --scrobble-interval .3 --late-scrobbles 24 \
+  > "$bench_dir/campaign.log" 2>&1
+PYTHONDONTWRITEBYTECODE=1 python .github/scripts/test_spotify_execution_scenarios.py \
+  "$bench_dir/koito" "$bench_dir/scenarios" > "$bench_dir/scenarios.log" 2>&1
+```
+
+An ordinary `go build -o "$bench_dir/koito" ./cmd/api` also works. The optional build overlay only logs elapsed time around the worker's batch commit call and leaves the repository source untouched. For a shorter trial, use `--observations 5000 --recordings 120 --files 5 --retired 2`. The application output and generated data stay in the selected directory.
+
+## Correctness gate
+
+Focused synthetic tests reproduced both failures on `c62b86b`. Contradictory offline evidence completed as a replay, and an unrelated same-second listen incorrectly stopped a partially committed import. Both now pass. The focused suite also covered exact immutable evidence after catalog or source corrections, owner isolation, lease fencing, atomic batch rollback, pending offline overlaps, portable replay links and older-format compatibility.
+
+```sh
+go test -count=1 -v ./internal/db/sqlite ./internal/portable ./engine \
+  -run 'TestSpotify(Execution|Offline|StagedPreview)|TestPortable'
+go test -count=1 ./internal/spotifyhistory ./internal/portable
+```
+
+The smaller HTTP scenarios verified exact-file retries in reverse file order, a lower eligibility threshold adding only the previously ineligible occurrence, and changed offline evidence remaining in review. An explicitly linked replay restored into a fresh database was recognized without its original job. In a 4,000-row import, an HTTP scrobble matching a pending recording and timestamp preserved 256 committed rows and returned the remaining 3,744 for review. Retiring that job preserved committed history. Its replacement plan replayed the 256 prior commits, excluded the one overlap and committed the other 3,743. Deleting or abandoning the retired job returned HTTP 404. Retired jobs are excluded from invalidation and remain stored, so long-term disk usage and a retention policy are separate work.
+
+## Desktop workload
+
+One run used Arch Linux, Linux 7.3.8-arch1-1 on x86-64, an AMD Ryzen 7 5800X with 16 logical CPUs, 31 GiB RAM and tmpfs under `/tmp`. These measurements are for disposable processes and loopback HTTP on memory-backed storage. Startup logged warnings for optional libvips OpenSlide and Poppler modules. The scenarios exercised neither format. Go SQLite connections used WAL, foreign keys and a 5-second busy timeout. Staging used disk-backed temporary tables. The benchmark reports peak RSS and logical scratch, database and WAL sizes separately. Peaks can occur at different times.
+
+The generated archive contained 1,000,000 observations in 100 JSON files, 30,001 distinct Spotify URIs, 250,002 offline observations and 399,995 observations under 30 seconds. The seeded catalog contained 30,000 tracks, 4,200 artists and 10,000 albums. There were 300 pre-existing retired jobs. Fixtures covered competing URIs, overlapping files, duplicate observations, independent offline plays with the same exported timestamp and a cross-source overlap. Separate smaller fixtures exercised changed evidence and explicit replay links.
+
+The 30-second policy made 600,005 observations eligible. Independent file digests, ordinals and expected outcomes were saved to a SQLite manifest before upload. The review resolved four explicit exclusions and authorized 600,001 new events. The analysis also reported one estimated repeat across files. That estimate overlaps the explicit exclusion of the duplicate group and does not add another persisted event or another excluded input.
+
+| Stage | Desktop result |
+| --- | --- |
+| Archive generation | 11.91 s, 287,290,590 bytes total, largest file 2,874,586 bytes |
+| Catalog and retired-job seed | 0.96 s |
+| HTTP upload and staging | 7.16 s, exact digests and observation counts for all 100 files |
+| Analysis and persisted plan | 178.27 s total, 14.64 s to first streamed progress, 147.74 s between first and last progress, 15.88 s from last progress to persisted report |
+| Grouped review and confirmation | 30,001 groups over 601 pages, five decision requests, 2.57 s including confirmation |
+| Review latency | Page p50 3.13 ms, p95 10.60 ms, p99 11.09 ms, max 14.07 ms. Challenge and confirmation together 58.32 ms |
+| Draft deletion and concurrent scrobble | 44.01 ms combined |
+| Worker wall time | 46 min 30 s from first logged batch to last, including pauses, client polling, cancellation and both restarts |
+| Active batch time and throughput | 2,501.71 s across 18,752 successful batch-loop calls, approximately 240 committed events/s in those calls and 215/s across writer wall time |
+| Batch latency | p50 133.12 ms, p95 235.38 ms, p99 244.24 ms, max 271.87 ms |
+| Source resources | Peak RSS 98.48 MiB across the source processes. Peak open scratch estimate 1.51 GiB, peak allocated WAL 414.16 MiB, final main database 815.86 MiB |
+
+The three analysis intervals use the public stream as their boundary. The last interval includes final analysis work and the persistent-plan commit. It is an upper bound on plan persistence alone, which was not separately instrumented.
+
+The completed writer matched the independent occurrence ledger in both directions. There were 600,001 committed Spotify events, 399,995 ineligible observations, four reviewed exclusions, and zero replays, pending observations, conflicts or failed batches. The committed Spotify events totaled exactly 150,957,744,320 measured milliseconds, with the intended recording and provenance on every event. The plan’s four excluded ledger rows remained marked pending at the occurrence level because their parent decisions disallow execution. The application reported zero pending executable observations. SQLite integrity and foreign-key checks passed. All 300 seeded retired jobs remained present with zero invalidations.
+
+### Writer scaling
+
+Median batch times across consecutive windows of about 100,000 events were 40.06, 77.28, 113.84, 151.81, 190.51 and 227.52 ms. The first 100 batches after restart averaged 21.05 ms. At around 250,000 committed listens, batches averaged 113.10 ms over a 100-batch window. Early short-run throughput does not describe the full import.
+
+A read-only SQLite 3.55.0 query probe at 261,120 commits used actual pending observations as inputs. The batch cursor query used `spotify_plan_groups_page` and the occurrences primary key in 0.28 ms. The exact replay check used both the portable identity and expression indexes. The Spotify branch of migration 017's insert invalidation predicate walked the active plan’s groups and their occurrence ranges before reaching the current pending occurrence. The sampled lookup used about 1.10 million SQLite virtual-machine steps and 51 ms. At 351,520 commits it used about 1.50 million steps and 70 ms. The deployed trigger can short-circuit after its plan becomes stale within the same transaction, so that lookup time must not be multiplied by every row of a batch. The probe isolates a growing scan in the pending-conflict check. It does not apportion all batch time.
+
+An optimization follow-up should measure targeted probes by pending timestamp, offline timestamp, portable origin and occurrence identity. It must retain owner and account scope and still detect real conflicts between different active plans and normal ingestion. Repeat the varied desktop run and mix traffic on native ARM64 before allowing a production-scale import.
+
+### Mixed traffic
+
+The main run used 18 HTTP submissions at distinct generated times across upload, plan preparation, draft cleanup, execution and restart. A separate loopback client added 120 submissions at 300 ms spacing plus request latency while the writer advanced from 26,048 to 61,280 commits. It mixed existing and newly created catalog recordings. All 120 returned HTTP 200 and each had exactly one corresponding listening event. No HTTP 503, other errors or recovered retries occurred in that sample. Scrobble response latency was 41.05 ms at p50, 763.48 ms at p95, 1,779.64 ms at p99 and 3,656.43 ms at maximum. A late wave of 24 more requests advanced from 414,240 to 420,544 commits. All 24 persisted without a retry. Late response p50 was 1,073 ms, p95 2,616 ms, p99 2,922 ms and maximum 3,115 ms. Across all waves there were 162 successful submissions with 162 distinct persisted listens and no 503s or other errors.
+
+In separate small rehearsals, creating an unrelated catalog item during initial preparation changed the global preparation snapshot. The plan was rejected as stale, and analyzing the same staged files again created the plan. This occurs before confirmation and is distinct from the approved writer's pending-conflict checks. The measured million-row plan completed during the scheduled HTTP activity without retrying. The harness respects HTTP 503 with `Retry-After: 5` when it does occur. These synthetic clients do not establish Navidrome's real retry behavior.
+
+### Recovery
+
+The main worker paused at 288 committed and 599,713 pending. The paused instance exported 295 events, including the generated scrobbles and seeded overlap. The 213,154-byte v4 export took 10 ms. Preview took 174 ms, restore 175 ms and re-export 6 ms. The comparison checked the portable identity, all event evidence and referenced core catalog records by value.
+
+The worker then resumed. The harness killed the application process during execution and reopened the same SQLite database. Before restart the cursor and rows both showed 512 commits. Recovery waited 29.32 seconds for the lease to expire. The runner resumed the same approved plan through the HTTP API. The original controller reached its 30-minute observation timeout while the worker was healthy. After the controller stopped its disposable server, the follow-on verifier reopened that exact database, waited for the lease and resumed at 472,992 commits. The published harness now defaults to a two-hour observation limit.
+
+The portable format records committed history, source and catalog provenance, measured milliseconds, offline timestamp evidence and explicit replay links. Full SQLite backups remain necessary for approvals, execution state and pending observations. Keep the complete upgraded database when rehearsing rollback so that committed results can be reconciled after returning to a compatible earlier backup. [Portable contract and recovery](PORTABLE_HISTORY.md)
+
+### Complete portable transfer
+
+The full v4 export contained 600,164 events in 414,631,809 bytes, including the 162 acknowledged scrobbles and the seeded overlap. A fresh GET downloaded the identical stream in 11.49 seconds, verified by SHA-256. The destination's HTTP preview hit its five-minute limit while checking event 401,374. The connection closed before Apply. The destination retained zero listens and zero tracks, and its integrity and foreign-key checks passed. Destination peaks during the preview were 84.10 MiB RSS, 508.16 MiB of open scratch files and 371.62 MiB of allocated WAL. The v2 and v3 endpoints each returned HTTP 409 against the exact completed source. The retired plan could still report its final totals and had no supported purge route.
+
+A diagnostic test exercised the unchanged SQLite restore implementation with a longer test deadline, bypassing HTTP. It restored all 600,164 events in 6 min 9.66 s and re-exported them in 8.35 s. A disk-backed comparison matched all 600,164 portable identities, event evidence and core catalog associations. The restored database passed integrity and foreign-key checks and contained no import jobs. Operator-supported recovery of this file remains outside the current HTTP preview budget.
+
+### Isolated ARM64 gate
+
+Use an exact candidate image on a separate Pi 4 container with its own generated archive, database, storage mount and local-only test account. Start with the small recovery and mixed writer fixtures. Measure the large workload separately with representative storage, scrobbling and browsing pressure. Compare all persisted events with the independent ledger, verify accuracy after an interruption, and record HTTP tails, 503 responses with retries, RSS, WAL and temporary storage. Check the real Navidrome retry behavior against the isolated instance before relying on it. Keep portable restore in a separate test window because its preview and apply hold the SQLite writer. Preserve both databases during backup-based rollback. Pi capacity and latency require isolated measurements on the intended storage.
