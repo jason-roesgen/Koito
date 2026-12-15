@@ -30,7 +30,7 @@ type spotifyPlanSnapshot struct {
 }
 
 const stageSpotifyPlan = `
-CREATE TEMP TABLE plan_ordinals (file INTEGER, ordinal INTEGER, fingerprint TEXT NOT NULL, occurrence_id TEXT NOT NULL, portable_origin TEXT NOT NULL, PRIMARY KEY(file,ordinal)) WITHOUT ROWID;
+CREATE TEMP TABLE plan_ordinals (file INTEGER, ordinal INTEGER, fingerprint TEXT NOT NULL, occurrence_id TEXT NOT NULL, portable_origin TEXT NOT NULL, spotify_timestamp_evidence TEXT, PRIMARY KEY(file,ordinal)) WITHOUT ROWID;
 CREATE TEMP TABLE plan_assessments (
 	fingerprint TEXT PRIMARY KEY, recording TEXT NOT NULL, flags INTEGER NOT NULL, track INTEGER NOT NULL,
 	candidate TEXT NOT NULL, second INTEGER NOT NULL, nanos INTEGER NOT NULL, measured_ms INTEGER, replay_key TEXT
@@ -111,18 +111,27 @@ func analyzeSpotifyPlan(ctx context.Context, conn *sql.Conn, owner int32, accoun
 			return snapshot, err
 		}
 	}
-	pointer, err := tx.PrepareContext(ctx, "INSERT INTO temp.plan_ordinals VALUES (?,?,?,?,?)")
+	pointer, err := tx.PrepareContext(ctx, "INSERT INTO temp.plan_ordinals VALUES (?,?,?,?,?,?)")
 	if err != nil {
 		return snapshot, err
 	}
 	defer pointer.Close()
 	err = stageSpotifyFiles(ctx, tx, policy, records, spotifyhistory.PreviewLimits{Files: spotifyhistory.DraftMaxFiles, Records: spotifyhistory.DraftMaxRecords}, report,
-		func(file, ordinal int64, fingerprint string) error {
+		func(file, ordinal int64, fingerprint string, evidence *spotifyhistory.TimestampEvidence) error {
 			if file < 1 || file > int64(len(receipts)) || ordinal > receipts[file-1].Records {
 				return spotifyhistory.ErrFormat
 			}
 			occurrence, origin := spotifyhistory.PlannedOccurrenceIdentity(account, receipts[file-1].Digest, ordinal)
-			_, err := pointer.ExecContext(ctx, file, ordinal, fingerprint, occurrence, origin)
+			var saved *string
+			if evidence != nil {
+				raw, err := json.Marshal(evidence)
+				if err != nil {
+					return err
+				}
+				value := string(raw)
+				saved = &value
+			}
+			_, err := pointer.ExecContext(ctx, file, ordinal, fingerprint, occurrence, origin, saved)
 			return err
 		})
 	if err != nil {
@@ -130,8 +139,10 @@ func analyzeSpotifyPlan(ctx context.Context, conn *sql.Conn, owner int32, accoun
 	}
 	// Staging touched TEMP only. Capture the destination snapshot immediately
 	// before matching and restrict history invalidation to the staged UTC-day range.
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(min(second/86400),0),coalesce(max(second/86400),-1),
-		coalesce(min(second),0),coalesce(max(second),-1)
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(min(min(second,coalesce(offline_ms/1000,second))/86400),0),
+		coalesce(max(max(second,coalesce(offline_ms/1000,second))/86400),-1),
+		coalesce(min(min(second,coalesce(offline_ms/1000,second))),0),
+		coalesce(max(max(second,coalesce(offline_ms/1000,second))),-1)
 		FROM temp.spotify_preview_observations`).Scan(&snapshot.firstDay, &snapshot.lastDay, &snapshot.firstSecond, &snapshot.lastSecond); err != nil {
 		return snapshot, err
 	}
@@ -221,7 +232,8 @@ func persistSpotifyPlan(ctx context.Context, conn *sql.Conn, owner int32, accoun
 	}
 	// The grouping key is independent of the order in which files were uploaded.
 	if _, err := tx.ExecContext(ctx, `INSERT INTO spotify_plan_occurrences
-		SELECT G.id,F.digest,O.ordinal,O.occurrence_id,O.portable_origin,A.candidate,A.fingerprint,A.second,A.nanos,A.measured_ms,A.replay_key
+		(group_id,file_digest,ordinal,occurrence_id,portable_origin,candidate,evidence,second,nanos,measured_ms,possible_replay_key,spotify_timestamp_evidence)
+		SELECT G.id,F.digest,O.ordinal,O.occurrence_id,O.portable_origin,A.candidate,A.fingerprint,A.second,A.nanos,A.measured_ms,A.replay_key,O.spotify_timestamp_evidence
 		FROM spotify_plan_groups G JOIN temp.plan_assessments A
 			ON A.recording=G.recording AND A.flags=G.flags AND A.track=coalesce(G.suggested_track,0)
 		JOIN temp.plan_ordinals O ON O.fingerprint=A.fingerprint JOIN temp.plan_files F ON F.file=O.file
@@ -314,7 +326,13 @@ func (s *Sqlite) ListSpotifyPlanGroups(ctx context.Context, owner int32, id stri
 	if err := s.requireSpotifyPlanAccess(ctx, owner, id); err != nil {
 		return spotifyhistory.PlanPage{}, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT g.id,g.recording,g.title,g.artist,g.album,g.flags|g.target_flags,g.target_flags,g.suggested_track,g.selected_track,g.observations,g.decision
+	rows, err := s.db.QueryContext(ctx, `SELECT g.id,g.recording,g.title,g.artist,g.album,g.flags|g.target_flags,g.target_flags,g.suggested_track,g.selected_track,g.observations,g.decision,
+		(SELECT json_group_array(json(evidence)) FROM (
+			SELECT o.spotify_timestamp_evidence AS evidence FROM spotify_plan_occurrences o
+			WHERE o.group_id=g.id AND o.spotify_timestamp_evidence IS NOT NULL
+			ORDER BY coalesce(date(o.second,'unixepoch')<>date(o.offline_second,'unixepoch'),0) DESC,
+				(json_extract(o.spotify_timestamp_evidence,'$.offline_status') IN ('negative','malformed','overflow','out_of_range')) DESC,
+				o.offline_second IS NOT NULL DESC, o.file_digest,o.ordinal LIMIT 3))
 		FROM spotify_plan_groups g JOIN spotify_import_plans p ON p.id=g.plan
 		WHERE p.id=? AND p.owner=? AND g.id>? ORDER BY g.id LIMIT ?`,
 		id, owner, after, spotifyhistory.PlanPageSize+1)
@@ -329,7 +347,11 @@ func (s *Sqlite) ListSpotifyPlanGroups(ctx context.Context, owner int32, id stri
 			break
 		}
 		var g spotifyhistory.PlanGroup
-		if err := rows.Scan(&g.ID, &g.Recording, &g.Title, &g.Artist, &g.Album, &g.Flags, &g.TargetFlags, &g.SuggestedTrack, &g.SelectedTrack, &g.Observations, &g.Decision); err != nil {
+		var samples string
+		if err := rows.Scan(&g.ID, &g.Recording, &g.Title, &g.Artist, &g.Album, &g.Flags, &g.TargetFlags, &g.SuggestedTrack, &g.SelectedTrack, &g.Observations, &g.Decision, &samples); err != nil {
+			return page, err
+		}
+		if err := json.Unmarshal([]byte(samples), &g.TimestampSamples); err != nil {
 			return page, err
 		}
 		page.Groups = append(page.Groups, g)
@@ -437,7 +459,7 @@ func reassessSpotifyTarget(ctx context.Context, tx *sql.Tx, owner int32, id stri
 	}
 	var overlap, recording, replay bool
 	err = tx.QueryRowContext(ctx, `SELECT
-		EXISTS(SELECT 1 FROM spotify_plan_occurrences o JOIN listens l ON l.listened_at=o.second
+		EXISTS(SELECT 1 FROM spotify_plan_occurrences o JOIN listens l ON l.listened_at IN (o.second,o.offline_second)
 			WHERE o.group_id=?1 AND l.user_id=?2 AND l.track_id=?3 AND l.ingestion<>'spotify_import'),
 		EXISTS(SELECT 1 FROM spotify_plan_occurrences o JOIN listens l ON l.listened_at=o.second
 			WHERE o.group_id=?1 AND l.user_id=?2 AND l.track_id=?3 AND l.ingestion='spotify_import'

@@ -11,7 +11,7 @@ import (
 
 const stageSpotify = `CREATE TEMP TABLE spotify_preview_observations (
 	file INTEGER NOT NULL, fingerprint TEXT NOT NULL, recording TEXT NOT NULL, candidate TEXT NOT NULL,
-    second INTEGER NOT NULL, nanos INTEGER NOT NULL, measured INTEGER,
+    second INTEGER NOT NULL, nanos INTEGER NOT NULL, measured INTEGER, offline_ms INTEGER,
 	occurrences INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(file,fingerprint)
 ) WITHOUT ROWID;
 CREATE TEMP TABLE spotify_preview_labels (
@@ -21,7 +21,7 @@ CREATE TEMP TABLE spotify_preview_labels (
 ) WITHOUT ROWID;`
 
 const groupSpotify = `WITH observations AS (
-	SELECT fingerprint,recording,candidate,second,nanos,measured,
+	SELECT fingerprint,recording,candidate,second,nanos,measured,offline_ms,
 		SUM(occurrences) AS total, MAX(occurrences) AS multiplicity
 	FROM temp.spotify_preview_observations GROUP BY fingerprint
 ), recordings AS (
@@ -29,8 +29,10 @@ const groupSpotify = `WITH observations AS (
         CASE WHEN MIN(track)=MAX(track) THEN MAX(track) ELSE 0 END AS track
     FROM temp.spotify_preview_labels GROUP BY recording
 )
-SELECT fingerprint,observations.recording,candidate,second,nanos,measured,total,multiplicity,
-	COUNT(*) OVER(PARTITION BY second)>1 OR multiplicity>1, COUNT(*) OVER(PARTITION BY candidate)>1,
+SELECT fingerprint,observations.recording,candidate,second,nanos,measured,offline_ms,total,multiplicity,
+	COUNT(*) OVER(PARTITION BY second)>1 OR multiplicity>1, (COUNT(*) OVER(PARTITION BY candidate,offline_ms)>1
+        OR (COUNT(*) OVER(PARTITION BY candidate)>1 AND min(offline_ms IS NOT NULL) OVER(PARTITION BY candidate)=0)
+        OR (offline_ms IS NOT NULL AND COUNT(*) OVER(PARTITION BY observations.recording,offline_ms)>1)),
     status,coalesce(track,0)
 FROM observations JOIN recordings USING(recording) ORDER BY observations.recording,fingerprint`
 
@@ -82,9 +84,9 @@ func (s *Sqlite) PreviewSpotifyObservations(ctx context.Context, owner int32, ac
 	return report, tx.Rollback()
 }
 
-func stageSpotifyFiles(ctx context.Context, tx *sql.Tx, policy spotifyhistory.Policy, files spotifyhistory.Observations, limits spotifyhistory.PreviewLimits, report *spotifyhistory.Report, stageOccurrence func(file, ordinal int64, fingerprint string) error) error {
-	stage, err := tx.PrepareContext(ctx, `INSERT INTO temp.spotify_preview_observations(file,fingerprint,recording,candidate,second,nanos,measured)
-        VALUES(?,?,?,?,?,?,?) ON CONFLICT(file,fingerprint) DO UPDATE SET occurrences=occurrences+1`)
+func stageSpotifyFiles(ctx context.Context, tx *sql.Tx, policy spotifyhistory.Policy, files spotifyhistory.Observations, limits spotifyhistory.PreviewLimits, report *spotifyhistory.Report, stageOccurrence func(file, ordinal int64, fingerprint string, evidence *spotifyhistory.TimestampEvidence) error) error {
+	stage, err := tx.PrepareContext(ctx, `INSERT INTO temp.spotify_preview_observations(file,fingerprint,recording,candidate,second,nanos,measured,offline_ms)
+        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(file,fingerprint) DO UPDATE SET occurrences=occurrences+1`)
 	if err != nil {
 		return err
 	}
@@ -125,11 +127,15 @@ func stageSpotifyFiles(ctx context.Context, tx *sql.Tx, policy spotifyhistory.Po
 			}
 			fingerprint := e.Fingerprint()
 			if stageOccurrence != nil {
-				if err := stageOccurrence(report.Files, ordinal, fingerprint); err != nil {
+				if err := stageOccurrence(report.Files, ordinal, fingerprint, e.TimestampEvidence); err != nil {
 					return err
 				}
 			}
-			_, err := stage.ExecContext(ctx, report.Files, fingerprint, recording, e.ReplayCandidate(), e.Time.Unix(), e.Time.Nanosecond(), e.MeasuredMS)
+			var offlineMS *int64
+			if e.TimestampEvidence != nil {
+				offlineMS = e.TimestampEvidence.OfflineMS
+			}
+			_, err := stage.ExecContext(ctx, report.Files, fingerprint, recording, e.ReplayCandidate(), e.Time.Unix(), e.Time.Nanosecond(), e.MeasuredMS, offlineMS)
 			return err
 		})
 		if err != nil {
@@ -146,7 +152,7 @@ func stageSpotifyFiles(ctx context.Context, tx *sql.Tx, policy spotifyhistory.Po
 type spotifyObservation struct {
 	fingerprint, recording, candidate  string
 	second, nanos, total, multiplicity int64
-	measured                           sql.NullInt64
+	measured, offlineMS                sql.NullInt64
 	sameSecond, competingEvidence      bool
 }
 
@@ -177,7 +183,7 @@ func analyzeSpotify(ctx context.Context, tx *sql.Tx, owner int32, namespace stri
 		var o spotifyObservation
 		var status int
 		var track int64
-		if err = rows.Scan(&o.fingerprint, &o.recording, &o.candidate, &o.second, &o.nanos, &o.measured, &o.total, &o.multiplicity, &o.sameSecond, &o.competingEvidence, &status, &track); err != nil {
+		if err = rows.Scan(&o.fingerprint, &o.recording, &o.candidate, &o.second, &o.nanos, &o.measured, &o.offlineMS, &o.total, &o.multiplicity, &o.sameSecond, &o.competingEvidence, &status, &track); err != nil {
 			return err
 		}
 		if o.recording != recording {
@@ -343,7 +349,7 @@ func classifySpotifyObservation(ctx context.Context, tx *sql.Tx, owner int32, na
         EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND listened_at=?2 AND ingestion='spotify_import'
             AND replay_namespace IN (?4,'legacy'))
         OR EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND replay_namespace=?4 AND external_key=?5),
-        EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND listened_at=?2 AND track_id=?3 AND ingestion<>'spotify_import'),
+        EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND listened_at IN (?2,?12/1000) AND track_id=?3 AND ingestion<>'spotify_import'),
         EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND listened_at=?2
             AND (track_id=?3 OR replay_namespace=?11) AND listened_at_nanos IS ?6 AND ingestion='spotify_import'
             AND replay_namespace>=?7 AND replay_namespace<?8 AND external_key IS NOT NULL
@@ -352,7 +358,7 @@ func classifySpotifyObservation(ctx context.Context, tx *sql.Tx, owner int32, na
             AND ingestion='spotify_import' AND external_key IS NOT NULL AND
             (listened_at_nanos IS NULL OR (listened_at_nanos<>?6 AND (listened_at_nanos=0 OR ?6=0))))`,
 		owner, o.second, track, spotifyhistory.ReplayNamespace, o.fingerprint, o.nanos,
-		spotifyhistory.AccountPrefix, spotifyhistory.AccountPrefixEnd, o.candidate+":", o.candidate+";", namespace).Scan(&legacy, &cross, &recordingConflict, &precisionConflict)
+		spotifyhistory.AccountPrefix, spotifyhistory.AccountPrefixEnd, o.candidate+":", o.candidate+";", namespace, o.offlineMS).Scan(&legacy, &cross, &recordingConflict, &precisionConflict)
 	if err != nil {
 		return assessment, err
 	}
@@ -388,9 +394,10 @@ func spotifyReplayCandidates(ctx context.Context, tx *sql.Tx, owner int32, names
 	// The occurrence token is separate from the candidate and optional evidence.
 	// Cap the lookup at two: any competing stored occurrences make it ambiguous.
 	rows, err := tx.QueryContext(ctx, `SELECT external_key,
-        listened_at=?1 AND listened_at_nanos IS ?2 AND measured_ms IS ?3 AND ingestion='spotify_import'
-        FROM listens WHERE user_id=?4 AND replay_namespace=?5 AND external_key>=?6 AND external_key<?7 LIMIT 2`,
-		o.second, o.nanos, o.measured, owner, namespace, o.candidate+":", o.candidate+";")
+        listened_at=?1 AND listened_at_nanos IS ?2 AND measured_ms IS ?3 AND ingestion='spotify_import' AND spotify_offline_ms IS ?8
+        FROM listens WHERE user_id=?4 AND replay_namespace=?5 AND external_key>=?6 AND external_key<?7
+        AND (spotify_offline_ms IS ?8 OR spotify_offline_ms IS NULL OR ?8 IS NULL) LIMIT 2`,
+		o.second, o.nanos, o.measured, owner, namespace, o.candidate+":", o.candidate+";", o.offlineMS)
 	if err != nil {
 		return 0, "", err
 	}
@@ -410,5 +417,18 @@ func spotifyReplayCandidates(ctx context.Context, tx *sql.Tx, owner int32, names
 			match = key
 		}
 	}
-	return count, match, rows.Err()
+	if err := rows.Err(); err != nil || count != 0 || !o.offlineMS.Valid {
+		return count, match, err
+	}
+	// A changed offline timestamp in the same candidate cohort, or a matching
+	// offline instant with changed exported time, warrants review without a replay key.
+	var possible bool
+	err = tx.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND replay_namespace=?2 AND external_key>=?3 AND external_key<?4)
+		OR EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND replay_namespace=?2 AND spotify_offline_ms=?5)`,
+		owner, namespace, o.candidate+":", o.candidate+";", o.offlineMS).Scan(&possible)
+	if possible {
+		count = 1
+	}
+	return count, "", err
 }

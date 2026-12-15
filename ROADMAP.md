@@ -1,6 +1,6 @@
 # Koito JR roadmap
 
-Last updated 15 December 2026 · Listening Sources Phase 3B.2 plan integrity
+Last updated 15 December 2026 · Listening Sources Phase 3B.2 offline playback compatibility
 
 Koito JR is my self-hosted Koito fork for exploring my listening history, mainly from Navidrome. This roadmap records where the project stands, what I’d like to add, and what each idea depends on. Version numbers are tentative. The scope is private listening analytics.
 
@@ -74,7 +74,8 @@ Local hardening covers non-destructive catalog merges, independent concurrent Li
 
 | Feature | Status | What exists and what’s needed |
 |---|---|---|
-| Better Spotify Extended Streaming History imports | **Review and confirmation implemented locally** | The manager analyzes multi-file eligibility, owner-scoped replays and overlaps, catalog matches and duration coverage. The startup importer keeps its existing behavior. Phase 3B.2 owns the write workflow and reconciliation. [Preview details](SPOTIFY_PREVIEW.md) |
+| Better Spotify Extended Streaming History imports | **Review, confirmation and offline evidence implemented locally** | The manager analyzes multi-file eligibility, owner-scoped replays and overlaps, catalog matches and duration coverage. The startup importer keeps its existing behavior. Phase 3B.2 owns the write workflow and reconciliation. [Preview details](SPOTIFY_PREVIEW.md) |
+| Spotify offline timestamps | **Implemented locally** | Migration 015 preserves separate exported and validated offline evidence, updates occurrence and overlap review, and transfers the evidence through portable v4. Exported time remains the default chronology. Durable ingestion is pending. |
 | Actual listening duration | **Storage implemented locally** | The compatibility importer saves nullable event milliseconds without populating catalog duration from playback. Estimated time still uses catalog duration. Measured and best-available rankings, and reconciliation for older imports remain planned. Lossless portable v3 preserves existing measured duration. |
 | Source identification and filtering | **Management implemented locally** | History starts unclassified. The Settings manager classifies the owner’s history and migration 008 stores attribution for future plays. Shared analytics keep their all-recorded scope until the source selector is implemented. |
 | Improved duplicate detection | **Event identity implemented locally** | Stable event IDs, immutable owner-and-origin replay identity and safe same-second deletion are in place. Source assignment leaves replay identity intact. Spotify reconciliation and cross-source overlap review remain planned. |

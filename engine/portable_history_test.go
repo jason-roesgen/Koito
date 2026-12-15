@@ -55,6 +55,9 @@ func TestPortableHistoryAuthorizationAndDestination(t *testing.T) {
 		return raw
 	}
 	const endpoint = "/apis/portable-history/v2/"
+	const endpointV4 = "/apis/portable-history/v4/"
+	request("GET", endpointV4, "", "", "", nil, "", 401)
+	require.Contains(t, string(request("GET", endpointV4, session, "", "", nil, "", 200)), portable.HeaderV4)
 	request("GET", endpoint, "", "", "", nil, "", 401)
 	exported := request("GET", endpoint, session, "", "", nil, "", 200)
 	require.Contains(t, string(exported), "owner-fixture")
@@ -62,6 +65,7 @@ func TestPortableHistoryAuthorizationAndDestination(t *testing.T) {
 	require.NotContains(t, string(otherExport), "owner-fixture")
 	request("POST", endpoint, otherSession.ID.String(), "1", "restore", exported, "", 403)
 	destination := strconv.Itoa(int(other.ID))
+	request("POST", endpointV4, otherSession.ID.String(), destination, "preview", exported, "same-origin", 200)
 	request("POST", endpoint, otherSession.ID.String(), destination, "restore", exported, "cross-site", 403)
 	type previewResponse struct {
 		portable.Result

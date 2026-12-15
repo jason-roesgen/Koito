@@ -56,7 +56,7 @@ func PortableHistoryRoutes(r chi.Router, store db.PortableHistoryStore) {
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch chi.URLParam(r, "version") {
-			case "v2", "v3":
+			case "v2", "v3", "v4":
 			default:
 				http.NotFound(w, r)
 				return
@@ -100,6 +100,10 @@ func PortableHistoryRoutes(r chi.Router, store db.PortableHistoryStore) {
 		defer file.Close()
 		info, err := spoolPortableExport(ctx, store, owner, file, portableHistoryVersion(r))
 		if err != nil {
+			if errors.Is(err, portable.ErrTimestampEvidence) {
+				utils.WriteError(w, "use portable history v4 to export Spotify timestamp evidence", http.StatusConflict)
+				return
+			}
 			if errors.Is(err, portable.ErrPrecision) {
 				utils.WriteError(w, "use portable history v3 to export precise timestamps", http.StatusConflict)
 				return
@@ -196,7 +200,10 @@ func PortableHistoryRoutes(r chi.Router, store db.PortableHistoryStore) {
 }
 
 func portableHistoryVersion(r *http.Request) int {
-	if chi.URLParam(r, "version") == "v3" {
+	switch chi.URLParam(r, "version") {
+	case "v4":
+		return portable.Version4
+	case "v3":
 		return portable.Version3
 	}
 	return portable.Version2

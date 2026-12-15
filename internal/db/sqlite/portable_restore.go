@@ -216,9 +216,18 @@ func validPortableEvent(e portable.Event) error {
 func restorePortableEvent(ctx context.Context, tx *sql.Tx, owner int32, e portable.Event) (bool, error) {
 	// Source/provenance and track assignment are mutable. A recognized replay
 	// keeps the destination's current classification and corrected catalog link.
+	var evidence *string
+	if e.SpotifyTimestamp != nil {
+		raw, err := json.Marshal(e.SpotifyTimestamp)
+		if err != nil {
+			return false, err
+		}
+		encoded := string(raw)
+		evidence = &encoded
+	}
 	const facts = `SELECT listened_at=? AND listened_at_nanos IS ? AND client=? AND ingestion=? AND measured_ms IS ?
-		AND replay_namespace=? AND external_key IS ? AND portable_recording_evidence=? FROM listens WHERE user_id=? AND `
-	args := []any{e.Second, e.Nanos, e.Client, e.Ingestion, e.MeasuredMS, e.Namespace, e.ExternalKey, e.RecordingEvidence, owner}
+		AND replay_namespace=? AND external_key IS ? AND portable_recording_evidence=? AND spotify_timestamp_evidence IS ? FROM listens WHERE user_id=? AND `
+	args := []any{e.Second, e.Nanos, e.Client, e.Ingestion, e.MeasuredMS, e.Namespace, e.ExternalKey, e.RecordingEvidence, evidence, owner}
 	var same sql.NullBool
 	err := tx.QueryRowContext(ctx, facts+"portable_origin=? AND portable_event=?", append(args, e.Origin, e.ID)...).Scan(&same)
 	if err == nil {
@@ -247,8 +256,8 @@ func restorePortableEvent(ctx context.Context, tx *sql.Tx, owner int32, e portab
 	}
 	// Do not use legacy keyless deduplication for independent portable identities.
 	_, err = tx.ExecContext(ctx, `INSERT INTO listens(track_id,listened_at,user_id,client,source,provenance,ingestion,measured_ms,
-		replay_namespace,external_key,portable_origin,portable_event,portable_recording_evidence,listened_at_nanos) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		track, e.Second, owner, e.Client, e.Source, e.Provenance, e.Ingestion, e.MeasuredMS, e.Namespace, e.ExternalKey, e.Origin, e.ID, e.RecordingEvidence, e.Nanos)
+		replay_namespace,external_key,portable_origin,portable_event,portable_recording_evidence,listened_at_nanos,spotify_timestamp_evidence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		track, e.Second, owner, e.Client, e.Source, e.Provenance, e.Ingestion, e.MeasuredMS, e.Namespace, e.ExternalKey, e.Origin, e.ID, e.RecordingEvidence, e.Nanos, evidence)
 	return false, err
 }
 

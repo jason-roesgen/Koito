@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/gabehf/koito/internal/spotifyhistory"
 	"hash"
 	"io"
 	"strconv"
@@ -24,10 +25,13 @@ const (
 	HeaderV3 = `{"format":"koito-listening-history","version":"3"}`
 	Version2 = 2
 	Version3 = 3
+	Version4 = 4
+	HeaderV4 = `{"format":"koito-listening-history","version":"4"}`
 )
 
 var ErrInvalid = errors.New("invalid portable listening history")
 var ErrPrecision = errors.New("portable v2 cannot preserve fractional timestamp precision")
+var ErrTimestampEvidence = errors.New("portable history v4 is required to preserve Spotify timestamp evidence")
 var ErrConflict = errors.New("portable listening history conflicts with destination")
 
 type Alias struct {
@@ -53,20 +57,21 @@ type Catalog struct {
 }
 
 type Event struct {
-	Kind              string  `json:"kind"`
-	Origin            string  `json:"origin"`
-	ID                int64   `json:"id,string"`
-	Track             int64   `json:"track,string"`
-	Second            *int64  `json:"listened_at_unix_second"`
-	Nanos             *int32  `json:"listened_at_nanos,omitempty"`
-	Client            string  `json:"client"`
-	Source            string  `json:"source"`
-	Provenance        string  `json:"provenance"`
-	Ingestion         string  `json:"ingestion"`
-	Namespace         string  `json:"replay_namespace"`
-	ExternalKey       *string `json:"external_key"`
-	MeasuredMS        *int64  `json:"measured_ms"`
-	RecordingEvidence *string `json:"recording_evidence,omitempty"`
+	Kind              string                            `json:"kind"`
+	SpotifyTimestamp  *spotifyhistory.TimestampEvidence `json:"spotify_timestamp,omitempty"`
+	Origin            string                            `json:"origin"`
+	ID                int64                             `json:"id,string"`
+	Track             int64                             `json:"track,string"`
+	Second            *int64                            `json:"listened_at_unix_second"`
+	Nanos             *int32                            `json:"listened_at_nanos,omitempty"`
+	Client            string                            `json:"client"`
+	Source            string                            `json:"source"`
+	Provenance        string                            `json:"provenance"`
+	Ingestion         string                            `json:"ingestion"`
+	Namespace         string                            `json:"replay_namespace"`
+	ExternalKey       *string                           `json:"external_key"`
+	MeasuredMS        *int64                            `json:"measured_ms"`
+	RecordingEvidence *string                           `json:"recording_evidence,omitempty"`
 }
 
 // Verify runs after the complete stream has been validated and before a database write.
@@ -108,6 +113,8 @@ func NewEncoderVersion(w io.Writer, version int) (*Encoder, error) {
 	case Version2:
 	case Version3:
 		header = HeaderV3
+	case Version4:
+		header = HeaderV4
 	default:
 		return nil, ErrInvalid
 	}
@@ -140,6 +147,14 @@ func (e *Encoder) Write(value any) error {
 				return ErrPrecision
 			}
 			if item.Second == nil || !ValidPrecision(*item.Second, *item.Nanos) {
+				return ErrInvalid
+			}
+		}
+		if item.SpotifyTimestamp != nil {
+			if e.version < Version4 {
+				return ErrTimestampEvidence
+			}
+			if !item.validSpotifyTimestamp() {
 				return ErrInvalid
 			}
 		}
@@ -230,12 +245,12 @@ func decode(raw []byte, into any) error {
 // Read requires the header, ordered catalog records and events, and an intact trailer.
 // Callbacks run before the trailer is known and must stage data only.
 func Read(r io.Reader, catalog func(Catalog, []byte) error, event func(Event, []byte) error) error {
-	return ReadVersion(r, Version3, catalog, event)
+	return ReadVersion(r, Version4, catalog, event)
 }
 
 func ReadVersion(r io.Reader, maxVersion int, catalog func(Catalog, []byte) error, event func(Event, []byte) error) error {
 	if maxVersion == 0 {
-		maxVersion = Version3
+		maxVersion = Version4
 	}
 	// Scanner normalizes CRLF. The digest therefore covers canonical LF record separators.
 	limit := &io.LimitedReader{R: r, N: MaxFile + 1}
@@ -246,7 +261,8 @@ func ReadVersion(r io.Reader, maxVersion int, catalog func(Catalog, []byte) erro
 		return fmt.Errorf("%w: missing portable history header", ErrInvalid)
 	}
 	header := scan.Text()
-	if header != Header && (header != HeaderV3 || maxVersion < Version3) {
+	version := map[string]int{Header: Version2, HeaderV3: Version3, HeaderV4: Version4}[header]
+	if version == 0 || version > maxVersion {
 		return fmt.Errorf("%w: unsupported portable history version", ErrInvalid)
 	}
 	h.Write([]byte(header + "\n"))
@@ -260,7 +276,8 @@ func ReadVersion(r io.Reader, maxVersion int, catalog func(Catalog, []byte) erro
 			return bad
 		}
 		var row struct {
-			Kind string `json:"kind"`
+			Kind             string          `json:"kind"`
+			SpotifyTimestamp json.RawMessage `json:"spotify_timestamp"`
 		}
 		if json.Unmarshal(raw, &row) != nil {
 			return bad
@@ -285,7 +302,10 @@ func ReadVersion(r io.Reader, maxVersion int, catalog func(Catalog, []byte) erro
 			if decode(raw, &item) != nil || item.ID <= 0 || item.Track <= 0 || item.Second == nil || !ValidOrigin(item.Origin) || item.RecordingEvidence != nil && !ValidOrigin(*item.RecordingEvidence) {
 				return bad
 			}
-			if item.Nanos != nil && (header != HeaderV3 || !ValidPrecision(*item.Second, *item.Nanos)) {
+			if item.Nanos != nil && (version < Version3 || !ValidPrecision(*item.Second, *item.Nanos)) {
+				return bad
+			}
+			if row.SpotifyTimestamp != nil && (version < Version4 || item.SpotifyTimestamp == nil || !item.validSpotifyTimestamp()) {
 				return bad
 			}
 			if err := event(item, raw); err != nil {
@@ -308,6 +328,12 @@ func ReadVersion(r io.Reader, maxVersion int, catalog func(Catalog, []byte) erro
 		return fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	return fmt.Errorf("%w: missing end record after %s records", ErrInvalid, strconv.FormatInt(line, 10))
+}
+
+func (e Event) validSpotifyTimestamp() bool {
+	return e.Second != nil && e.Nanos != nil && e.Ingestion == "spotify_import" &&
+		e.ExternalKey != nil && spotifyhistory.ScopedOccurrence(e.Namespace, *e.ExternalKey) &&
+		e.SpotifyTimestamp.ValidFor(*e.Second, *e.Nanos)
 }
 
 func ValidPrecision(second int64, nanos int32) bool {

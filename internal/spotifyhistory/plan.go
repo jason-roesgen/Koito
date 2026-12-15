@@ -43,17 +43,18 @@ type Plan struct {
 }
 
 type PlanGroup struct {
-	ID             int64  `json:"id"`
-	Recording      string `json:"recording"`
-	Title          string `json:"title"`
-	Artist         string `json:"artist"`
-	Album          string `json:"album"`
-	TargetFlags    int    `json:"target_flags,omitempty"`
-	Flags          int    `json:"flags"`
-	SuggestedTrack *int64 `json:"suggested_track"`
-	SelectedTrack  *int64 `json:"selected_track"`
-	Observations   int64  `json:"observations"`
-	Decision       string `json:"decision"`
+	ID               int64               `json:"id"`
+	TimestampSamples []TimestampEvidence `json:"timestamp_samples,omitempty"`
+	Recording        string              `json:"recording"`
+	Title            string              `json:"title"`
+	Artist           string              `json:"artist"`
+	Album            string              `json:"album"`
+	TargetFlags      int                 `json:"target_flags,omitempty"`
+	Flags            int                 `json:"flags"`
+	SuggestedTrack   *int64              `json:"suggested_track"`
+	SelectedTrack    *int64              `json:"selected_track"`
+	Observations     int64               `json:"observations"`
+	Decision         string              `json:"decision"`
 }
 
 type PlanPage struct {

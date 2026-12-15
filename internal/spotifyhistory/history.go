@@ -82,6 +82,7 @@ func (p Policy) Valid() bool {
 type Event struct {
 	Time                   time.Time
 	timestampValid         bool
+	TimestampEvidence      *TimestampEvidence
 	Title, Artist, Album   string
 	URI                    string
 	MeasuredMS             *int64
@@ -119,28 +120,34 @@ func (e Event) Fingerprint() string {
 	if e.URI == "" {
 		recording = []string{e.Title, e.Artist, e.Album}
 	}
-	evidence, _ := json.Marshal([]any{recording, e.Time.UTC().Format(time.RFC3339Nano), e.MeasuredMS, e.ReasonStart, e.ReasonEnd, e.Skipped})
+	facts := []any{recording, e.Time.UTC().Format(time.RFC3339Nano), e.MeasuredMS, e.ReasonStart, e.ReasonEnd, e.Skipped}
+	if e.TimestampEvidence != nil && e.TimestampEvidence.OfflineMS != nil {
+		facts = append(facts, e.TimestampEvidence.OfflineMS)
+	}
+	evidence, _ := json.Marshal(facts)
 	sum := sha256.Sum256(evidence)
 	return hex.EncodeToString(sum[:])
 }
 
 type wireEvent struct {
-	Time         json.RawMessage `json:"ts"`
-	Title        string          `json:"master_metadata_track_name"`
-	Artist       string          `json:"master_metadata_album_artist_name"`
-	Album        string          `json:"master_metadata_album_album_name"`
-	URI          string          `json:"spotify_track_uri"`
-	Measured     json.RawMessage `json:"ms_played"`
-	ReasonStart  string          `json:"reason_start"`
-	ReasonEnd    string          `json:"reason_end"`
-	Skipped      *bool           `json:"skipped"`
-	Episode      string          `json:"episode_name"`
-	Show         string          `json:"episode_show_name"`
-	EpisodeURI   string          `json:"spotify_episode_uri"`
-	Audiobook    string          `json:"audiobook_title"`
-	AudiobookURI string          `json:"audiobook_uri"`
-	Chapter      string          `json:"audiobook_chapter_title"`
-	ChapterURI   string          `json:"audiobook_chapter_uri"`
+	Offline          json.RawMessage `json:"offline"`
+	OfflineTimestamp json.RawMessage `json:"offline_timestamp"`
+	Time             json.RawMessage `json:"ts"`
+	Title            string          `json:"master_metadata_track_name"`
+	Artist           string          `json:"master_metadata_album_artist_name"`
+	Album            string          `json:"master_metadata_album_album_name"`
+	URI              string          `json:"spotify_track_uri"`
+	Measured         json.RawMessage `json:"ms_played"`
+	ReasonStart      string          `json:"reason_start"`
+	ReasonEnd        string          `json:"reason_end"`
+	Skipped          *bool           `json:"skipped"`
+	Episode          string          `json:"episode_name"`
+	Show             string          `json:"episode_show_name"`
+	EpisodeURI       string          `json:"spotify_episode_uri"`
+	Audiobook        string          `json:"audiobook_title"`
+	AudiobookURI     string          `json:"audiobook_uri"`
+	Chapter          string          `json:"audiobook_chapter_title"`
+	ChapterURI       string          `json:"audiobook_chapter_uri"`
 }
 
 func decode(raw []byte) (Event, bool) {
@@ -148,19 +155,20 @@ func decode(raw []byte) (Event, bool) {
 	err := json.Unmarshal(raw, &row)
 	recognized := len(row.Time) > 0 || len(row.Measured) > 0 || row.URI != "" || row.Title != "" || row.EpisodeURI != "" || row.AudiobookURI != ""
 	var stamp string
-	var parsed time.Time
-	var timestampValid bool
-	if json.Unmarshal(row.Time, &stamp) == nil && timestamp.MatchString(stamp) {
-		instant, parseErr := time.Parse(time.RFC3339Nano, stamp)
-		utc := instant.UTC()
-		if parseErr == nil && utc.Year() >= 1 && utc.Year() <= 9999 {
-			parsed = utc
-			timestampValid = true
-		}
-	}
+	_ = json.Unmarshal(row.Time, &stamp)
+	parsed, timestampValid := parseExportedTimestamp(stamp)
 	out := Event{
 		Time: parsed, timestampValid: timestampValid, Title: strings.TrimSpace(row.Title), Artist: strings.TrimSpace(row.Artist), Album: strings.TrimSpace(row.Album),
 		URI: row.URI, ReasonStart: row.ReasonStart, ReasonEnd: row.ReasonEnd, Skipped: row.Skipped,
+	}
+	if timestampValid {
+		raw, status, ms := interpretOffline(row.OfflineTimestamp)
+		evidence := TimestampEvidence{ExportedAt: stamp, Raw: raw, Status: status, OfflineMS: ms}
+		var offline *bool
+		if json.Unmarshal(row.Offline, &offline) == nil {
+			evidence.Offline = offline
+		}
+		out.TimestampEvidence = &evidence
 	}
 	switch {
 	case err != nil:
@@ -177,6 +185,15 @@ func decode(raw []byte) (Event, bool) {
 		out.Invalid = "invalid_duration"
 	}
 	return out, recognized
+}
+
+func parseExportedTimestamp(stamp string) (time.Time, bool) {
+	if !timestamp.MatchString(stamp) {
+		return time.Time{}, false
+	}
+	instant, err := time.Parse(time.RFC3339Nano, stamp)
+	utc := instant.UTC()
+	return utc, err == nil && utc.Year() >= 1 && utc.Year() <= 9999
 }
 
 func nonSpace(reader *bufio.Reader) (byte, error) {

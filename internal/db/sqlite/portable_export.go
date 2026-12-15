@@ -74,6 +74,15 @@ func (s *Sqlite) ExportPortableHistoryVersion(ctx context.Context, owner int32, 
 		return err
 	}
 	defer tx.Rollback()
+	if version < portable.Version4 {
+		var hasEvidence bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM listens WHERE user_id=? AND spotify_timestamp_evidence IS NOT NULL)`, owner).Scan(&hasEvidence); err != nil {
+			return err
+		}
+		if hasEvidence {
+			return portable.ErrTimestampEvidence
+		}
+	}
 	writer, err := portable.NewEncoderVersion(out, version)
 	if err != nil {
 		return err
@@ -85,7 +94,7 @@ func (s *Sqlite) ExportPortableHistoryVersion(ctx context.Context, owner int32, 
 			return err
 		}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT portable_origin,portable_event,track_id,listened_at,client,source,provenance,ingestion,replay_namespace,external_key,measured_ms,portable_recording_evidence,listened_at_nanos
+	rows, err := tx.QueryContext(ctx, `SELECT portable_origin,portable_event,track_id,listened_at,client,source,provenance,ingestion,replay_namespace,external_key,measured_ms,portable_recording_evidence,listened_at_nanos,spotify_timestamp_evidence
 	  FROM listens WHERE user_id=? ORDER BY listened_at,coalesce(listened_at_nanos,0),track_id,event_id`, owner)
 	if err != nil {
 		return err
@@ -93,11 +102,17 @@ func (s *Sqlite) ExportPortableHistoryVersion(ctx context.Context, owner int32, 
 	defer rows.Close()
 	for rows.Next() {
 		item := portable.Event{Kind: "event"}
-		if err = rows.Scan(&item.Origin, &item.ID, &item.Track, &item.Second, &item.Client, &item.Source, &item.Provenance, &item.Ingestion, &item.Namespace, &item.ExternalKey, &item.MeasuredMS, &item.RecordingEvidence, &item.Nanos); err != nil {
+		var evidence sql.NullString
+		if err = rows.Scan(&item.Origin, &item.ID, &item.Track, &item.Second, &item.Client, &item.Source, &item.Provenance, &item.Ingestion, &item.Namespace, &item.ExternalKey, &item.MeasuredMS, &item.RecordingEvidence, &item.Nanos, &evidence); err != nil {
 			return err
 		}
 		if item.RecordingEvidence == nil || !portable.ValidOrigin(item.Origin) || !portable.ValidOrigin(*item.RecordingEvidence) || item.ID <= 0 {
 			return fmt.Errorf("invalid stored portable event identity")
+		}
+		if evidence.Valid {
+			if err := json.Unmarshal([]byte(evidence.String), &item.SpotifyTimestamp); err != nil || item.SpotifyTimestamp == nil {
+				return portable.ErrInvalid
+			}
 		}
 		if err = writer.Write(item); err != nil {
 			return err
