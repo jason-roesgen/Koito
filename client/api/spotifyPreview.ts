@@ -207,6 +207,21 @@ interface SpotifyPlanPage { groups: SpotifyPlanGroup[]; next?: number }
 interface SpotifyPlanFile { sha256: string; bytes: number; records: number }
 export interface SpotifyConfirmation { token: string; revision: number; expires_at: number }
 
+export interface SpotifyExecution {
+  enabled: boolean;
+  started: boolean;
+  retired: boolean;
+  state: "ready" | "running" | "cancel_requested" | "paused" | "review_required" | "completed" | "failed";
+  committed: number;
+  replayed: number;
+  excluded: number;
+  pending: number;
+  conflicts: number;
+  failures: number;
+  message?: string;
+  simulation?: boolean;
+}
+
 const plansEndpoint = "/apis/spotify-history/plans";
 
 async function requestPlan<T>(path: string, body?: object, method?: string): Promise<T> {
@@ -230,5 +245,8 @@ export const spotifyPlans = {
   confirm: (id: string, confirmation: SpotifyConfirmation) =>
     requestPlan<SpotifyPlan>("/" + encodeURIComponent(id) + "/confirm", { revision: confirmation.revision, token: confirmation.token }),
   abandon: (id: string, revision: number) => requestPlan<void>("/" + encodeURIComponent(id) + "/abandon", { revision }),
+  execution: (id: string) => requestPlan<SpotifyExecution>("/" + encodeURIComponent(id) + "/execution"),
+  execute: (id: string, revision: number, action: "start" | "cancel" | "retire", scenario?: string) =>
+    requestPlan<SpotifyExecution>("/" + encodeURIComponent(id) + "/execution/" + action, { revision, scenario }),
   discard: (id: string) => requestPlan<void>("/" + encodeURIComponent(id), undefined, "DELETE"),
 };

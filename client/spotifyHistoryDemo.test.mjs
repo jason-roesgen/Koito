@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { demoSpotifyHistory } from "./spotifyHistoryDemo.ts";
+import { demoSpotifyHistory, syntheticSpotifyPlans } from "./spotifyHistoryDemo.ts";
 
 test("fictional files demonstrate multi-year observations, repeats, and review signals", () => {
   const report = demoSpotifyHistory("completed", 0, ["early", "recent", "overlap"]);
@@ -58,4 +58,41 @@ test("preview requires a complete terminal report and propagates server errors",
     pull(controller) { controller.error(new Error("disconnected")); },
   });
   await assert.rejects(readSpotifyPreview(new Response(closed), () => {}), /disconnected/);
+});
+
+test("fictional approved imports reconcile completed, interrupted and conflicted batches", () => {
+  const manager = syntheticSpotifyPlans();
+  for (const scenario of ["success", "interrupted", "conflict"]) {
+    const report = demoSpotifyHistory("completed", 0, ["recent"]);
+    const id = manager.create("fictional01", "completed", 0, report, [
+      { id: 1, title: "Synthetic", observations: 3, decision: "keep", flags: 0, selected_track: 8 },
+      { id: 2, title: "Synthetic replay", observations: 1, decision: "replay", flags: 4 },
+    ]);
+    const route = (suffix, method = "GET", body) => manager.route("/" + id + suffix, method, body);
+    assert.equal(route("/execution/start", "POST", { revision: 1 }).status, 409);
+    const challenge = route("/challenge", "POST", { revision: 1 }).value;
+    route("/confirm", "POST", { revision: 1, token: challenge.token });
+    assert.equal(route("/execution/start", "POST", { revision: 1, scenario }).value.state, "running");
+    route("/execution");
+    const first = route("/execution").value;
+    assert.equal(first.committed, 1);
+    assert.equal(first.pending, 3);
+    if (scenario === "conflict") {
+      assert.equal(first.state, "review_required");
+      assert.equal(route("/execution/start", "POST", { revision: 1 }).status, 409);
+      assert.equal(route("/execution/retire", "POST", { revision: 1 }).value.retired, true);
+      continue;
+    }
+    if (scenario === "interrupted") {
+      assert.equal(first.state, "paused");
+      assert.equal(route("/execution/start", "POST", { revision: 1 }).value.committed, 1);
+      route("/execution");
+      route("/execution");
+    }
+    const complete = route("/execution").value;
+    assert.equal(complete.state, "completed");
+    assert.equal(complete.committed, 3);
+    assert.equal(complete.replayed, 1);
+    assert.equal(complete.pending, 0);
+  }
 });

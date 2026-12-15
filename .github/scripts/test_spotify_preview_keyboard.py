@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from urllib.request import build_opener, ProxyHandler, Request
 
 
-def test_preview(url, driver_url, review=False):
+def test_preview(url, driver_url, review=False, execution=False):
     client = build_opener(ProxyHandler({}))
 
     def command(path, body=None, method=None):
@@ -132,6 +132,36 @@ def test_preview(url, driver_url, review=False):
             wait("return !document.querySelector('#spotify-plan-title')")
             print("PASS mobile conflict review, two-step confirmation, and stale-plan abandonment")
 
+        if execution:
+            wait("return !!document.querySelector('#spotify-plan-title')")
+            groups = execute("return document.querySelectorAll('ul[aria-label=\x22Recording review groups\x22] > li').length")
+            for index in range(groups):
+                selector = 'ul[aria-label="Recording review groups"] > li'
+                item = f"document.querySelectorAll({json.dumps(selector)})[{index}]"
+                if execute(f"return {item}.innerText.includes('Keep as independent plays')"):
+                    continue
+                execute(f"""
+                    const item = {item};
+                    const select = item.querySelector('select');
+                    select.closest('details').open = true;
+                    select.value = 'exclude';
+                    select.dispatchEvent(new Event('change', {{bubbles: true}}));
+                    item.querySelector('button').click();
+                """)
+                wait(f"return {item}?.innerText.includes('· Exclude')")
+            click("//button[normalize-space()='Review confirmation']")
+            wait("return document.body.innerText.includes('Confirmation expires at')")
+            click("//button[normalize-space()='Confirm and save plan']")
+            wait("return document.body.innerText.includes('Approved and ready')")
+            click("//select[option[normalize-space()='Interrupt and resume']]/option[normalize-space()='Interrupt and resume']")
+            click("//button[normalize-space()='Start import']")
+            wait("return document.body.innerText.includes('Import paused')")
+            assert execute("return document.querySelector('[aria-label=\x22Import execution\x22]').innerText.includes('Committed\u005cn1')")
+            click("//button[normalize-space()='Resume import']")
+            wait("return document.body.innerText.includes('Import complete')")
+            assert execute("return document.querySelector('[aria-label=\x22Import execution\x22]').innerText.includes('Pending\u005cn0')")
+            print("PASS approved demo execution, interrupted progress, resume and final reconciliation")
+
     finally:
         command(base, method="DELETE")
 
@@ -139,7 +169,9 @@ def test_preview(url, driver_url, review=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("demo", nargs="?", default="http://127.0.0.1:5197/")
-    parser.add_argument("--review", action="store_true", help="also confirm a fictional plan at mobile width")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--review", action="store_true", help="also confirm a fictional plan at mobile width")
+    mode.add_argument("--execution", action="store_true", help="also start, interrupt and resume a fictional import")
     args = parser.parse_args()
     address = urlsplit(args.demo)
     if address.scheme != "http" or address.hostname != "127.0.0.1" or address.username is not None or not address.port:
@@ -150,7 +182,7 @@ if __name__ == "__main__":
         for line in driver.stdout:
             match = re.search(r"started successfully on port (\d+)", line)
             if match:
-                test_preview(args.demo, "http://127.0.0.1:" + match[1], args.review)
+                test_preview(args.demo, "http://127.0.0.1:" + match[1], args.review, args.execution)
                 break
         else:
             raise RuntimeError("ChromeDriver did not start")

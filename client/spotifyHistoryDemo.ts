@@ -1,4 +1,4 @@
-import type { SpotifyConfirmation, SpotifyPlan, SpotifyPlanGroup, SpotifyPolicy, SpotifyReport } from "./api/spotifyPreview";
+import type { SpotifyConfirmation, SpotifyExecution, SpotifyPlan, SpotifyPlanGroup, SpotifyPolicy, SpotifyReport } from "./api/spotifyPreview";
 
 type DemoEvent = {
   key: string;
@@ -122,7 +122,7 @@ export function demoSpotifyHistory(policy: SpotifyPolicy, minimum: number, selec
 }
 
 export function syntheticSpotifyPlans() {
-  const plans = new Map<string, { plan: SpotifyPlan; groups: SpotifyPlanGroup[]; challenge?: SpotifyConfirmation }>();
+  const plans = new Map<string, { plan: SpotifyPlan; groups: SpotifyPlanGroup[]; challenge?: SpotifyConfirmation; execution?: SpotifyExecution; scenario?: string; progressPolls?: number }>();
   const now = () => Math.floor(Date.now() / 1000);
   function totals(plan: SpotifyPlan, groups: SpotifyPlanGroup[]) {
     plan.unresolved = plan.keep = plan.replays = plan.excluded = 0;
@@ -148,6 +148,56 @@ export function syntheticSpotifyPlans() {
       const entry = plans.get(id);
       if (!entry) return { status: 404, value: { error: "Fictional import plan unavailable." } };
       const { plan, groups } = entry;
+      if (command === "execution" && plan.approved) {
+        const job = entry.execution ?? {
+          enabled: true, simulation: true, state: plan.stale ? "review_required" : "ready", started: false, retired: false,
+          pending: plan.keep + plan.replays, excluded: plan.report.detected - plan.report.eligible + plan.excluded,
+          committed: 0, replayed: 0, conflicts: plan.stale ? plan.keep + plan.replays : 0, failures: 0,
+        } satisfies SpotifyExecution;
+        if (method === "GET") {
+          if (job.state === "cancel_requested") job.state = "paused";
+          if (job.state === "running") {
+            entry.progressPolls = (entry.progressPolls ?? 0) + 1;
+            if (entry.progressPolls === 2) {
+              const count = Math.min(1, plan.keep - job.committed);
+              job.committed += count;
+              job.pending -= count;
+              if (entry.scenario === "interrupted") job.state = "paused";
+              if (entry.scenario === "conflict") {
+                job.state = "review_required";
+                job.conflicts = job.pending;
+                job.message = "Destination evidence changed after a committed batch.";
+              }
+            } else if (entry.progressPolls >= 3) {
+              job.committed = plan.keep;
+              job.replayed = plan.replays;
+              job.pending = 0;
+              job.state = "completed";
+              job.retired = true;
+            }
+          }
+          return { value: job };
+        }
+        if (method === "POST" && body.revision === plan.revision && !job.retired) {
+          if (groupID === "start" && ["ready", "paused", "failed"].includes(job.state)) {
+            entry.scenario = job.started ? "success" : String(body.scenario ?? "success");
+            entry.progressPolls = 0;
+            job.started = true;
+            job.state = "running";
+            entry.execution = job;
+            return { value: job };
+          }
+          if (groupID === "cancel" && job.state === "running") {
+            job.state = "cancel_requested";
+            return { value: job };
+          }
+          if (groupID === "retire" && job.started && ["paused", "failed", "review_required"].includes(job.state)) {
+            job.retired = true;
+            return { value: job };
+          }
+        }
+        return { status: 409, value: { error: "The fictional job cannot perform this action." } };
+      }
       if (method === "GET") {
         if (command === "groups") return { value: { groups } };
         if (command === "files") return { value: Array.from({ length: plan.report.files }, (_, i) => ({
@@ -159,7 +209,7 @@ export function syntheticSpotifyPlans() {
         plans.delete(id);
         return { status: 204, value: undefined };
       }
-      if (method === "POST" && command === "abandon" && plan.approved && body.revision === plan.revision) {
+      if (method === "POST" && command === "abandon" && plan.approved && !entry.execution?.started && body.revision === plan.revision) {
         plans.delete(id);
         return { status: 204, value: undefined };
       }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { spotifyPlans, type SpotifyAccount, type SpotifyConfirmation, type SpotifyDecision, type SpotifyPlan, type SpotifyPlanGroup, type SpotifyTimestampSample } from "api/spotifyPreview";
+import { spotifyPlans, type SpotifyAccount, type SpotifyConfirmation, type SpotifyDecision, type SpotifyExecution, type SpotifyPlan, type SpotifyPlanGroup, type SpotifyTimestampSample } from "api/spotifyPreview";
 
 const flags = ["Ambiguous catalog", "Unmatched recording", "Possible replay", "Legacy match",
   "Other listening source", "Competing recording IDs", "Ambiguous occurrences", "Inconsistent recording labels"];
@@ -8,6 +8,19 @@ const status = {
   replay: "Treat as replays", exclude: "Exclude",
 };
 const number = new Intl.NumberFormat();
+const executionLabels: Record<SpotifyExecution["state"], string> = {
+  ready: "Approved and ready",
+  running: "Import running",
+  cancel_requested: "Stopping after the current batch",
+  paused: "Import paused",
+  review_required: "Renewed review required",
+  completed: "Import complete",
+  failed: "Import paused after a batch failure",
+};
+
+function activeExecution(status?: SpotifyExecution) {
+  return status?.state === "running" || status?.state === "cancel_requested";
+}
 
 export function SpotifyPlanReview({ id, accounts, onDiscard }: { id: string; accounts: SpotifyAccount[]; onDiscard: () => void }) {
   const [plan, setPlan] = useState<SpotifyPlan>();
@@ -16,6 +29,10 @@ export function SpotifyPlanReview({ id, accounts, onDiscard }: { id: string; acc
   const [files, setFiles] = useState<Awaited<ReturnType<typeof spotifyPlans.files>>>();
   const [abandoning, setAbandoning] = useState(false);
   const [challenge, setChallenge] = useState<SpotifyConfirmation>();
+  const [execution, setExecution] = useState<SpotifyExecution>();
+  const [pollGeneration, refreshExecution] = useState(0);
+  const [scenario, setScenario] = useState("success");
+  const [retiring, setRetiring] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const cursor = cursors[cursors.length - 1];
@@ -35,6 +52,28 @@ export function SpotifyPlanReview({ id, accounts, onDiscard }: { id: string; acc
       .catch(failure => { if (current) setError(message(failure)); });
     return () => { current = false; };
   }, [id, cursor]);
+
+  const approved = plan?.approved;
+  useEffect(() => {
+    if (!approved) return;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function poll() {
+      try {
+        const status = await spotifyPlans.execution(id);
+        if (!current) return;
+        setExecution(status);
+        if (activeExecution(status)) timer = setTimeout(() => void poll(), 1000);
+      } catch (failure) {
+        if (current) setError(message(failure));
+      }
+    }
+    void poll();
+    return () => {
+      current = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [id, approved, pollGeneration]);
 
   async function run(action: () => Promise<void>) {
     if (busy) return;
@@ -57,6 +96,16 @@ export function SpotifyPlanReview({ id, accounts, onDiscard }: { id: string; acc
 
   if (!plan) return <p role={error ? "alert" : "status"}>{error || "Loading import plan…"}</p>;
 
+  const execute = (action: "start" | "cancel" | "retire") => run(async () => {
+    try {
+      const status = await spotifyPlans.execute(id, plan.revision, action,
+        action === "start" && execution?.simulation ? scenario : undefined);
+      setExecution(status);
+      setRetiring(false);
+    } finally {
+      refreshExecution(value => value + 1);
+    }
+  });
   const accountLabel = accounts.find(account => account.id === plan.account)?.label;
   const locked = busy || plan.approved || plan.stale || !!challenge;
   return (
@@ -65,7 +114,7 @@ export function SpotifyPlanReview({ id, accounts, onDiscard }: { id: string; acc
       <p>{accountLabel || `Account scope ${plan.account.slice(0, 8)}`} · {plan.policy.mode === "minimum"
         ? `At least ${plan.policy.minimum_ms / 1000} seconds` : plan.policy.mode === "completed" ? "Completed tracks" : "Positive duration"} · Revision {plan.revision}</p>
       <p role="status">{plan.approved ? plan.stale ? "This approved plan is stale. Abandon it before confirming a replacement." :
-          "Plan confirmed and saved. Spotify import execution remains unavailable." :
+          execution?.enabled ? "Plan confirmed and saved." : "Plan confirmed and saved. Spotify import execution is disabled." :
         plan.stale ? "The destination changed. Analyze the files again before confirming." :
         "Confirmation saves your decisions. This step creates no listens or catalog entries."}</p>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Reviewed plan totals">
@@ -102,7 +151,34 @@ export function SpotifyPlanReview({ id, accounts, onDiscard }: { id: string; acc
           onClick={() => void run(async () => setChallenge(await spotifyPlans.challenge(id, plan.revision)))}>Review confirmation</button>}
         <button className="default" disabled={busy} onClick={() => void run(async () => { await spotifyPlans.discard(id); onDiscard(); })}>Discard plan</button>
       </div>}
-      {plan.approved && <div className="space-y-2">
+      {plan.approved && execution && <section aria-label="Import execution" className="space-y-3 rounded border p-3">
+        <h4 className="font-semibold" role="status">{executionLabels[execution.state]}</h4>
+        {execution.message && <p>{execution.message}</p>}
+        {execution.retired && execution.state !== "completed" && <p>This job is closed. Analyze the files again to review pending work. Committed listens remain in history.</p>}
+        <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {([["Committed", execution.committed], ["Replayed", execution.replayed], ["Excluded", execution.excluded],
+            ["Pending", execution.pending], ["Pending review", execution.conflicts], ["Batch failures", execution.failures]] as const)
+            .map(([label, count]) => <div key={label}><dt>{label}</dt><dd className="font-semibold">{number.format(count)}</dd></div>)}
+        </dl>
+        {execution.enabled && !execution.retired && <div className="flex flex-wrap items-end gap-2">
+          {!execution.started && execution.simulation && execution.state === "ready" && <label className="grid gap-1">Demo outcome
+            <select className="rounded border bg p-1.5" value={scenario} onChange={event => setScenario(event.target.value)}>
+              <option value="success">Complete</option>
+              <option value="interrupted">Interrupt and resume</option>
+              <option value="conflict">Require renewed review</option>
+            </select>
+          </label>}
+          {(execution.state === "ready" || execution.state === "paused" || execution.state === "failed") &&
+            <button className="default" disabled={busy} onClick={() => void execute("start")}>{execution.started ? "Resume import" : "Start import"}</button>}
+          {execution.state === "running" && <button className="default" disabled={busy} onClick={() => void execute("cancel")}>Cancel import</button>}
+          {execution.started && ["review_required", "paused", "failed"].includes(execution.state) &&
+            (retiring ? <button className="default" disabled={busy} onClick={() => void execute("retire")}>Confirm closing job</button> :
+              <button className="default" disabled={busy} onClick={() => setRetiring(true)}>Close job for renewed review</button>)}
+          {!activeExecution(execution) && <button className="default" disabled={busy}
+            onClick={() => refreshExecution(value => value + 1)}>Refresh progress</button>}
+        </div>}
+      </section>}
+      {plan.approved && execution && !execution.started && <div className="space-y-2">
         {abandoning ? <>
           <p>Abandon this unexecuted plan? Its review decisions will be removed.</p>
           <button className="default" disabled={busy} onClick={() => void run(async () => {
