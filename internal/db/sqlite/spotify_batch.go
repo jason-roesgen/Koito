@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -167,7 +168,7 @@ func writeSpotifyOccurrence(ctx context.Context, tx *sql.Tx, owner int32, accoun
 	if !spotifyhistory.ScopedOccurrence(namespace, key) {
 		return false, spotifyhistory.ErrPlanStale
 	}
-	found, err := spotifyExactOccurrence(ctx, tx, owner, account, o)
+	found, err := spotifyExactOccurrence(ctx, tx, owner, account, o, key, evidence)
 	if err != nil || found {
 		return false, err
 	}
@@ -196,18 +197,20 @@ func writeSpotifyOccurrence(ctx context.Context, tx *sql.Tx, owner int32, accoun
 	return err == nil, err
 }
 
-func spotifyExactOccurrence(ctx context.Context, tx *sql.Tx, owner int32, account string, o spotifyWriteItem) (bool, error) {
+func spotifyExactOccurrence(ctx context.Context, tx *sql.Tx, owner int32, account string, o spotifyWriteItem, key string, evidence spotifyhistory.TimestampEvidence) (bool, error) {
 	var exact bool
 	var count int
+	var stored sql.NullString
 	namespace := spotifyhistory.AccountPrefix + account
 	err := tx.QueryRowContext(ctx, `SELECT count(*),coalesce(min(
-		replay_namespace=? AND ingestion='spotify_import' AND length(external_key)=162 AND substr(external_key,66,32)=?
-		AND portable_origin=? AND listened_at=? AND listened_at_nanos IS ? AND measured_ms IS ?),0)
+		replay_namespace=? AND ingestion='spotify_import' AND external_key=?
+		AND portable_origin=? AND portable_event=1 AND listened_at=? AND listened_at_nanos IS ? AND measured_ms IS ?),0),
+		min(spotify_timestamp_evidence)
 		FROM listens WHERE event_id IN (
 			SELECT event_id FROM listens WHERE user_id=? AND portable_origin=? AND portable_event=1
 			UNION SELECT event_id FROM listens WHERE user_id=? AND replay_namespace=? AND ingestion='spotify_import'
 				AND external_key IS NOT NULL AND substr(external_key,66,32)=?
-		)`, namespace, o.occurrence, o.origin, o.second, o.nanos, o.measured, owner, o.origin, owner, namespace, o.occurrence).Scan(&count, &exact)
+		)`, namespace, key, o.origin, o.second, o.nanos, o.measured, owner, o.origin, owner, namespace, o.occurrence).Scan(&count, &exact, &stored)
 	if err != nil {
 		return false, err
 	}
@@ -215,13 +218,28 @@ func spotifyExactOccurrence(ctx context.Context, tx *sql.Tx, owner int32, accoun
 		if count != 1 || !exact {
 			return false, spotifyhistory.ErrPlanStale
 		}
+		if stored.Valid {
+			var previous spotifyhistory.TimestampEvidence
+			if json.Unmarshal([]byte(stored.String), &previous) != nil || !reflect.DeepEqual(previous, evidence) {
+				return false, spotifyhistory.ErrPlanStale
+			}
+		} else if evidence.Offline != nil || evidence.Status != "missing" {
+			// Older portable files omit Spotify metadata. Their key and known
+			// playback facts can prove a replay only if no offline facts are needed.
+			return false, spotifyhistory.ErrPlanStale
+		}
 		return true, nil
 	}
+	// The link memorializes an explicit review of a different archive row.
+	// Compare the playback facts shared by both observations, allowing different
+	// raw timestamp representations that resolved to the same instant.
 	err = tx.QueryRowContext(ctx, `SELECT r.account=? AND r.occurrence=? AND r.origin=? AND l.user_id=r.owner
-		AND l.replay_namespace=? AND l.ingestion='spotify_import'
+		AND l.replay_namespace=? AND l.ingestion='spotify_import' AND l.listened_at=?
+		AND l.listened_at_nanos IS ? AND l.measured_ms IS ? AND l.spotify_offline_ms IS ?
 		FROM spotify_replay_links r JOIN listens l ON l.event_id=r.event
 		WHERE r.owner=? AND (r.origin=? OR (r.account=? AND r.occurrence=?)) LIMIT 1`,
-		account, o.occurrence, o.origin, namespace, owner, o.origin, account, o.occurrence).Scan(&exact)
+		account, o.occurrence, o.origin, namespace, o.second, o.nanos, o.measured, evidence.OfflineMS,
+		owner, o.origin, account, o.occurrence).Scan(&exact)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
