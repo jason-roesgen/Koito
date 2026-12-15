@@ -14,6 +14,7 @@ import (
 
 	"github.com/gabehf/koito/internal/db"
 	"github.com/gabehf/koito/internal/portable"
+	"github.com/gabehf/koito/internal/spotifyhistory"
 	"github.com/google/uuid"
 )
 
@@ -226,15 +227,16 @@ func restorePortableEvent(ctx context.Context, tx *sql.Tx, owner int32, e portab
 		evidence = &encoded
 	}
 	const facts = `SELECT listened_at=? AND listened_at_nanos IS ? AND client=? AND ingestion=? AND measured_ms IS ?
-		AND replay_namespace=? AND external_key IS ? AND portable_recording_evidence=? AND spotify_timestamp_evidence IS ? FROM listens WHERE user_id=? AND `
+		AND replay_namespace=? AND external_key IS ? AND portable_recording_evidence=? AND spotify_timestamp_evidence IS ?,event_id FROM listens WHERE user_id=? AND `
 	args := []any{e.Second, e.Nanos, e.Client, e.Ingestion, e.MeasuredMS, e.Namespace, e.ExternalKey, e.RecordingEvidence, evidence, owner}
 	var same sql.NullBool
-	err := tx.QueryRowContext(ctx, facts+"portable_origin=? AND portable_event=?", append(args, e.Origin, e.ID)...).Scan(&same)
+	var eventID int64
+	err := tx.QueryRowContext(ctx, facts+"portable_origin=? AND portable_event=?", append(args, e.Origin, e.ID)...).Scan(&same, &eventID)
 	if err == nil {
 		if !same.Valid || !same.Bool {
 			return false, fmt.Errorf("%w: portable identity has missing or different immutable evidence", portable.ErrConflict)
 		}
-		return true, nil
+		return true, restoreSpotifyReplayLinks(ctx, tx, owner, eventID, e)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return false, err
@@ -250,15 +252,52 @@ func restorePortableEvent(ctx context.Context, tx *sql.Tx, owner int32, e portab
 			return false, fmt.Errorf("%w: external event key is already owned by another event", portable.ErrConflict)
 		}
 	}
+	var claimed bool
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM spotify_replay_links WHERE owner=? AND origin=?)", owner, e.Origin).Scan(&claimed); err != nil {
+		return false, err
+	}
+	if claimed {
+		return false, fmt.Errorf("%w: event origin is an established Spotify replay", portable.ErrConflict)
+	}
+	if e.Ingestion == "spotify_import" && e.ExternalKey != nil && spotifyhistory.ScopedOccurrence(e.Namespace, *e.ExternalKey) {
+		token := (*e.ExternalKey)[65:97]
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM spotify_replay_links WHERE owner=? AND account=? AND occurrence=?)
+			OR EXISTS(SELECT 1 FROM listens WHERE user_id=? AND replay_namespace=? AND ingestion='spotify_import'
+				AND external_key IS NOT NULL AND substr(external_key,66,32)=?)`,
+			owner, strings.TrimPrefix(e.Namespace, spotifyhistory.AccountPrefix), token, owner, e.Namespace, token).Scan(&claimed)
+		if err != nil {
+			return false, err
+		}
+		if claimed {
+			return false, fmt.Errorf("%w: Spotify occurrence already belongs to another event", portable.ErrConflict)
+		}
+	}
 	track, err := resolvePortableEntity(ctx, tx, portableEntities[2], e.Track)
 	if err != nil {
 		return false, err
 	}
 	// Do not use legacy keyless deduplication for independent portable identities.
-	_, err = tx.ExecContext(ctx, `INSERT INTO listens(track_id,listened_at,user_id,client,source,provenance,ingestion,measured_ms,
+	res, err := tx.ExecContext(ctx, `INSERT INTO listens(track_id,listened_at,user_id,client,source,provenance,ingestion,measured_ms,
 		replay_namespace,external_key,portable_origin,portable_event,portable_recording_evidence,listened_at_nanos,spotify_timestamp_evidence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		track, e.Second, owner, e.Client, e.Source, e.Provenance, e.Ingestion, e.MeasuredMS, e.Namespace, e.ExternalKey, e.Origin, e.ID, e.RecordingEvidence, e.Nanos, evidence)
-	return false, err
+	if err != nil || len(e.SpotifyReplayLinks) == 0 {
+		return false, err
+	}
+	eventID, err = res.LastInsertId()
+	if err != nil {
+		return false, err
+	}
+	return false, restoreSpotifyReplayLinks(ctx, tx, owner, eventID, e)
+}
+
+func restoreSpotifyReplayLinks(ctx context.Context, tx *sql.Tx, owner int32, event int64, e portable.Event) error {
+	account := strings.TrimPrefix(e.Namespace, spotifyhistory.AccountPrefix)
+	for _, link := range e.SpotifyReplayLinks {
+		if err := saveSpotifyReplayLink(ctx, tx, owner, account, event, link); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func resolvePortableEntity(ctx context.Context, tx *sql.Tx, e portableEntity, ref int64) (int64, error) {

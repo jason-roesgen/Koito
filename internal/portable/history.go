@@ -9,13 +9,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gabehf/koito/internal/spotifyhistory"
 	"hash"
 	"io"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/gabehf/koito/internal/spotifyhistory"
 )
 
 const (
@@ -31,7 +32,7 @@ const (
 
 var ErrInvalid = errors.New("invalid portable listening history")
 var ErrPrecision = errors.New("portable v2 cannot preserve fractional timestamp precision")
-var ErrTimestampEvidence = errors.New("portable history v4 is required to preserve Spotify timestamp evidence")
+var ErrTimestampEvidence = errors.New("portable history v4 is required to preserve Spotify event evidence")
 var ErrConflict = errors.New("portable listening history conflicts with destination")
 
 type Alias struct {
@@ -57,21 +58,22 @@ type Catalog struct {
 }
 
 type Event struct {
-	Kind              string                            `json:"kind"`
-	SpotifyTimestamp  *spotifyhistory.TimestampEvidence `json:"spotify_timestamp,omitempty"`
-	Origin            string                            `json:"origin"`
-	ID                int64                             `json:"id,string"`
-	Track             int64                             `json:"track,string"`
-	Second            *int64                            `json:"listened_at_unix_second"`
-	Nanos             *int32                            `json:"listened_at_nanos,omitempty"`
-	Client            string                            `json:"client"`
-	Source            string                            `json:"source"`
-	Provenance        string                            `json:"provenance"`
-	Ingestion         string                            `json:"ingestion"`
-	Namespace         string                            `json:"replay_namespace"`
-	ExternalKey       *string                           `json:"external_key"`
-	MeasuredMS        *int64                            `json:"measured_ms"`
-	RecordingEvidence *string                           `json:"recording_evidence,omitempty"`
+	Kind               string                            `json:"kind"`
+	SpotifyReplayLinks []spotifyhistory.ReplayLink       `json:"spotify_replay_links,omitempty"`
+	SpotifyTimestamp   *spotifyhistory.TimestampEvidence `json:"spotify_timestamp,omitempty"`
+	Origin             string                            `json:"origin"`
+	ID                 int64                             `json:"id,string"`
+	Track              int64                             `json:"track,string"`
+	Second             *int64                            `json:"listened_at_unix_second"`
+	Nanos              *int32                            `json:"listened_at_nanos,omitempty"`
+	Client             string                            `json:"client"`
+	Source             string                            `json:"source"`
+	Provenance         string                            `json:"provenance"`
+	Ingestion          string                            `json:"ingestion"`
+	Namespace          string                            `json:"replay_namespace"`
+	ExternalKey        *string                           `json:"external_key"`
+	MeasuredMS         *int64                            `json:"measured_ms"`
+	RecordingEvidence  *string                           `json:"recording_evidence,omitempty"`
 }
 
 // Verify runs after the complete stream has been validated and before a database write.
@@ -155,6 +157,14 @@ func (e *Encoder) Write(value any) error {
 				return ErrTimestampEvidence
 			}
 			if !item.validSpotifyTimestamp() {
+				return ErrInvalid
+			}
+		}
+		if len(item.SpotifyReplayLinks) != 0 {
+			if e.version < Version4 {
+				return ErrTimestampEvidence
+			}
+			if !item.validSpotifyReplayLinks() {
 				return ErrInvalid
 			}
 		}
@@ -276,8 +286,9 @@ func ReadVersion(r io.Reader, maxVersion int, catalog func(Catalog, []byte) erro
 			return bad
 		}
 		var row struct {
-			Kind             string          `json:"kind"`
-			SpotifyTimestamp json.RawMessage `json:"spotify_timestamp"`
+			Kind               string          `json:"kind"`
+			SpotifyTimestamp   json.RawMessage `json:"spotify_timestamp"`
+			SpotifyReplayLinks json.RawMessage `json:"spotify_replay_links"`
 		}
 		if json.Unmarshal(raw, &row) != nil {
 			return bad
@@ -308,6 +319,9 @@ func ReadVersion(r io.Reader, maxVersion int, catalog func(Catalog, []byte) erro
 			if row.SpotifyTimestamp != nil && (version < Version4 || item.SpotifyTimestamp == nil || !item.validSpotifyTimestamp()) {
 				return bad
 			}
+			if row.SpotifyReplayLinks != nil && (version < Version4 || !item.validSpotifyReplayLinks()) {
+				return bad
+			}
 			if err := event(item, raw); err != nil {
 				return fmt.Errorf("record %d: %w", line, err)
 			}
@@ -328,6 +342,24 @@ func ReadVersion(r io.Reader, maxVersion int, catalog func(Catalog, []byte) erro
 		return fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	return fmt.Errorf("%w: missing end record after %s records", ErrInvalid, strconv.FormatInt(line, 10))
+}
+
+func (e Event) validSpotifyReplayLinks() bool {
+	if len(e.SpotifyReplayLinks) == 0 || len(e.SpotifyReplayLinks) > spotifyhistory.MaxReplayLinks ||
+		e.Ingestion != "spotify_import" || e.ExternalKey == nil || !spotifyhistory.ScopedOccurrence(e.Namespace, *e.ExternalKey) {
+		return false
+	}
+	origins := make(map[string]bool, len(e.SpotifyReplayLinks))
+	previous := ""
+	for _, link := range e.SpotifyReplayLinks {
+		if !ValidOrigin(link.Origin) || !ValidOrigin(link.Occurrence) || link.Origin == e.Origin ||
+			link.Occurrence == (*e.ExternalKey)[65:97] || origins[link.Origin] || link.Occurrence <= previous {
+			return false
+		}
+		previous = link.Occurrence
+		origins[link.Origin] = true
+	}
+	return true
 }
 
 func (e Event) validSpotifyTimestamp() bool {

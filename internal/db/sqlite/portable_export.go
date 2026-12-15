@@ -76,7 +76,8 @@ func (s *Sqlite) ExportPortableHistoryVersion(ctx context.Context, owner int32, 
 	defer tx.Rollback()
 	if version < portable.Version4 {
 		var hasEvidence bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM listens WHERE user_id=? AND spotify_timestamp_evidence IS NOT NULL)`, owner).Scan(&hasEvidence); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM listens WHERE user_id=? AND spotify_timestamp_evidence IS NOT NULL)
+			OR EXISTS(SELECT 1 FROM spotify_replay_links WHERE owner=?)`, owner, owner).Scan(&hasEvidence); err != nil {
 			return err
 		}
 		if hasEvidence {
@@ -94,7 +95,8 @@ func (s *Sqlite) ExportPortableHistoryVersion(ctx context.Context, owner int32, 
 			return err
 		}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT portable_origin,portable_event,track_id,listened_at,client,source,provenance,ingestion,replay_namespace,external_key,measured_ms,portable_recording_evidence,listened_at_nanos,spotify_timestamp_evidence
+	rows, err := tx.QueryContext(ctx, `SELECT portable_origin,portable_event,track_id,listened_at,client,source,provenance,ingestion,replay_namespace,external_key,measured_ms,portable_recording_evidence,listened_at_nanos,spotify_timestamp_evidence,
+		(SELECT json_group_array(json_object('occurrence',r.occurrence,'origin',r.origin) ORDER BY r.occurrence) FROM spotify_replay_links r WHERE r.event=listens.event_id AND r.owner=listens.user_id)
 	  FROM listens WHERE user_id=? ORDER BY listened_at,coalesce(listened_at_nanos,0),track_id,event_id`, owner)
 	if err != nil {
 		return err
@@ -103,11 +105,17 @@ func (s *Sqlite) ExportPortableHistoryVersion(ctx context.Context, owner int32, 
 	for rows.Next() {
 		item := portable.Event{Kind: "event"}
 		var evidence sql.NullString
-		if err = rows.Scan(&item.Origin, &item.ID, &item.Track, &item.Second, &item.Client, &item.Source, &item.Provenance, &item.Ingestion, &item.Namespace, &item.ExternalKey, &item.MeasuredMS, &item.RecordingEvidence, &item.Nanos, &evidence); err != nil {
+		var links string
+		if err = rows.Scan(&item.Origin, &item.ID, &item.Track, &item.Second, &item.Client, &item.Source, &item.Provenance, &item.Ingestion, &item.Namespace, &item.ExternalKey, &item.MeasuredMS, &item.RecordingEvidence, &item.Nanos, &evidence, &links); err != nil {
 			return err
 		}
 		if item.RecordingEvidence == nil || !portable.ValidOrigin(item.Origin) || !portable.ValidOrigin(*item.RecordingEvidence) || item.ID <= 0 {
 			return fmt.Errorf("invalid stored portable event identity")
+		}
+		if links != "[]" {
+			if err = json.Unmarshal([]byte(links), &item.SpotifyReplayLinks); err != nil {
+				return err
+			}
 		}
 		if evidence.Valid {
 			if err := json.Unmarshal([]byte(evidence.String), &item.SpotifyTimestamp); err != nil || item.SpotifyTimestamp == nil {

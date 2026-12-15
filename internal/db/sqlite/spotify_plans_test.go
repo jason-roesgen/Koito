@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func planFixture(t *testing.T) *Sqlite {
+func planFixture(t testing.TB) *Sqlite {
 	t.Helper()
 	s := portableFixture(t)
 	require.NoError(t, s.Exec(`INSERT INTO artists(id) VALUES(1);
@@ -26,11 +26,16 @@ func planFixture(t *testing.T) *Sqlite {
 	return s
 }
 
-func prepareSpotifyPlanFixture(t *testing.T, s *Sqlite, owner int32, account string, inputs ...string) spotifyhistory.Plan {
+func prepareSpotifyPlanFixture(t testing.TB, s *Sqlite, owner int32, account string, inputs ...string) spotifyhistory.Plan {
+	t.Helper()
+	return prepareSpotifyPlanPolicyFixture(t, s, owner, account, spotifyhistory.Policy{Mode: "completed"}, inputs...)
+}
+
+func prepareSpotifyPlanPolicyFixture(t testing.TB, s *Sqlite, owner int32, account string, policy spotifyhistory.Policy, inputs ...string) spotifyhistory.Plan {
 	t.Helper()
 	ctx := t.Context()
 	var drafts spotifyhistory.Drafts
-	id, err := drafts.Start(owner, account, spotifyhistory.Policy{Mode: "completed"})
+	id, err := drafts.Start(owner, account, policy)
 	require.NoError(t, err)
 	defer drafts.Delete(owner, id)
 	for _, input := range inputs {

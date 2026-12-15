@@ -101,7 +101,7 @@ func PortableHistoryRoutes(r chi.Router, store db.PortableHistoryStore) {
 		info, err := spoolPortableExport(ctx, store, owner, file, portableHistoryVersion(r))
 		if err != nil {
 			if errors.Is(err, portable.ErrTimestampEvidence) {
-				utils.WriteError(w, "use portable history v4 to export Spotify timestamp evidence", http.StatusConflict)
+				utils.WriteError(w, "use portable history v4 to export Spotify event evidence", http.StatusConflict)
 				return
 			}
 			if errors.Is(err, portable.ErrPrecision) {

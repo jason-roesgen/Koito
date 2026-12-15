@@ -153,9 +153,12 @@ def rehearse(root, baseline, candidate):
     with harness.app(candidate, name, "Must-not-replace-existing-password", **CONFIG) as (port, _):
         assert observe(port, session, token, PASSWORD) == old_observation
         harness.login(port, "Must-not-replace-existing-password", 401)
+        blocked, _, body = harness.req(port, "/apis/spotify-history/plans/disposable/execution/start", "POST",
+                                       {"revision": 1}, session | {"X-Koito-Spotify-Preview": "1"})
+        assert blocked == 403 and "Spotify execution is disabled" in body.decode(), (blocked, body)
         new_export = get(port, "/export", session)
         assert contract_listens(new_export) == contract_listens(old_export)
-        assert migrate_state(original / "koito.db", 15) == old_rows
+        assert migrate_state(original / "koito.db", 16) == old_rows
         report = get(port, "/wrapped?year=2024&rank_by=plays&tz=Europe/Berlin", session)
         assert report["schema_version"] == 1 and report["totals"]["plays"] == count
         assert report["totals"]["estimated_seconds"] == sum(row[3] for row in contract_listens(seed))
@@ -164,8 +167,9 @@ def rehearse(root, baseline, candidate):
         assert len(get(port, "/wrapped/editions", session)) == 1
         harness.ingest(port, token, int(datetime(2025, 1, 1, tzinfo=timezone.utc).timestamp()))
         assert harness.stats(port, session) == count + 1
-    print(f"PASS upgraded migration 002 to 015 with {count:,} listens, catalog links, rankings, "
+    print(f"PASS upgraded migration 002 to 016 with {count:,} listens, catalog links, rankings, "
           "certifications, password, existing session, API key and runtime settings intact")
+    print("PASS Spotify execution rejected with no experimental opt-in")
 
     # A v1 reader must ignore added optional fields at both envelope and listen level.
     for consumer, consumer_name, payload in ((baseline, "old-importer", new_export),
@@ -191,7 +195,7 @@ def rehearse(root, baseline, candidate):
             raise
         print("OBSERVED v0.4.0 refused the migrated clone because migration files were missing")
     else:
-        migrate_state(direct / "koito.db", 15)
+        migrate_state(direct / "koito.db", 16)
         print("OBSERVED v0.4.0 opened the migrated clone and read existing history; direct downgrade remains unsupported")
 
     restored = root / "restored-installation"
@@ -200,7 +204,7 @@ def rehearse(root, baseline, candidate):
     with harness.app(baseline, restored.name, **CONFIG) as (port, _):
         assert observe(port, session, token, PASSWORD) == old_observation
         assert contract_listens(get(port, "/export", session)) == contract_listens(old_export)
-    assert len(migrate_state(original / "koito.db", 15)["listens"]) == count + 1
+    assert len(migrate_state(original / "koito.db", 16)["listens"]) == count + 1
     print("PASS backup restore booted v0.4.0 with exact pre-upgrade rows; the upgraded database was preserved separately")
 
 

@@ -186,7 +186,7 @@ func persistSpotifyPlan(ctx context.Context, conn *sql.Conn, owner int32, accoun
 		(id,owner,account,policy,minimum_ms,catalog_revision,history_revision,first_day,last_day,first_second,last_second,created_at,expires_at,report,input_digest)
 		SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE `+spotifyCatalogRevision+`=? AND `+spotifyOwnerRevision+`=?
 			AND NOT EXISTS(SELECT 1 FROM spotify_import_plans WHERE owner=? AND account=? AND policy=? AND minimum_ms=?
-				AND input_digest=? AND (approved_at IS NOT NULL OR expires_at>?) AND `+spotifyPlanUnchanged+`)
+				AND input_digest=? AND retired=0 AND (approved_at IS NOT NULL OR expires_at>?) AND `+spotifyPlanUnchanged+`)
 		ON CONFLICT(owner,account,policy,minimum_ms,input_digest,catalog_revision,history_revision) DO NOTHING`,
 		id, owner, account, policy.Mode, policy.MinimumMS, snapshot.catalog, snapshot.history, snapshot.firstDay, snapshot.lastDay, snapshot.firstSecond, snapshot.lastSecond, now.Unix(), now.Add(spotifyPlanLifetime).Unix(), string(report), inputDigest,
 		snapshot.catalog, owner, snapshot.firstDay, snapshot.lastDay, snapshot.history,
@@ -197,7 +197,7 @@ func persistSpotifyPlan(ctx context.Context, conn *sql.Conn, owner int32, accoun
 		}
 		var existing string
 		err = tx.QueryRowContext(ctx, `SELECT id FROM spotify_import_plans WHERE owner=? AND account=? AND policy=? AND minimum_ms=?
-			AND input_digest=? AND (approved_at IS NOT NULL OR expires_at>?) AND `+spotifyPlanUnchanged+
+			AND input_digest=? AND retired=0 AND (approved_at IS NOT NULL OR expires_at>?) AND `+spotifyPlanUnchanged+
 			" ORDER BY approved_at IS NOT NULL DESC,created_at DESC,id LIMIT 1",
 			owner, account, policy.Mode, policy.MinimumMS, inputDigest, now.Unix()).Scan(&existing)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -206,7 +206,7 @@ func persistSpotifyPlan(ctx context.Context, conn *sql.Conn, owner int32, accoun
 		return existing, err
 	}
 	var retained int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM spotify_import_plans").Scan(&retained); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM spotify_import_plans WHERE retired=0").Scan(&retained); err != nil {
 		return "", err
 	}
 	if retained > 4 {
@@ -274,7 +274,7 @@ func (s *Sqlite) ListSpotifyPlans(ctx context.Context, owner int32) ([]string, e
 	if err := s.pruneSpotifyPlans(ctx, time.Now().Unix()); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT id FROM spotify_import_plans WHERE owner=? ORDER BY created_at DESC,id DESC", owner)
+	rows, err := s.db.QueryContext(ctx, "SELECT id FROM spotify_import_plans WHERE owner=? ORDER BY retired,created_at DESC,id DESC LIMIT 20", owner)
 	if err != nil {
 		return nil, err
 	}
@@ -551,7 +551,7 @@ func (s *Sqlite) confirmSpotifyPlan(ctx context.Context, owner int32, id string,
 		WHERE id=?2 AND owner=?3 AND revision=?4 AND challenge_hash=?5 AND challenge_expires>?1
 			AND approved_at IS NULL AND expires_at>?1
 			AND `+spotifyPlanReviewReady+`
-			AND NOT EXISTS(SELECT 1 FROM spotify_import_plans a WHERE a.owner=?3 AND a.account=spotify_import_plans.account AND a.approved_at IS NOT NULL)
+			AND NOT EXISTS(SELECT 1 FROM spotify_import_plans a WHERE a.owner=?3 AND a.account=spotify_import_plans.account AND a.approved_at IS NOT NULL AND a.retired=0)
 			AND `+spotifyPlanUnchanged+` AND `+spotifyPlanAccountExists,
 		now.Unix(), id, owner, confirmation.Revision, spotifyTokenHash(confirmation.Token))
 	if err := requireSpotifyChange(result, err, spotifyhistory.ErrPlanConflict); err != nil {
@@ -571,11 +571,11 @@ func (s *Sqlite) DeleteSpotifyPlan(ctx context.Context, owner int32, id string) 
 	return nil
 }
 
-// AbandonSpotifyPlan removes an approved but unexecuted plan. The planner
-// has no execution entry point. A future writer must add its lease/status to
-// this atomic predicate before allowing any plan to be executed.
+// AbandonSpotifyPlan discards only approvals that never acquired a lease.
+// Started jobs can be retired while retaining their reconciliation ledger.
 func (s *Sqlite) AbandonSpotifyPlan(ctx context.Context, owner int32, id string, revision int64) error {
-	result, err := s.db.ExecContext(ctx, `DELETE FROM spotify_import_plans WHERE id=? AND owner=? AND revision=? AND approved_at IS NOT NULL`,
+	result, err := s.db.ExecContext(ctx, `DELETE FROM spotify_import_plans WHERE id=? AND owner=? AND revision=? AND approved_at IS NOT NULL
+		AND NOT EXISTS(SELECT 1 FROM spotify_executions e WHERE e.plan=spotify_import_plans.id)`,
 		id, owner, revision)
 	return requireSpotifyChange(result, err, spotifyhistory.ErrPlanUnavailable)
 }

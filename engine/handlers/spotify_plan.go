@@ -16,6 +16,7 @@ import (
 
 func spotifyPlanRoutes(r chi.Router, store db.SpotifyHistoryPreviewStore) {
 	r.Use(spotifyDraftAuthorization)
+	r.Route("/{id}/execution", func(r chi.Router) { spotifyExecutionRoutes(r, store) })
 	owner := func(r *http.Request) int32 { return middleware.GetUserFromContext(r.Context()).ID }
 	id := func(r *http.Request) string { return chi.URLParam(r, "id") }
 	r.Get("/", func(w http.ResponseWriter, r *http.Request) {

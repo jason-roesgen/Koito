@@ -38,7 +38,7 @@ func getTestGetenv() func(string) string {
 			return "true"
 		case cfg.LOG_LEVEL_ENV:
 			return "debug"
-		case cfg.SQLITE_ENABLED:
+		case cfg.SQLITE_ENABLED, "KOITO_EXPERIMENTAL_SPOTIFY_IMPORT":
 			return "true"
 		case cfg.DEFAULT_PASSWORD_ENV:
 			return "testuser123"

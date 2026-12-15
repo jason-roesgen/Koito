@@ -120,7 +120,16 @@ type PortableHistoryStore interface {
 	RestorePortableHistory(context.Context, int32, io.Reader, portable.RestoreOptions) (portable.Result, error)
 }
 
+type SpotifyExecutionStore interface {
+	GetSpotifyExecution(context.Context, int32, string) (spotifyhistory.Execution, error)
+	ClaimSpotifyExecution(context.Context, int32, string, int64) (string, error)
+	RunSpotifyExecution(context.Context, string, string)
+	CancelSpotifyExecution(context.Context, int32, string, int64) error
+	RetireSpotifyExecution(context.Context, int32, string, int64) error
+}
+
 type SpotifyHistoryPreviewStore interface {
+	SpotifyExecutionStore
 	CreateSpotifyAccount(context.Context, int32, string) (spotifyhistory.Account, error)
 	ListSpotifyAccounts(context.Context, int32) ([]spotifyhistory.Account, error)
 	PreviewSpotifyHistory(context.Context, int32, string, spotifyhistory.Policy, spotifyhistory.Files, func(spotifyhistory.Progress) error) (spotifyhistory.Report, error)
