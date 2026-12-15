@@ -57,6 +57,9 @@ def test_preview(url, driver_url, review=False):
         click("//button[@role='tab' and normalize-space()='Listening Sources']")
         click("//summary[normalize-space()='Preview Spotify history']")
         wait("return !!document.querySelector('#spotify-preview')")
+        if review:
+            click("//select[option[normalize-space()='Fictional second account']]/option[normalize-space()='Fictional second account']")
+
         click("//button[normalize-space()='Analyze files']")
         cancel = element("//button[normalize-space()='Cancel analysis']")
         execute("Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'Cancel analysis').focus()")
@@ -79,6 +82,26 @@ def test_preview(url, driver_url, review=False):
             # issuing another decision against the next plan revision.
             groups = execute("return document.querySelectorAll('ul[aria-label=\"Recording review groups\"] > li').length")
             assert groups > 0
+            execute("""
+                const group = Array.from(document.querySelectorAll('ul[aria-label="Recording review groups"] > li'))
+                    .find(group => group.innerText.includes("Ambiguous catalog"));
+                group.dataset.overlapReviewFixture = "true";
+                group.querySelector('details').open = true;
+                const select = group.querySelector('select');
+                select.value = "keep";
+                select.dispatchEvent(new Event("change", {bubbles:true}));
+            """)
+            wait("return !!document.querySelector('[data-overlap-review-fixture] input')")
+            execute("""
+                const group = document.querySelector('[data-overlap-review-fixture]');
+                const input = group.querySelector('input');
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '8');
+                input.dispatchEvent(new Event('input', {bubbles:true}));
+            """)
+            wait("return !document.querySelector('[data-overlap-review-fixture] button').disabled")
+            execute("document.querySelector('[data-overlap-review-fixture] button').click()")
+            wait("return document.body.innerText.includes('Review reopened after checking the selected track')")
+
             for index in range(groups):
                 selector = 'ul[aria-label="Recording review groups"] > li'
                 item = f"document.querySelectorAll({json.dumps(selector)})[{index}]"
@@ -94,8 +117,11 @@ def test_preview(url, driver_url, review=False):
             click("//button[normalize-space()='Review confirmation']")
             wait("return document.body.innerText.includes('Confirmation expires at')")
             click("//button[normalize-space()='Confirm and save plan']")
-            wait("return document.body.innerText.includes('Plan confirmed and saved')")
-            print("PASS mobile fictional group decisions and two-step plan confirmation")
+            wait("return document.body.innerText.includes('This approved plan is stale')")
+            click("//button[normalize-space()='Abandon approved plan']")
+            click("//button[normalize-space()='Confirm abandonment']")
+            wait("return !document.querySelector('#spotify-plan-title')")
+            print("PASS mobile conflict review, two-step confirmation, and stale-plan abandonment")
 
     finally:
         command(base, method="DELETE")

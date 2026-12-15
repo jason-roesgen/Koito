@@ -188,6 +188,7 @@ export interface SpotifyPlanGroup {
   artist: string;
   album: string;
   flags: number;
+  target_flags?: number;
   suggested_track: number | null;
   selected_track: number | null;
   observations: number;
@@ -220,5 +221,6 @@ export const spotifyPlans = {
   challenge: (id: string, revision: number) => requestPlan<SpotifyConfirmation>("/" + encodeURIComponent(id) + "/challenge", { revision }),
   confirm: (id: string, confirmation: SpotifyConfirmation) =>
     requestPlan<SpotifyPlan>("/" + encodeURIComponent(id) + "/confirm", { revision: confirmation.revision, token: confirmation.token }),
+  abandon: (id: string, revision: number) => requestPlan<void>("/" + encodeURIComponent(id) + "/abandon", { revision }),
   discard: (id: string) => requestPlan<void>("/" + encodeURIComponent(id), undefined, "DELETE"),
 };

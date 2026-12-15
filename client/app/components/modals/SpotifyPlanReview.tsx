@@ -14,6 +14,7 @@ export function SpotifyPlanReview({ id, accounts, onDiscard }: { id: string; acc
   const [page, setPage] = useState<Awaited<ReturnType<typeof spotifyPlans.groups>>>();
   const [cursors, setCursors] = useState([0]);
   const [files, setFiles] = useState<Awaited<ReturnType<typeof spotifyPlans.files>>>();
+  const [abandoning, setAbandoning] = useState(false);
   const [challenge, setChallenge] = useState<SpotifyConfirmation>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -49,7 +50,8 @@ export function SpotifyPlanReview({ id, accounts, onDiscard }: { id: string; acc
   const decide = (group: number, action: SpotifyDecision, track?: number) => run(async () => {
     if (!plan) return;
     setChallenge(undefined);
-    setPlan(await spotifyPlans.decide(id, group, plan.revision, action, track));
+    const reviewed = await spotifyPlans.decide(id, group, plan.revision, action, track);
+    setPlan(reviewed);
     setPage(await spotifyPlans.groups(id, cursor));
   });
 
@@ -62,7 +64,8 @@ export function SpotifyPlanReview({ id, accounts, onDiscard }: { id: string; acc
       <h3 id="spotify-plan-title" className="font-semibold">Spotify import plan</h3>
       <p>{accountLabel || `Account scope ${plan.account.slice(0, 8)}`} · {plan.policy.mode === "minimum"
         ? `At least ${plan.policy.minimum_ms / 1000} seconds` : plan.policy.mode === "completed" ? "Completed tracks" : "Positive duration"} · Revision {plan.revision}</p>
-      <p role="status">{plan.approved ? "Plan confirmed and saved. Spotify import execution remains unavailable." :
+      <p role="status">{plan.approved ? plan.stale ? "This approved plan is stale. Abandon it before confirming a replacement." :
+          "Plan confirmed and saved. Spotify import execution remains unavailable." :
         plan.stale ? "The destination changed. Analyze the files again before confirming." :
         "Confirmation saves your decisions. This step creates no listens or catalog entries."}</p>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Reviewed plan totals">
@@ -99,6 +102,16 @@ export function SpotifyPlanReview({ id, accounts, onDiscard }: { id: string; acc
           onClick={() => void run(async () => setChallenge(await spotifyPlans.challenge(id, plan.revision)))}>Review confirmation</button>}
         <button className="default" disabled={busy} onClick={() => void run(async () => { await spotifyPlans.discard(id); onDiscard(); })}>Discard plan</button>
       </div>}
+      {plan.approved && <div className="space-y-2">
+        {abandoning ? <>
+          <p>Abandon this unexecuted plan? Its review decisions will be removed.</p>
+          <button className="default" disabled={busy} onClick={() => void run(async () => {
+            await spotifyPlans.abandon(id, plan.revision);
+            onDiscard();
+          })}>Confirm abandonment</button>
+          <button className="default" disabled={busy} onClick={() => setAbandoning(false)}>Keep plan</button>
+        </> : <button className="default" disabled={busy} onClick={() => setAbandoning(true)}>Abandon approved plan</button>}
+      </div>}
       {challenge && <p role="status">Confirm revision {challenge.revision} for {number.format(plan.keep)} planned plays. Confirmation expires at {new Date(challenge.expires_at * 1000).toLocaleTimeString()}.</p>}
     </section>
   );
@@ -117,6 +130,9 @@ function GroupReview({ group, locked, decide }: {
       <p className="font-medium break-words">{group.title} · {group.artist}</p>
       <p className="text-sm break-words">{group.album && `${group.album} · `}{number.format(group.observations)} observations · {status[group.decision]}{group.selected_track && ` · Track #${group.selected_track}`}</p>
       {!!group.flags && <p className="text-sm">{flags.filter((_, i) => group.flags & (1 << i)).join(" · ")}</p>}
+      {group.decision === "review" && !!group.target_flags && <p role="status" className="text-sm">
+        Review reopened after checking the selected track. Choose whether to keep these observations despite the conflicts, change the target, or exclude the group.
+      </p>}
       {!locked && <details className="mt-2">
         <summary className="cursor-pointer">Review group</summary>
         <div className="mt-2 flex flex-wrap items-end gap-2">
@@ -133,7 +149,10 @@ function GroupReview({ group, locked, decide }: {
             <input className="w-28 rounded border bg p-1.5" inputMode="numeric" value={track} onChange={event => setTrack(event.target.value)} />
           </label>}
           <button className="default" disabled={action === "keep" && !resolvedTrack}
-            onClick={() => void decide(group.id, action, action === "keep" ? resolvedTrack : undefined)}>Save decision</button>
+            onClick={() => void decide(group.id, action, action === "keep" ? resolvedTrack : undefined)}>{
+              action === "keep" && group.decision === "review" && !!group.target_flags && resolvedTrack === group.selected_track
+                ? "Keep despite conflicts" : "Save decision"
+            }</button>
         </div>
       </details>}
     </li>

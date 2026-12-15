@@ -153,6 +153,10 @@ export function syntheticSpotifyPlans() {
         plans.delete(id);
         return { status: 204, value: undefined };
       }
+      if (method === "POST" && command === "abandon" && plan.approved && body.revision === plan.revision) {
+        plans.delete(id);
+        return { status: 204, value: undefined };
+      }
       if (method !== "POST" || plan.approved || body.revision !== plan.revision) {
         return { status: 409, value: { error: "Fictional plan revision or confirmation conflicts." } };
       }
@@ -164,8 +168,13 @@ export function syntheticSpotifyPlans() {
           !(action === "replay" && group.flags & 4) && !(action === "new_recording" && group.flags & 2))) {
           return { status: 400, value: { error: "Invalid fictional review decision." } };
         }
-        group.decision = action;
-        group.selected_track = action === "keep" ? body.track as number : null;
+        const selectedTrack = action === "keep" ? body.track as number : null;
+        const targetFlags = selectedTrack === 8 && (group.flags & 1) ? 16 : 0;
+        const changedTarget = group.selected_track !== selectedTrack || (group.target_flags ?? 0) !== targetFlags;
+        group.flags = (group.flags & ~(group.target_flags ?? 0)) | targetFlags;
+        group.target_flags = targetFlags;
+        group.selected_track = selectedTrack;
+        group.decision = changedTarget && !!targetFlags ? "review" : action;
         plan.revision++;
         entry.challenge = undefined;
         totals(plan, groups);
@@ -177,6 +186,8 @@ export function syntheticSpotifyPlans() {
       }
       if (command === "confirm" && entry.challenge && entry.challenge.expires_at > now() && entry.challenge.token === body.token) {
         plan.approved = true;
+        // The second fictional account illustrates a stale approved plan.
+        plan.stale = plan.account.endsWith("02");
         entry.challenge = undefined;
         return { value: plan };
       }
