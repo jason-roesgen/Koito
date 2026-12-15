@@ -78,6 +78,15 @@ def test_preview(url, driver_url, review=False):
                 const section = document.querySelector('#spotify-plan-title').parentElement;
                 return section.scrollWidth <= section.clientWidth + 2;
             """)
+            assert execute("""
+                const groups = Array.from(document.querySelectorAll('ul[aria-label="Recording review groups"] > li'))
+                    .filter(group => group.innerText.includes('Offline Signals'));
+                groups.forEach(group => group.querySelector('details').open = true);
+                const evidence = groups.map(group => group.innerText).join(' ');
+                return evidence.includes('Exported time') && evidence.includes('Offline time')
+                    && evidence.includes('Different UTC date') && evidence.includes('Malformed offline timestamp');
+            """)
+            print("PASS offline timestamp samples show calendar differences and warnings at mobile width")
             # Resolve one group at a time and wait for the response before
             # issuing another decision against the next plan revision.
             groups = execute("return document.querySelectorAll('ul[aria-label=\"Recording review groups\"] > li').length")
@@ -86,7 +95,7 @@ def test_preview(url, driver_url, review=False):
                 const group = Array.from(document.querySelectorAll('ul[aria-label="Recording review groups"] > li'))
                     .find(group => group.innerText.includes("Ambiguous catalog"));
                 group.dataset.overlapReviewFixture = "true";
-                group.querySelector('details').open = true;
+                group.querySelector('select').closest('details').open = true;
                 const select = group.querySelector('select');
                 select.value = "keep";
                 select.dispatchEvent(new Event("change", {bubbles:true}));
@@ -107,7 +116,7 @@ def test_preview(url, driver_url, review=False):
                 item = f"document.querySelectorAll({json.dumps(selector)})[{index}]"
                 execute(f"""
                     const item = {item};
-                    item.querySelector('details').open = true;
+                    item.querySelector('select').closest('details').open = true;
                     const select = item.querySelector('select');
                     select.value = 'exclude';
                     select.dispatchEvent(new Event('change', {{bubbles: true}}));

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { AsyncButton } from "../AsyncButton";
 import SubHeader from "../primitives/SubHeader";
 
-const endpoint = "/apis/portable-history/v3/";
+const endpoint = "/apis/portable-history/v4/";
 
 type RestoreResult = {
   inserted: number;
@@ -50,8 +50,8 @@ export default function ExportModal({ username, userID }: { username: string; us
     <div className="space-y-4">
       <SubHeader>Listening history</SubHeader>
       <div className="space-y-2">
-        <p>Portable v3 preserves independent plays, sources, measured time and fractional timestamps. Use a SQLite backup to recover the complete instance.</p>
-        <a className="default inline-block" href={endpoint}>Download portable history v3</a>
+        <p>Portable v4 preserves independent plays, sources, measured time, fractional timestamps and Spotify timestamp evidence. Use a SQLite backup to recover the complete instance.</p>
+        <a className="default inline-block" href={endpoint}>Download portable history v4</a>
         <p>Legacy v1 supports older Koito versions and can omit event metadata.</p>
         <a className="default inline-block" href="/apis/web/v1/export">Download legacy history v1</a>
       </div>
@@ -60,7 +60,7 @@ export default function ExportModal({ username, userID }: { username: string; us
         <p>Restores into <strong>{username}</strong>, your signed-in account. Existing classifications are kept on repeat restores.</p>
         <p>Previewing or restoring a large file can temporarily block scrobbles. Use a maintenance window and verify any failed submissions before resuming.</p>
         <label className="block">
-          <span className="block">Portable v2 or v3 file</span>
+          <span className="block">Portable v2, v3 or v4 file</span>
           <input type="file" accept=".ndjson,application/x-ndjson" disabled={!!busy} onChange={e => {
             setFile(e.target.files?.[0]);
             setResult(undefined);

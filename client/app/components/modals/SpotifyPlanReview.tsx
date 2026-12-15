@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { spotifyPlans, type SpotifyAccount, type SpotifyConfirmation, type SpotifyDecision, type SpotifyPlan, type SpotifyPlanGroup } from "api/spotifyPreview";
+import { spotifyPlans, type SpotifyAccount, type SpotifyConfirmation, type SpotifyDecision, type SpotifyPlan, type SpotifyPlanGroup, type SpotifyTimestampSample } from "api/spotifyPreview";
 
 const flags = ["Ambiguous catalog", "Unmatched recording", "Possible replay", "Legacy match",
   "Other listening source", "Competing recording IDs", "Ambiguous occurrences", "Inconsistent recording labels"];
@@ -117,6 +117,36 @@ export function SpotifyPlanReview({ id, accounts, onDiscard }: { id: string; acc
   );
 }
 
+const offlineDateTime = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium", timeStyle: "long",
+});
+
+const timestampWarnings: Record<string, string> = {
+  missing: "Offline timestamp missing",
+  null: "Offline timestamp unavailable",
+  zero: "Offline timestamp set to zero",
+  malformed: "Malformed offline timestamp",
+  overflow: "Offline timestamp exceeds the supported integer range",
+  negative: "Negative offline timestamp",
+  out_of_range: "Offline timestamp outside the supported range",
+};
+
+function TimestampSample({ sample }: { sample: SpotifyTimestampSample }) {
+  const exported = new Date(sample.exported_at);
+  const offline = sample.offline_unix_ms === undefined ? undefined : new Date(sample.offline_unix_ms);
+  const differsInUTC = offline && exported.toISOString().slice(0, 10) !== offline.toISOString().slice(0, 10);
+  const differsLocally = offline && exported.toLocaleDateString() !== offline.toLocaleDateString();
+  const difference = offline && Math.abs(offline.getTime() - exported.getTime()) / 1000;
+  const warning = sample.offline === true || !["missing", "null", "zero"].includes(sample.offline_status);
+  return <li className="space-y-1 break-words">
+    <div>Exported time <time dateTime={sample.exported_at}>{sample.exported_at}</time></div>
+    {offline ? <>
+      <div>Offline time <time dateTime={offline.toISOString()}>{offlineDateTime.format(offline)}</time></div>
+      {!!difference && <div>{number.format(difference)} seconds apart{differsInUTC && " · Different UTC date"}{differsLocally && " · Different local date"}</div>}
+    </> : warning && timestampWarnings[sample.offline_status] && <div>{timestampWarnings[sample.offline_status]}</div>}
+  </li>;
+}
+
 function GroupReview({ group, locked, decide }: {
   group: SpotifyPlanGroup;
   locked: boolean;
@@ -133,6 +163,13 @@ function GroupReview({ group, locked, decide }: {
       {group.decision === "review" && !!group.target_flags && <p role="status" className="text-sm">
         Review reopened after checking the selected track. Choose whether to keep these observations despite the conflicts, change the target, or exclude the group.
       </p>}
+      {!!group.timestamp_samples?.length && <details className="mt-2 text-sm">
+        <summary className="cursor-pointer">Timestamp samples ({group.timestamp_samples.length} of {group.observations})</summary>
+        <p className="mt-2">Koito uses exported time for listening history. Offline time is supporting evidence for review.</p>
+        <ul className="mt-2 space-y-2">
+          {group.timestamp_samples.map((sample, index) => <TimestampSample key={index} sample={sample} />)}
+        </ul>
+      </details>}
       {!locked && <details className="mt-2">
         <summary className="cursor-pointer">Review group</summary>
         <div className="mt-2 flex flex-wrap items-end gap-2">

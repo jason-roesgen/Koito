@@ -2,6 +2,7 @@ import type { SpotifyConfirmation, SpotifyPlan, SpotifyPlanGroup, SpotifyPolicy,
 
 type DemoEvent = {
   key: string;
+  offline?: NonNullable<SpotifyPlanGroup["timestamp_samples"]>[number];
   date: string;
   recording: string;
   ms: number | null;
@@ -31,6 +32,10 @@ const files: Record<string, DemoEvent[]> = {
   ],
   recent: [
     repeating, recent,
+    { ...recent, key: "offline-early", recording: "Offline Signals", match: "matched", suggestion: "overlap",
+      offline: { exported_at: recent.date, offline: true, offline_status: "milliseconds", offline_unix_ms: Date.parse("2026-09-07T21:04:22.250Z") } },
+    { ...recent, key: "offline-invalid", recording: "Offline Signals", match: "matched",
+      offline: { exported_at: recent.date, offline: true, offline_status: "malformed" } },
     { ...repeating, key: "alternate", date: "2025-02-01T20:00:00.650Z", recording: "Signals (Live)", ms: 45000, suggestion: "overlap", match: "ambiguous" },
     { ...recent, key: "skip", date: "2026-09-09T12:00:00Z", ms: 35000, completed: false, skipped: true },
     { ...recent, key: "short", date: "2026-09-09T12:04:00Z", ms: 5000, completed: false, skipped: true },
@@ -100,7 +105,8 @@ export function demoSpotifyHistory(policy: SpotifyPolicy, minimum: number, selec
         (count > 1 ? 64 : 0);
       groups.push({ id: groups.length + 1, title: event.recording, artist: "Paper Satellites", album: "Fictional archive",
         flags, suggested_track: event.match === "matched" ? 8 : null, selected_track: flags ? null : 8,
-        observations: count, decision: flags ? "review" : "keep" });
+        observations: count, decision: flags ? "review" : "keep",
+        timestamp_samples: [event.offline ?? { exported_at: event.date, offline_status: "missing" }] });
     }
     if (suggestion === "recognized" && count === 1) {
       report.recognized++;

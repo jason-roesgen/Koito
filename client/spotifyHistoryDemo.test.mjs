@@ -6,14 +6,24 @@ test("fictional files demonstrate multi-year observations, repeats, and review s
   const report = demoSpotifyHistory("completed", 0, ["early", "recent", "overlap"]);
   assert.equal(report.earliest, "2019-04-02T10:00:00Z");
   assert.match(report.latest, /^2026/);
-  assert.equal(report.eligible, 7);
+  assert.equal(report.eligible, 9);
   assert.equal(report.repeated, 2);
   assert.equal(report.recognized, 0);
   assert.equal(demoSpotifyHistory("completed", 0, ["recent"]).recognized, 1);
   assert.equal(demoSpotifyHistory("completed", 0, ["recent"], false).recognized, 0);
-  assert.equal(report.cross_source, 1);
-  assert.equal(report.same_second, 2);
+  assert.equal(report.cross_source, 2);
+  assert.equal(report.same_second, 5);
   assert.equal(report.eligible, report.repeated + report.recognized + report.new + report.review);
+});
+
+test("fictional offline observations surface the timestamp and conflict evidence", () => {
+  const groups = [];
+  demoSpotifyHistory("completed", 0, ["recent"], true, groups);
+  const offline = groups.filter(group => group.title === "Offline Signals");
+  assert.equal(offline.length, 2);
+  assert.equal(offline[0].flags & 16, 16);
+  assert.equal(offline[0].timestamp_samples[0].offline_unix_ms, Date.parse("2026-09-07T21:04:22.250Z"));
+  assert.equal(offline[1].timestamp_samples[0].offline_status, "malformed");
 });
 
 test("minimum and positive policies react to duration without crediting unsupported media", () => {

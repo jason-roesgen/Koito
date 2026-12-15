@@ -182,7 +182,15 @@ export interface SpotifyPlan {
 
 export type SpotifyDecision = "review" | "keep" | "new_recording" | "replay" | "exclude";
 
+export interface SpotifyTimestampSample {
+  exported_at: string;
+  offline?: boolean;
+  offline_status: string;
+  offline_unix_ms?: number;
+}
+
 export interface SpotifyPlanGroup {
+  timestamp_samples?: SpotifyTimestampSample[];
   id: number;
   title: string;
   artist: string;
