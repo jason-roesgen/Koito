@@ -63,26 +63,73 @@ export const spotifyDemoFiles = [
   { id: "overlap", name: "Fictional overlapping export · 2025–2026" },
 ] as const;
 
+export const spotifyDraftMaxFiles = 128;
+export const spotifyDraftMaxFileBytes = 16 * 1024 * 1024;
+
+const previewHeaders = { "X-Koito-Spotify-Preview": "1" };
+const draftEndpoint = "/apis/spotify-history/drafts";
+export interface SpotifyUploadProgress { staged: number; repeated: number }
+
+async function requirePreviewResponse(response: Response): Promise<Response> {
+  if (!response.ok) {
+    const data = await response.json().catch(() => undefined) as PreviewMessage | undefined;
+    throw new Error(data?.error ?? "Could not preview the selected history.");
+  }
+  return response;
+}
+
 export async function previewSpotify(
   account: string, files: File[], demoFiles: string[] | undefined, policy: SpotifyPolicy, minimumMS: number,
   signal: AbortSignal, onProgress: (value: SpotifyProgress) => void,
+  onUpload: (value: SpotifyUploadProgress) => void,
 ): Promise<SpotifyReport> {
-  const query = new URLSearchParams({ policy, account });
-  if (policy === "minimum") query.set("minimum_ms", String(minimumMS));
-  const body = new FormData();
+  const minimum = policy === "minimum" ? minimumMS : 0;
   if (demoFiles) {
+    const query = new URLSearchParams({ policy, account });
+    if (minimum) query.set("minimum_ms", String(minimum));
     for (const value of demoFiles) query.append("demo_file", value);
-  } else {
-    for (const file of files) body.append("history", file);
+    const response = await fetch("/apis/spotify-history/preview?" + query, {
+      method: "POST", headers: previewHeaders, body: new FormData(), signal,
+    });
+    return readSpotifyPreview(await requirePreviewResponse(response), onProgress);
   }
-  const res = await fetch("/apis/spotify-history/preview?" + query, {
-    method: "POST", credentials: "same-origin", headers: { "X-Koito-Spotify-Preview": "1" }, body, signal,
+  const created = await fetch(draftEndpoint, {
+    method: "POST", headers: { ...previewHeaders, "Content-Type": "application/json" },
+    body: JSON.stringify({ account, policy: { mode: policy, minimum_ms: minimum } }), signal,
   });
-  if (!res.ok) {
-    const data = await res.json().catch(() => undefined) as PreviewMessage | undefined;
-    throw new Error(data?.error ?? "Could not preview the selected history.");
+  const { id } = await (await requirePreviewResponse(created)).json() as { id: string };
+  const url = draftEndpoint + "/" + encodeURIComponent(id);
+  let repeated = 0;
+  try {
+    for (const [index, file] of files.entries()) {
+      const response = await fetch(url + "/files", {
+        method: "POST", headers: { ...previewHeaders, "Content-Type": "application/json" },
+        body: file, signal,
+      });
+      const receipt = await (await requirePreviewResponse(response)).json() as { repeated: boolean };
+      if (receipt.repeated) repeated++;
+      onUpload({ staged: index + 1, repeated });
+    }
+    const response = await fetch(url + "/preview", { method: "POST", headers: previewHeaders, signal });
+    return await readSpotifyPreview(await requirePreviewResponse(response), onProgress);
+  } finally {
+    // Cancel can race with the server unwinding its current operation.
+    // Expiration also cleans up if the tab closes or deletion cannot be sent.
+    void discardSpotifyDraft(url);
   }
-  return readSpotifyPreview(res, onProgress);
+}
+
+async function discardSpotifyDraft(url: string) {
+  try {
+    const options = { method: "DELETE", headers: previewHeaders, signal: AbortSignal.timeout(8000), keepalive: true };
+    const response = await fetch(url, options);
+    if (response.status === 429) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      await fetch(url, options);
+    }
+  } catch {
+    // The server will expire the draft.
+  }
 }
 
 export async function readSpotifyPreview(

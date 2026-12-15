@@ -33,7 +33,7 @@ func TestSpotifyReportEncodingFailureProducesTerminalError(t *testing.T) {
 	request.Header.Set("X-Koito-Spotify-Preview", "1")
 	request = request.WithContext(context.WithValue(request.Context(), middleware.UserContextKey, &models.User{ID: 1}))
 	response := httptest.NewRecorder()
-	SpotifyHistoryPreviewHandler(spotifyInvalidReportStore{})(response, request)
+	spotifyHistoryPreviewHandler(spotifyInvalidReportStore{}, make(chan struct{}, 1))(response, request)
 	require.Equal(t, "application/x-ndjson", response.Header().Get("Content-Type"))
 	lines := bytes.Split(bytes.TrimSpace(response.Body.Bytes()), []byte("\n"))
 	require.Len(t, lines, 2)

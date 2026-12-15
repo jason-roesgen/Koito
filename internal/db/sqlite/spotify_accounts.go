@@ -60,3 +60,14 @@ func (s *Sqlite) ListSpotifyAccounts(ctx context.Context, owner int32) ([]spotif
 	}
 	return accounts, rows.Err()
 }
+
+func (s *Sqlite) HasSpotifyAccount(ctx context.Context, owner int32, account string) (bool, error) {
+	if !spotifyhistory.ValidAccount(account) {
+		return false, nil
+	}
+	var owned bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM spotify_import_accounts WHERE owner=? AND id=?
+		UNION ALL SELECT 1 FROM listens WHERE user_id=? AND replay_namespace=? AND ingestion='spotify_import' AND external_key IS NOT NULL)`,
+		owner, account, owner, spotifyhistory.AccountPrefix+account).Scan(&owned)
+	return owned, err
+}

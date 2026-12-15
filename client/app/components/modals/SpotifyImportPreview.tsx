@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { createSpotifyAccount, listSpotifyAccounts, previewSpotify, spotifyDemoAccounts, spotifyDemoFiles, type SpotifyAccount, type SpotifyPolicy, type SpotifyProgress, type SpotifyReport } from "api/spotifyPreview";
+import { createSpotifyAccount, listSpotifyAccounts, previewSpotify, spotifyDemoAccounts, spotifyDemoFiles, spotifyDraftMaxFileBytes, spotifyDraftMaxFiles, type SpotifyAccount, type SpotifyPolicy, type SpotifyProgress, type SpotifyReport, type SpotifyUploadProgress } from "api/spotifyPreview";
 
 const exclusionLabels: Record<string, string> = {
   not_completed: "Ended before completion",
@@ -27,6 +27,7 @@ export function SpotifyImportPreview({ demo }: { demo: boolean }) {
   const [minimum, setMinimum] = useState("30");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<SpotifyProgress>();
+  const [upload, setUpload] = useState<SpotifyUploadProgress>();
   const [result, setResult] = useState<SpotifyReport>();
   const [feedback, setFeedback] = useState("");
   const controller = useRef<AbortController | undefined>(undefined);
@@ -47,8 +48,11 @@ export function SpotifyImportPreview({ demo }: { demo: boolean }) {
     return () => request.abort();
   }, [demo]);
 
-  const clear = () => { setResult(undefined); setProgress(undefined); setFeedback(""); };
+  const clear = () => { setResult(undefined); setUpload(undefined); setProgress(undefined); setFeedback(""); };
   const selectionCount = demo ? demoFiles.length : files.length;
+  const maxFiles = demo ? spotifyDemoFiles.length : spotifyDraftMaxFiles;
+  const oversized = !demo && files.some(file => file.size > spotifyDraftMaxFileBytes);
+  const validSelection = selectionCount > 0 && selectionCount <= maxFiles && !oversized;
   const validMinimum = /^[1-9]\d*$/.test(minimum) && Number(minimum) <= 604800;
 
   async function saveAccount() {
@@ -70,13 +74,13 @@ export function SpotifyImportPreview({ demo }: { demo: boolean }) {
 
   async function analyze(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!account || savingAccount || controller.current || selectionCount === 0 || selectionCount > 16 || policy === "minimum" && !validMinimum) return;
+    if (!account || savingAccount || controller.current || !validSelection || policy === "minimum" && !validMinimum) return;
     const request = new AbortController();
     controller.current = request;
     clear();
     setBusy(true);
     try {
-      setResult(await previewSpotify(account, files, demo ? demoFiles : undefined, policy, Number(minimum) * 1000, request.signal, setProgress));
+      setResult(await previewSpotify(account, files, demo ? demoFiles : undefined, policy, Number(minimum) * 1000, request.signal, setProgress, setUpload));
     } catch (error) {
       setFeedback(request.signal.aborted ? "Preview canceled." : error instanceof Error ? error.message : "The preview failed.");
     } finally {
@@ -129,7 +133,8 @@ export function SpotifyImportPreview({ demo }: { demo: boolean }) {
               clear();
             }} />
           </label>}
-          <p className="text-(--color-fg-tertiary)">{number.format(selectionCount)} of 16 files selected</p>
+          <p className="text-(--color-fg-tertiary)">{number.format(selectionCount)} of {maxFiles} files selected</p>
+          {oversized && <p role="alert">Each JSON file must be at most 16 MiB.</p>}
           <div className="flex flex-wrap gap-3">
             <label className="min-w-0">
               <span className="mb-1 block font-medium">Eligible plays</span>
@@ -159,21 +164,24 @@ export function SpotifyImportPreview({ demo }: { demo: boolean }) {
           </p>
         </fieldset>
         <div className="flex flex-wrap gap-2">
-          <button ref={analyzeButton} className="default" disabled={busy || savingAccount || !account || selectionCount === 0 || selectionCount > 16 || policy === "minimum" && !validMinimum}>Analyze files</button>
+          <button ref={analyzeButton} className="default" disabled={busy || savingAccount || !account || !validSelection || policy === "minimum" && !validMinimum}>Analyze files</button>
           {busy && <button type="button" className="default" onClick={() => {
             restoreFocus.current = true;
             controller.current?.abort();
           }}>Cancel analysis</button>}
         </div>
         {busy && <div role="status">
-          <p>{progress ? `Analyzed ${number.format(progress.analyzed)} of ${number.format(progress.eligible)} eligible plays` : "Reading and validating history files…"}</p>
+          <p>{progress ? `Analyzed ${number.format(progress.analyzed)} of ${number.format(progress.eligible)} eligible plays` : upload ? `Validated ${upload.staged} of ${selectionCount} files` : "Reading and validating history files…"}</p>
           {progress && progress.eligible > 0
             ? <progress className="mt-1 w-full" aria-label="Analysis progress" value={progress.analyzed} max={progress.eligible} />
             : <progress className="mt-1 w-full" aria-label="Reading history files" />}
         </div>}
         {feedback && <p role={feedback === "Preview canceled." ? "status" : "alert"}>{feedback}</p>}
       </form>
-      {result && <SpotifyPreviewReport report={result} />}
+      {result && <>
+        {!!upload?.repeated && <p>{upload.repeated} byte-identical files already staged. The report counts each exact file once.</p>}
+        <SpotifyPreviewReport report={result} />
+      </>}
     </section>
   );
 }
@@ -183,7 +191,7 @@ function SpotifyPreviewReport({ report }: { report: SpotifyReport }) {
   const cards = [
     ["Eligible observations", report.eligible],
     ["Estimated new", report.new],
-    ["Recognized replays", report.recognized],
+    ["Possible replays", report.recognized],
     ["Needs review", report.review],
   ] as const;
   const details = [

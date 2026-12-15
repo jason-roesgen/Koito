@@ -1,6 +1,7 @@
 package spotifyhistory
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"time"
@@ -9,6 +10,27 @@ import (
 // Files supplies file readers sequentially. A reader remains owned by the caller
 // and may be closed as soon as the visitor returns.
 type Files func(visit func(io.Reader) error) error
+
+// Observations replays one validated file at a time. A visitor must consume its
+// records synchronously before it returns.
+type ObservationFile func(consume func(Event) error) error
+
+type Observations func(visit func(ObservationFile) error) error
+
+// Output of multipart preview and staged archive uploads share one analyzer.
+func ReadObservations(ctx context.Context, files Files) Observations {
+	return func(visit func(ObservationFile) error) error {
+		return files(func(input io.Reader) error {
+			return visit(func(consume func(Event) error) error {
+				return ReadFile(ctx, input, consume)
+			})
+		})
+	}
+}
+
+type PreviewLimits struct {
+	Files, Records int64
+}
 
 type Progress struct {
 	Analyzed int64 `json:"analyzed"`

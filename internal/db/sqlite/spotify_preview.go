@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
-	"io"
 
 	"github.com/gabehf/koito/internal/spotifyhistory"
 )
@@ -36,18 +35,18 @@ SELECT fingerprint,observations.recording,candidate,second,nanos,measured,total,
 FROM observations JOIN recordings USING(recording) ORDER BY observations.recording,fingerprint`
 
 func (s *Sqlite) PreviewSpotifyHistory(ctx context.Context, owner int32, account string, policy spotifyhistory.Policy, files spotifyhistory.Files, progress func(spotifyhistory.Progress) error) (spotifyhistory.Report, error) {
+	return s.PreviewSpotifyObservations(ctx, owner, account, policy, spotifyhistory.ReadObservations(ctx, files),
+		spotifyhistory.PreviewLimits{Files: spotifyhistory.MaxFiles, Records: spotifyhistory.MaxRecords}, progress)
+}
+
+func (s *Sqlite) PreviewSpotifyObservations(ctx context.Context, owner int32, account string, policy spotifyhistory.Policy,
+	files spotifyhistory.Observations, limits spotifyhistory.PreviewLimits, progress func(spotifyhistory.Progress) error) (spotifyhistory.Report, error) {
 	report := spotifyhistory.Report{Excluded: map[string]int64{}}
 	if !policy.Valid() {
 		return report, spotifyhistory.ErrFormat
 	}
-	if !spotifyhistory.ValidAccount(account) {
-		return report, spotifyhistory.ErrAccount
-	}
-	namespace := spotifyhistory.AccountPrefix + account
-	var owned bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM spotify_import_accounts WHERE owner=? AND id=?
-        UNION ALL SELECT 1 FROM listens WHERE user_id=? AND replay_namespace=? AND ingestion='spotify_import' AND external_key IS NOT NULL)`,
-		owner, account, owner, namespace).Scan(&owned); err != nil {
+	owned, err := s.HasSpotifyAccount(ctx, owner, account)
+	if err != nil {
 		return report, err
 	}
 	if !owned {
@@ -74,16 +73,16 @@ func (s *Sqlite) PreviewSpotifyHistory(ctx context.Context, owner int32, account
 	if _, err = tx.ExecContext(ctx, stageSpotify); err != nil {
 		return report, err
 	}
-	if err = stageSpotifyFiles(ctx, tx, policy, files, &report); err != nil {
+	if err = stageSpotifyFiles(ctx, tx, policy, files, limits, &report); err != nil {
 		return report, err
 	}
-	if err = analyzeSpotify(ctx, tx, owner, namespace, &report, progress); err != nil {
+	if err = analyzeSpotify(ctx, tx, owner, spotifyhistory.AccountPrefix+account, &report, progress); err != nil {
 		return report, err
 	}
 	return report, tx.Rollback()
 }
 
-func stageSpotifyFiles(ctx context.Context, tx *sql.Tx, policy spotifyhistory.Policy, files spotifyhistory.Files, report *spotifyhistory.Report) error {
+func stageSpotifyFiles(ctx context.Context, tx *sql.Tx, policy spotifyhistory.Policy, files spotifyhistory.Observations, limits spotifyhistory.PreviewLimits, report *spotifyhistory.Report) error {
 	stage, err := tx.PrepareContext(ctx, `INSERT INTO temp.spotify_preview_observations(file,fingerprint,recording,candidate,second,nanos,measured)
         VALUES(?,?,?,?,?,?,?) ON CONFLICT(file,fingerprint) DO UPDATE SET occurrences=occurrences+1`)
 	if err != nil {
@@ -96,13 +95,13 @@ func stageSpotifyFiles(ctx context.Context, tx *sql.Tx, policy spotifyhistory.Po
 		return err
 	}
 	defer labels.Close()
-	err = files(func(input io.Reader) error {
+	err = files(func(read spotifyhistory.ObservationFile) error {
 		report.Files++
-		if report.Files > spotifyhistory.MaxFiles {
+		if report.Files > limits.Files {
 			return spotifyhistory.ErrLimit
 		}
-		err := spotifyhistory.ReadFile(ctx, input, func(e spotifyhistory.Event) error {
-			if report.Detected >= spotifyhistory.MaxRecords {
+		err := read(func(e spotifyhistory.Event) error {
+			if report.Detected >= limits.Records {
 				return spotifyhistory.ErrLimit
 			}
 			report.Observe(e)
@@ -310,12 +309,12 @@ func classifySpotifyObservation(ctx context.Context, tx *sql.Tx, owner int32, na
             AND replay_namespace IN (?4,'legacy'))
         OR EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND replay_namespace=?4 AND external_key=?5),
         EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND listened_at=?2 AND track_id=?3 AND ingestion<>'spotify_import'),
-        EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND listened_at=?2 AND track_id=?3
-            AND listened_at_nanos IS ?6 AND ingestion='spotify_import'
+        EXISTS(SELECT 1 FROM listens WHERE user_id=?1 AND listened_at=?2
+            AND (track_id=?3 OR replay_namespace=?11) AND listened_at_nanos IS ?6 AND ingestion='spotify_import'
             AND replay_namespace>=?7 AND replay_namespace<?8 AND external_key IS NOT NULL
             AND (external_key<?9 OR external_key>=?10))`,
 		owner, o.second, track, spotifyhistory.ReplayNamespace, o.fingerprint, o.nanos,
-		spotifyhistory.AccountPrefix, spotifyhistory.AccountPrefixEnd, o.candidate+":", o.candidate+";").Scan(&legacy, &cross, &recordingConflict)
+		spotifyhistory.AccountPrefix, spotifyhistory.AccountPrefixEnd, o.candidate+":", o.candidate+";", namespace).Scan(&legacy, &cross, &recordingConflict)
 	if err != nil {
 		return err
 	}

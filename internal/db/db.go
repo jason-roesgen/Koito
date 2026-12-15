@@ -124,6 +124,8 @@ type SpotifyHistoryPreviewStore interface {
 	CreateSpotifyAccount(context.Context, int32, string) (spotifyhistory.Account, error)
 	ListSpotifyAccounts(context.Context, int32) ([]spotifyhistory.Account, error)
 	PreviewSpotifyHistory(context.Context, int32, string, spotifyhistory.Policy, spotifyhistory.Files, func(spotifyhistory.Progress) error) (spotifyhistory.Report, error)
+	PreviewSpotifyObservations(context.Context, int32, string, spotifyhistory.Policy, spotifyhistory.Observations, spotifyhistory.PreviewLimits, func(spotifyhistory.Progress) error) (spotifyhistory.Report, error)
+	HasSpotifyAccount(context.Context, int32, string) (bool, error)
 }
 
 type DB interface {

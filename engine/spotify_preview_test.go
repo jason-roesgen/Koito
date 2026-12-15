@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/gabehf/koito/internal/spotifyhistory"
@@ -119,4 +120,76 @@ func TestSpotifyAccountScopeRoutes(t *testing.T) {
 	var scopes []spotifyhistory.Account
 	require.NoError(t, json.Unmarshal(request("GET", session, "same-origin", "", 200), &scopes))
 	require.Contains(t, scopes, account)
+}
+
+func TestSpotifyStagedPreviewHTTP(t *testing.T) {
+	truncateTestData(t)
+	t.Cleanup(func() { truncateTestData(t) })
+	login(t)
+	account, err := store.CreateSpotifyAccount(t.Context(), 1, "Staged archive fixture")
+	require.NoError(t, err)
+	request := func(method, path, contentType, body, cookie, site string, status int) []byte {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, host()+"/apis/spotify-history/drafts"+path, strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("X-Koito-Spotify-Preview", "1")
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		if site != "" {
+			req.Header.Set("Sec-Fetch-Site", site)
+		}
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: "koito_session", Value: cookie})
+		}
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.Equal(t, status, resp.StatusCode, "%s", data)
+		return data
+	}
+	start := `{"account":"` + account.ID + `","policy":{"mode":"completed","minimum_ms":0}}`
+	request("POST", "", "application/json", start, "", "", 401)
+	request("POST", "", "application/json", start, session, "cross-site", 403)
+	var draft struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(request("POST", "", "application/json", start, session, "same-origin", 201), &draft))
+	require.NotEmpty(t, draft.ID)
+	path := "/" + draft.ID
+	t.Cleanup(func() {
+		// Ensure later tests can obtain the single draft slot after an early failure.
+		req, err := http.NewRequest(http.MethodDelete, host()+"/apis/spotify-history/drafts"+path, nil)
+		if err == nil {
+			req.Header.Set("X-Koito-Spotify-Preview", "1")
+			req.AddCookie(&http.Cookie{Name: "koito_session", Value: session})
+			if resp, err := http.DefaultClient.Do(req); err == nil {
+				resp.Body.Close()
+			}
+		}
+	})
+	request("POST", "", "application/json", start, session, "same-origin", 429)
+	const history = `[{"ts":"2020-01-01T00:00:00.000000001Z","spotify_track_uri":"spotify:track:AAAAAAAAAAAAAAAAAAAAAA","master_metadata_track_name":"Track","master_metadata_album_artist_name":"Artist","reason_end":"trackdone","ms_played":1234}]`
+	request("POST", path+"/files", "application/json", history, "", "", 401)
+	request("POST", path+"/files", "application/json", history+" trailing", session, "same-origin", 400)
+	var receipt spotifyhistory.FileReceipt
+	require.NoError(t, json.Unmarshal(request("POST", path+"/files", "application/json", history, session, "same-origin", 200), &receipt))
+	require.EqualValues(t, 1, receipt.Records)
+	require.False(t, receipt.Repeated)
+	var repeated spotifyhistory.FileReceipt
+	require.NoError(t, json.Unmarshal(request("POST", path+"/files", "application/json", history, session, "same-origin", 200), &repeated))
+	require.Equal(t, receipt.Digest, repeated.Digest)
+	require.True(t, repeated.Repeated)
+	stream := request("POST", path+"/preview", "", "", session, "same-origin", 200)
+	require.Contains(t, string(stream), `"measured_ms":1234`)
+	require.Contains(t, string(stream), `"files":1`)
+	request("DELETE", path, "", "", session, "same-origin", 204)
+	request("POST", path+"/preview", "", "", session, "same-origin", 404)
+	for _, table := range []string{"tracks", "artists", "releases", "listens"} {
+		n, err := store.Count("SELECT count(*) FROM " + table)
+		require.NoError(t, err)
+		require.Zero(t, n)
+	}
 }

@@ -51,7 +51,7 @@ func bindRoutes(
 		r.Use(middleware.Authenticate(db, middleware.AuthModeSessionCookie))
 		r.Get("/accounts", handlers.SpotifyAccountsHandler(db))
 		r.Post("/accounts", handlers.SpotifyAccountsHandler(db))
-		r.Post("/preview", handlers.SpotifyHistoryPreviewHandler(db))
+		handlers.SpotifyPreviewRoutes(r, db)
 	})
 
 	r.Route("/apis/portable-history/{version}", func(r chi.Router) {

@@ -26,7 +26,7 @@ Legacy v1 downloads and startup imports remain available for older Koito version
 
 ## Spotify
 
-Koito JR can preview Spotify Extended Streaming History from **Settings → Listening Sources → Preview Spotify history**. Create or select a local account scope, use it for exports from the same Spotify account, and select one or more JSON files to compare completed, minimum-duration, or positive-duration play policies and review possible duplicates and catalog matches. The preview does not import anything. The existing startup workflow below still uses the legacy import policy.
+Koito JR can preview Spotify Extended Streaming History from **Settings → Listening Sources → Preview Spotify history**. Create or select a local account scope, use it for exports from the same Spotify account, and select one or more JSON files to compare completed, minimum-duration, or positive-duration play policies and review possible duplicates and catalog matches. The preview uploads one audio JSON file at a time. One temporary draft can hold up to 128 files, 16 MiB per file, 2 GiB in aggregate and 1.2 million observations. Keep extracted video JSON separate. The preview does not import anything. The existing startup workflow below still uses the legacy import policy.
 
 
 To get your data from Spotify, you first need to request your extended streaming history from [the Spotify privacy page](https://www.spotify.com/us/account/privacy/).
