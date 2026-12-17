@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AsyncButton } from "../AsyncButton";
 import SubHeader from "../primitives/SubHeader";
+import { pollPortableRestore } from "./portableRestorePolling";
 
 const exportURL = "/apis/portable-history/v4/";
 const jobsURL = "/apis/portable-restore/";
@@ -34,32 +35,23 @@ export default function ExportModal({ username, userID, demo = false }: { userna
   const [error, setError] = useState("");
   const active = job?.state === "analyzing" || job?.state === "restoring";
 
+  const [statusError, setStatusError] = useState("");
+  const [statusStopped, setStatusStopped] = useState(false);
+  const [refreshStatus, setRefreshStatus] = useState(0);
+
   useEffect(() => {
     if (busy) return;
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const controller = new AbortController();
-    const refresh = async () => {
-      try {
-        const next = await responseJSON(await fetch(jobsURL, { signal: controller.signal }));
-        if (!disposed) setJob(next);
-        if (!disposed && (next?.state === "analyzing" || next?.state === "restoring")) {
-          timer = setTimeout(refresh, 2500);
-        }
-      } catch {
-        if (!disposed) {
-          setError("Restore status is temporarily unavailable.");
-          if (active) timer = setTimeout(refresh, 5000);
-        }
-      }
-    };
-    void refresh();
-    return () => {
-      disposed = true;
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [active, busy, userID]);
+    setStatusError("");
+    setStatusStopped(false);
+    return pollPortableRestore<RestoreJob>(jobsURL, next => {
+      setJob(next);
+      setStatusError("");
+      setStatusStopped(false);
+    }, (message, stopped) => {
+      setStatusError(message);
+      setStatusStopped(stopped);
+    });
+  }, [busy, userID, refreshStatus]);
 
   const upload = async () => {
     if (!file) return;
@@ -159,6 +151,9 @@ export default function ExportModal({ username, userID, demo = false }: { userna
           </div>
         </>}
         {error && <p role="alert">{error}</p>}
+        {statusError && <p role="alert">{statusError}</p>}
+        {statusStopped && <button type="button" className="default" disabled={!!busy}
+          onClick={() => setRefreshStatus(value => value + 1)}>Refresh restore status</button>}
       </section>
     </div>
   );
