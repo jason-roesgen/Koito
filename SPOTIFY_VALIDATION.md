@@ -175,7 +175,25 @@ PYTHONDONTWRITEBYTECODE=1 python .github/scripts/test_portable_restore_recovery.
 
 ### Final optimized campaign
 
-Carry one synthetic dataset from its independent occurrence manifest through optimized Spotify ingestion, portable v4 export, staged authenticated HTTP analysis and restoration, and exact re-export reconciliation. Compare both directions of the occurrence ledger and the original export against the destination re-export, including measured milliseconds, offline evidence, provenance, replay links, and catalog associations. Keep the maintenance window and measure writer contention, retry outcomes, RSS and disk use on representative storage. Navidrome retry behaviour remains unverified.
+Run the optimized writer with the original deterministic fixture and independent occurrence manifest. The second command reopens that completed disposable source database, links one reviewed replay without adding any plays, and exports its actual v4 history. It then restores the file over the authenticated staged HTTP workflow and compares all re-exported events and their catalog associations by value.
+
+```sh
+bench_dir=$(mktemp -d /tmp/koito-unified.XXXXXXXX)
+python .github/scripts/spotify_benchmark_overlay.py "$bench_dir"
+go build -overlay "$bench_dir/timings.json" -o "$bench_dir/koito" ./cmd/api
+export PYTHONDONTWRITEBYTECODE=1
+python -u .github/scripts/benchmark_spotify_execution.py \
+  "$bench_dir/koito" "$bench_dir/writer" \
+  --execution-scrobbles 132 --scrobble-interval .3 --late-scrobbles 24 --late-after 410000 \
+  > "$bench_dir/writer.jsonl"
+python -u .github/scripts/benchmark_spotify_recovery.py \
+  "$bench_dir/koito" "$bench_dir/writer" "$bench_dir/recovery" \
+  > "$bench_dir/recovery.jsonl"
+```
+
+Use this sequence only on generated fixtures. Run the second command after the writer exits successfully and keep the output directories separate. Omit the legacy `--portable` switch in the writer command so the large export uses staged HTTP recovery. The optional Go overlay logs source batch calls and the destination payload unlink call. Job completion, payload unlink and terminal summary dismissal are different measurements. An unlink timing measures the application call and does not measure physical storage reclamation. A short staging smoke uses `--observations 5000 --recordings 120 --files 5 --retired 2` on the writer and `--contending-scrobbles 0` on recovery.
+
+The desktop campaign measures writer contention, retry outcomes, process RSS and disk use. The maintenance window remains necessary for an atomic restore. Navidrome retry behaviour remains unverified.
 
 ### Change inventory
 

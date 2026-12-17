@@ -73,12 +73,18 @@ def run(args):
         app.call(route + "/apply", "POST", expected=202, headers=headers)
         log("confirmation", seconds=time.monotonic()-started)
         def contention():
-            for _ in range(4):
+            for _ in range(getattr(args, "contending_scrobbles", 4)):
                 timings.append(scrobble(app))
         result = phase(app, "completed", during=contention)
         log("restore", seconds=time.monotonic()-started, result=result["result"])
         assert result["result"]["inserted"] == args.events
         assert not list((app.root/"portable-restore").glob("*.ndjson"))
+        for entry in app.logs:
+            with entry.open() as lines:
+                for line in lines:
+                    if "BENCHMARK_PORTABLE_CLEANUP " in line:
+                        duration_ns = int(line.split("BENCHMARK_PORTABLE_CLEANUP ")[1])
+                        log("payload_cleanup", seconds=duration_ns / 1e9)
         with closing(sqlite3.connect(app.db)) as db:
             assert db.execute("SELECT count(*) FROM listens").fetchone() == (args.events,)
             assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
@@ -93,7 +99,10 @@ def run(args):
             assert db.execute("SELECT count(*) FROM listens").fetchone() == (args.events+1,)
         started = time.monotonic()
         app.call(route, "DELETE", expected=204, headers=HEADERS)
-        log("cleanup", seconds=time.monotonic()-started, scrobble_latency=stats([t for _,t in timings]))
+        log("summary_dismissal", seconds=time.monotonic()-started,
+            scrobble_latency=stats([t for _, t in timings]),
+            retryable_responses=sum(status == 503 for status, _ in timings))
+        assert app.call(API) is None
     finally:
         app.stop()
         if app.samples:

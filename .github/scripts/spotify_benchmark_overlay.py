@@ -1,4 +1,4 @@
-"""Create an optional Go build overlay that logs Spotify batch latencies."""
+"""Create an optional Go build overlay for Spotify and portable restore timings."""
 
 import argparse
 import json
@@ -20,7 +20,22 @@ def create_overlay(target):
     )
     overlay_source = target / "timings.go"
     overlay_source.write_text(data.replace(call, timed))
-    (target / "timings.json").write_text(json.dumps({"Replace": {str(source): str(overlay_source)}}))
+    restore = Path("engine/handlers/portable_restore_jobs.go").resolve()
+    data = restore.read_text().replace('"io"', '"io"\n\t"log"')
+    cleanup = "\t_ = os.Remove(j.archive())\n\treturn nil\n}\n\nfunc (j *PortableRestoreJobs) closeSession"
+    if data.count(cleanup) != 1:
+        raise RuntimeError("Portable payload cleanup moved; review the timing overlay for this revision.")
+    timed_cleanup = (
+        "\tstarted := time.Now()\n"
+        "\tif err := os.Remove(j.archive()); err == nil {\n"
+        '\t\tlog.Printf("BENCHMARK_PORTABLE_CLEANUP %d", time.Since(started).Nanoseconds())\n'
+        "\t}\n\treturn nil\n}\n\nfunc (j *PortableRestoreJobs) closeSession"
+    )
+    overlay_restore = target / "restore_timings.go"
+    overlay_restore.write_text(data.replace(cleanup, timed_cleanup))
+    (target / "timings.json").write_text(json.dumps({"Replace": {
+        str(source): str(overlay_source), str(restore): str(overlay_restore),
+    }}))
 
 
 if __name__ == "__main__":

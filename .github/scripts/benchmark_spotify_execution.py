@@ -114,19 +114,20 @@ def generate(folder, observations, recordings, files):
 
 
 class Instance:
-    def __init__(self, binary, root, label):
+    def __init__(self, binary, root, label, *, reuse=False):
         self.root = root / label
-        self.root.mkdir()
+        self.root.mkdir(exist_ok=reuse)
         self.scratch = self.root / "scratch"
-        self.scratch.mkdir()
+        self.scratch.mkdir(exist_ok=reuse)
         self.binary = binary
         self.db = self.root / "koito.db"
         self.process = None
-        self.epochs = 0
+        self.epochs = max((int(path.stem.removeprefix("server-"))
+                           for path in self.root.glob("server-*.log")), default=0)
         self.samples = []
         self.logs = []
 
-    def start(self):
+    def start(self, *, experimental=True):
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             self.port = reservation.getsockname()[1]
@@ -134,7 +135,9 @@ class Instance:
                    KOITO_CONFIG_DIR=str(self.root), KOITO_LISTEN_PORT=str(self.port), KOITO_BIND_ADDR="127.0.0.1",
                    KOITO_LOGIN_GATE="true", KOITO_DISABLE_MUSICBRAINZ="true", KOITO_DISABLE_DEEZER="true",
                    KOITO_DISABLE_COVER_ART_ARCHIVE="true", KOITO_SKIP_IMPORT="true", KOITO_DEFAULT_PASSWORD=PASSWORD,
-                   KOITO_EXPERIMENTAL_SPOTIFY_IMPORT="true", KOITO_LOG_LEVEL="error")
+                   KOITO_LOG_LEVEL="error")
+        if experimental:
+            env["KOITO_EXPERIMENTAL_SPOTIFY_IMPORT"] = "true"
         self.epochs += 1
         logpath = self.root / f"server-{self.epochs}.log"
         self.logs.append(logpath)
