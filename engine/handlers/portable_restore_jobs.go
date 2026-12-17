@@ -132,13 +132,16 @@ func (j *PortableRestoreJobs) save(job *portableJob) error {
 	if err := os.Rename(path, j.manifest()); err != nil {
 		return err
 	}
-	j.job = job
 	dir, err := os.Open(j.dir)
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
-	return dir.Sync()
+	if err := dir.Sync(); err != nil {
+		return err
+	}
+	j.job = job
+	return nil
 }
 
 func (j *PortableRestoreJobs) load() error {
@@ -157,11 +160,18 @@ func (j *PortableRestoreJobs) load() error {
 		return err
 	}
 	j.job = &job
-	if err := j.reconcile(); err != nil {
-		return err
+	if job.State == "restoring" {
+		// Keep the routes and janitor available if the receipt or spool
+		// cannot be read or updated at startup.
+		_ = j.maintain()
+		return nil
 	}
-	switch j.job.State {
-	case "analyzing", "restoring", "review":
+	switch job.State {
+	case "analyzing", "review":
+		if !time.Now().Before(job.Expires) {
+			j.expire()
+			return nil
+		}
 		job = *j.job
 		job.State, job.Stage, job.Revision, job.Events, job.Result = "staged", "", "", 0, nil
 		job.Message = "The server restarted. Analyze the staged file again."
@@ -204,6 +214,27 @@ func (j *PortableRestoreJobs) closeSession() {
 	}
 }
 
+// maintain runs under mu, or during startup before the jobs are exposed.
+// An inactive restore remains recoverable until a receipt lookup succeeds.
+func (j *PortableRestoreJobs) maintain() error {
+	if j.job == nil || j.active != nil || j.uploading {
+		return nil
+	}
+	if j.job.State == "restoring" {
+		if err := j.reconcile(); err != nil {
+			return err
+		}
+		if j.job.State == "restoring" && time.Now().Before(j.job.Expires) {
+			job := *j.job
+			job.State, job.Stage = "staged", ""
+			job.Message = "No committed receipt was found. Analyze the staged file again."
+			return j.save(&job)
+		}
+	}
+	j.expire()
+	return nil
+}
+
 func (j *PortableRestoreJobs) expire() {
 	if j.job == nil || j.active != nil || j.uploading || time.Now().Before(j.job.Expires) {
 		return
@@ -236,7 +267,7 @@ func (j *PortableRestoreJobs) expiry() {
 		case <-ticker.C:
 			j.mu.Lock()
 			if j.lifetime.Err() == nil {
-				j.expire()
+				_ = j.maintain()
 			}
 			j.mu.Unlock()
 		}
@@ -268,26 +299,13 @@ func (j *PortableRestoreJobs) Routes(r chi.Router) {
 func (j *PortableRestoreJobs) status(w http.ResponseWriter, r *http.Request) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.expire()
 	if j.job == nil || j.job.Owner != middleware.GetUserFromContext(r.Context()).ID {
 		utils.WriteJSON(w, http.StatusOK, nil)
 		return
 	}
-	if j.active == nil && j.job.State == "restoring" {
-		if err := j.reconcile(); err != nil {
-			utils.WriteError(w, "restore result temporarily unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		if j.job.State == "restoring" {
-			job := *j.job
-			job.State, job.Stage = "staged", ""
-			job.Message = "No committed receipt was found. Analyze the staged file again."
-			job.Expires = time.Now().Add(portableJobRetention)
-			if err := j.save(&job); err != nil {
-				utils.WriteError(w, "could not recover restore job", http.StatusServiceUnavailable)
-				return
-			}
-		}
+	if err := j.maintain(); err != nil {
+		utils.WriteError(w, "restore result temporarily unavailable", http.StatusServiceUnavailable)
+		return
 	}
 	utils.WriteJSON(w, http.StatusOK, j.job)
 }
@@ -309,7 +327,11 @@ func (j *PortableRestoreJobs) upload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	j.mu.Lock()
-	j.expire()
+	if err := j.maintain(); err != nil {
+		j.mu.Unlock()
+		utils.WriteError(w, "restore result temporarily unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	if j.uploading || j.active != nil || j.job != nil && j.job.State != "completed" && j.job.State != "cancelled" {
 		j.mu.Unlock()
 		utils.WriteError(w, "a portable restore job already occupies the staging slot", http.StatusConflict)
@@ -402,7 +424,12 @@ func (j *PortableRestoreJobs) discard(w http.ResponseWriter, r *http.Request) {
 func (j *PortableRestoreJobs) action(w http.ResponseWriter, r *http.Request) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.expire()
+	if j.owns(r) {
+		if err := j.maintain(); err != nil {
+			utils.WriteError(w, "restore result temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+	}
 	if !j.owns(r) {
 		utils.WriteError(w, "restore job unavailable", http.StatusNotFound)
 		return
@@ -431,6 +458,7 @@ func (j *PortableRestoreJobs) action(w http.ResponseWriter, r *http.Request) {
 		r.Header.Get("X-Koito-History-Preview") == job.Revision &&
 		r.Header.Get("X-Koito-History-Digest") == job.Digest && time.Now().Before(job.Expires):
 		job.State = "restoring"
+		job.Expires = time.Now().Add(portableJobRetention)
 	default:
 		utils.WriteError(w, "job or confirmation is stale. Analyze the file again", http.StatusConflict)
 		return
