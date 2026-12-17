@@ -16,6 +16,12 @@ import (
 func planFixture(t testing.TB) *Sqlite {
 	t.Helper()
 	s := portableFixture(t)
+	seedSpotifyPlanCatalog(t, s)
+	return s
+}
+
+func seedSpotifyPlanCatalog(t testing.TB, s *Sqlite) {
+	t.Helper()
 	require.NoError(t, s.Exec(`INSERT INTO artists(id) VALUES(1);
 		INSERT INTO artist_aliases VALUES(1,'Artist','fixture',1);
 		INSERT INTO releases(id) VALUES(1);
@@ -23,7 +29,6 @@ func planFixture(t testing.TB) *Sqlite {
 		INSERT INTO tracks(id,release_id,duration) VALUES(1,1,180);
 		INSERT INTO track_aliases VALUES(1,'Song','fixture',1);
 		INSERT INTO artist_tracks VALUES(1,1,1)`))
-	return s
 }
 
 func prepareSpotifyPlanFixture(t testing.TB, s *Sqlite, owner int32, account string, inputs ...string) spotifyhistory.Plan {
