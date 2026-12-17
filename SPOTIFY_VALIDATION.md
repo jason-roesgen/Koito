@@ -151,11 +151,13 @@ The original disposable export had expired. The replacement fixture was generate
 | Apply confirmation response | 0.51 ms |
 | Background restoration | 9 min 16.45 s |
 | Re-export | 8.38 s |
-| Terminal summary dismissal | 0.49 ms. The payload was already removed at completion |
+| Terminal summary dismissal | 0.49 ms. Payload removal had already occurred and was not timed separately |
 
-The destination restored 600,164 events, zero replays and zero conflicts. The source fixture contained 39,000,000,000 measured milliseconds and 150,000 events with offline timestamps. A disk-backed comparison matched every portable identity, event body and referenced catalog association after re-export. Integrity and foreign-key checks passed. Peak source-process RSS was 89.6 MiB. Peak open temporary SQLite files totaled 897 MiB, allocated WAL reached 552 MiB, and the final main database was 548 MiB. The staged payload occupied 389 MiB. These peaks can occur at different times.
+These were independent synthetic fixtures. The million-observation writer campaign reconciled 600,001 Spotify commits and 150,957,744,320 measured milliseconds against its occurrence manifest. The staged HTTP campaign used 600,000 generated Spotify events plus 164 ListenBrainz events and 39,000,000,000 measured milliseconds. Its comparison used that campaign's own export and restored re-export.
 
-Four scrobbles during the writer-held checking phase of Apply returned HTTP 503 with `Retry-After: 5` in 5.004–5.006 seconds. They wrote no events. The same generated submission retried twice after Apply returned HTTP 200 both times and persisted once. This is synthetic-client evidence. Navidrome retry behavior and Pi performance remain unverified. The staged flow resolves the request deadline, and the atomic transaction still requires a maintenance window.
+The destination restored 600,164 events, zero replays and zero conflicts. The source fixture contained 39,000,000,000 measured milliseconds and 150,000 events with offline timestamps. A disk-backed comparison matched every portable identity, event body and referenced catalog association after re-export. Integrity and foreign-key checks passed. Peak restore-destination process RSS was 89.6 MiB. Peak open temporary SQLite files totaled 897 MiB, allocated WAL reached 552 MiB, and the final main database was 548 MiB. The staged payload occupied 389 MiB. These peaks can occur at different times.
+
+Four sequential ListenBrainz-compatible requests during the writer-held checking phase of Apply returned HTTP 503 with `Retry-After: 5` in 5.004–5.006 seconds. They wrote no events. The same generated submission retried twice after Apply returned HTTP 200 both times and persisted once. This is synthetic-client evidence. Navidrome retry behavior and Pi performance remain unverified. The staged flow resolves the request deadline, and the atomic transaction still requires a maintenance window.
 
 A 12,000-event rehearsal cancelled during analysis and Apply, restarted before Apply, and killed the process during Apply. Each uncommitted attempt left zero tracks and listens in the destination. Substitution of a different valid portable file failed SHA-256 verification. An explicit Spotify replay link survived the compact staged restore and exact re-export. Replacing the terminal manifest with its restoring state simulated losing the final status update. Startup reported the committed receipt without inserting a second copy.
 
@@ -170,6 +172,10 @@ PYTHONDONTWRITEBYTECODE=1 python .github/scripts/test_portable_restore_recovery.
   /path/to/koito /path/to/synthetic-v4.ndjson /path/to/new-interruption-run
 ```
 
+
+### Final optimized campaign
+
+Carry one synthetic dataset from its independent occurrence manifest through optimized Spotify ingestion, portable v4 export, staged authenticated HTTP analysis and restoration, and exact re-export reconciliation. Compare both directions of the occurrence ledger and the original export against the destination re-export, including measured milliseconds, offline evidence, provenance, replay links, and catalog associations. Keep the maintenance window and measure writer contention, retry outcomes, RSS and disk use on representative storage. Navidrome retry behaviour remains unverified.
 
 ### Change inventory
 
