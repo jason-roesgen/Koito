@@ -1,6 +1,6 @@
 # Spotify import writer acceptance
 
-This campaign exercised the development writer at `1496018` with migration 017 on 15 December 2026. It used exclusively generated listening history and isolated localhost instances. The writer passed the desktop integrity and recovery checks. Production-scale operation remains gated on writer scaling and HTTP restore. The writer remains disabled by default.
+This campaign exercised the development writer at `1496018` with migration 017 on 15 December 2026. It used exclusively generated listening history and isolated localhost instances. The writer passed the desktop integrity and recovery checks. Scaling and full-size HTTP recovery were open at that checkpoint. The [optimized campaign](#final-optimized-campaign) records their later local acceptance and the remaining hardware gates. The writer remains disabled by default.
 
 ## Reproduce locally
 
@@ -193,7 +193,55 @@ python -u .github/scripts/benchmark_spotify_recovery.py \
 
 Use this sequence only on generated fixtures. Run the second command after the writer exits successfully and keep the output directories separate. Omit the legacy `--portable` switch in the writer command so the large export uses staged HTTP recovery. The optional Go overlay logs source batch calls and the destination payload unlink call. Job completion, payload unlink and terminal summary dismissal are different measurements. An unlink timing measures the application call and does not measure physical storage reclamation. A short staging smoke uses `--observations 5000 --recordings 120 --files 5 --retired 2` on the writer and `--contending-scrobbles 0` on recovery.
 
-The desktop campaign measures writer contention, retry outcomes, process RSS and disk use. The maintenance window remains necessary for an atomic restore. Navidrome retry behaviour remains unverified.
+### Optimized writer results
+
+The 17 December 2026 run used migration 019, the migration-018 pending-evidence indexes and the cancellation fix in `ab365de`. The desktop was the same Arch Linux AMD64 Ryzen 7 5800X with 31 GiB RAM and tmpfs used for the migration-017 baseline. The original fixture matched its published size of 287,290,590 bytes across 100 files, 1,000,000 observations, 30,001 Spotify URIs and 250,002 offline observations. The 30-second eligibility rule excluded 399,995 observations, and review excluded four more. The persisted plan took 213.97 seconds to prepare and 2.73 seconds to review and confirm. The matched catalog and all 300 seeded retired plans were preserved.
+
+| Writer metric | Migration 017 baseline | Optimized run |
+| --- | ---: | ---: |
+| Writer wall time | 46m 30s | 14m 45s |
+| Committed events per wall second | 215 | 678 |
+| Time in 18,752 successful batch calls | 2,501.71 s | 626.51 s |
+| Batch p50 / p95 / p99 / max | 133.12 / 235.38 / 244.24 / 271.87 ms | 33.32 / 37.86 / 39.70 / 47.45 ms |
+| First / middle / last 100k-window median | 40.06 / 113.84–151.81 / 227.52 ms | 34.92 / 31.79–32.50 / 31.64 ms |
+| Late 24-request HTTP scrobble p95 | 2,616 ms | 189.36 ms |
+| Source process peak RSS | 98.48 MiB | 98.37 MiB |
+| Source peak open scratch | 1.51 GiB | 1.51 GiB |
+| Source peak allocated WAL | 414.16 MiB | 629.16 MiB |
+| Source final database | 815.86 MiB | 828.14 MiB |
+
+The optimized first-to-last logged batch span and first start through completed HTTP status both rounded to 885 seconds. Cancellation paused at 192 committed events. Forced termination left 352 commits and the same execution checkpoint. Recovery waited 29.64 seconds for lease expiry and resumed the confirmed plan. The wall time also includes worker pacing and controller polling. The batch timings measure successful worker calls, including the terminal call. The intermediate medians for all six windows were 34.92, 34.87, 32.50, 31.79, 31.79 and 31.64 ms.
+
+Each campaign issued 162 successful source scrobbles. The optimized controller scheduled 132 immediately after resume and 24 after 410,000 commits, with the other six around staging, planning, cleanup and initial execution. The baseline's 120-request side client started later relative to resume, so those overall wave timings are not a paired comparison. The optimized source returned no HTTP 503s. Across all 162 requests, p50 was 38.53 ms, p95 185.71 ms, p99 380.85 ms and max 1,154.14 ms. The manifest reconciled the 162 submissions exactly once, separately from the seeded overlap.
+
+The seven evidence indexes and the execution-pending index together used 367.15 MiB at start, 353.99 MiB at 101,056 commits, 274.52 MiB at 300,448 and 92.95 MiB at 500,576. They occupied 32 KiB after completion. SQLite retained freed space for reuse in the main file. These `dbstat` totals are from a read-only snapshot near each checkpoint. Allocated WAL remained 629.16 MiB across the sampled writer checkpoints, and source RSS and storage are separate peaks.
+
+The bidirectional manifest check matched all 600,001 committed identities, occurrence tokens, track assignments, exported seconds and offline milliseconds. The events accounted for 150,957,744,320 measured milliseconds and 150,001 validated offline instants. There were zero pending events, conflicts, failures or main-plan replays. The source passed SQLite integrity and foreign-key checks, refused lossy v2/v3 exports, and retained the 300 seeded retired plans with zero invalidations.
+
+### Recovery of the actual writer output
+
+The source added one explicit replay link by reviewing an observation already in the campaign. The replay added zero plays. The download had 600,164 events: 600,001 Spotify imports, 162 acknowledged synthetic HTTP scrobbles and one seeded ListenBrainz overlap. The original generated albums, artists and tracks were the ones imported in this run. This export came from the completed writer rather than the earlier independent restore fixture.
+
+| Phase | Observed |
+| --- | ---: |
+| Source v4 download, 414,631,744 bytes | 10.33 s |
+| Authenticated upload and durable staging, digest and bytes verified | 0.42 s |
+| Rollback-only background analysis | 9m 2.41s |
+| Apply confirmation HTTP response | 0.482 ms |
+| Atomic restore through completed status | 9m 22.43s |
+| Destination v4 re-export | 9.21 s |
+| Staged payload unlink call | 49.665 ms |
+| Terminal summary dismissal | 0.549 ms |
+
+The staged job inserted 600,164 events with zero replays, rejected events or conflicts. The independent disk-backed comparison matched the exact portable identity set and every event body after resolving local catalog references by value. It preserved 150,957,744,320 measured milliseconds, 163 unknown measurements, the distinction between absent precision and explicitly recorded zero nanoseconds, 150,001 offline instants with their raw evidence, one reviewed replay link, and source and ingestion provenance. All Spotify exported times were whole seconds in this fixture. Separate compact regressions cover nonzero nanosecond precision. Both databases passed integrity and foreign-key checks. The destination had one atomic restore receipt and zero Spotify plans or execution cursors.
+
+The restore-destination process peaked at 85.8 MiB RSS and 903.9 MiB of open SQLite scratch. Peak sampled main database and allocated WAL were 548.0 MiB and 552.0 MiB. The final destination database after retries was 548.0 MiB. Upload staging held a separate 395.4 MiB archive. The reopened source's export and replay session peaked at 80.2 MiB RSS, separate from the writer's 98.37 MiB peak. Scratch, WAL, database and RSS peaks can occur at different points. The timings exclude any reverse proxy and use desktop tmpfs.
+
+An independent reader saw no listens or receipt during Apply. Four sequential concurrent ListenBrainz submissions returned HTTP 503 with `Retry-After: 5`, in 5.004–5.005 seconds. They added no events. After restoration and exact re-export, the same synthetic submission received HTTP 200 twice and produced one additional ListenBrainz event. Keep the maintenance window. Koito has no durable scrobble queue, and Navidrome retry behaviour remains unverified.
+
+The full Go suite, focused race tests, frontend calendar, Hall of Fame, Wrapped, update and Listening Sources suites, TypeScript, production build, and `git diff --check` passed. Additional disposable checks covered both late-cancellation orderings, digest substitution, interrupted HTTP recovery, default-disabled execution returning HTTP 403, and backup-based rollback across migrations 018 and 019. The frontend tooling emitted a Node `module.register()` deprecation warning.
+
+Phase 3B.2 is complete locally. Native ARM64 CI, physical Pi 4 storage and mixed workloads, actual Navidrome retries and production release validation are still open. The experimental execution flag remains off by default.
 
 ### Change inventory
 

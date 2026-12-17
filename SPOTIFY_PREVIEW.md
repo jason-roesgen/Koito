@@ -98,7 +98,7 @@ Migration 018 seeks pending evidence by timestamp, replay key, origin, occurrenc
 
 A focused AMD64 comparison inserted one synthetic scrobble in each of 200 rolled-back transactions against 300 retired jobs. Migration 016 marked all 300 retired jobs stale and averaged 0.800 ms per insert. Migration 017 marked none stale and averaged 0.099 ms. This comparison excludes transaction commit and active-plan workload.
 
-The varied million-observation desktop writer run reconciled all events after cancellation and restart. The subsequent paired checkpoint comparison verified the pending-lookup optimization through 500,000 commits. Full-size HTTP portable recovery and production-scale Pi workload validation remain open. Native ARM64, isolated Pi 4 mixed scrobbling and restart validation remain release gates. [Measurements and reproduction](SPOTIFY_VALIDATION.md)
+The varied million-observation desktop writer run reconciled all events after cancellation and restart. The subsequent paired checkpoint comparison verified the pending-lookup optimization through 500,000 commits. The optimized million-observation campaign then restored its own 600,164-event portable v4 export over staged HTTP and verified an exact re-export, including a reviewed replay link. Phase 3B.2 desktop acceptance is complete. Native ARM64 CI, physical Pi 4 storage and mixed workloads, actual Navidrome retries and production release validation remain open. [Measurements and reproduction](SPOTIFY_VALIDATION.md)
 
 
 ### Representative catalog benchmark
