@@ -535,6 +535,11 @@ func (j *PortableRestoreJobs) run(ctx context.Context, preview bool, job portabl
 		close(j.active)
 		j.active = nil
 	}()
+	// Check cancellation under the same lock used to accept it, before
+	// publishing a successful preview or retaining its confirmation session.
+	if preview && err == nil {
+		err = ctx.Err()
+	}
 	if err != nil || !preview {
 		if session != nil {
 			session.Close()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/gabehf/koito/internal/models"
 	"github.com/gabehf/koito/internal/portable"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
 )
 
@@ -137,4 +139,106 @@ func TestPortableExpiredRestoreWithoutReceiptIsRemoved(t *testing.T) {
 	require.Equal(t, 1, store.calls)
 	require.NoFileExists(t, ops.archive())
 	require.NoFileExists(t, ops.manifest())
+}
+
+type portableAnalysisStore struct {
+	db.PortableHistoryStore
+	session *portableAnalysisSession
+}
+
+func (s *portableAnalysisStore) OpenPortableRestore(context.Context) (db.PortableRestoreSession, error) {
+	return s.session, nil
+}
+
+type portableAnalysisSession struct {
+	rolledBack chan struct{}
+	finish     chan struct{}
+	closed     bool
+}
+
+func (s *portableAnalysisSession) Close() error {
+	s.closed = true
+	return nil
+}
+
+func (s *portableAnalysisSession) RestorePortableHistory(ctx context.Context, _ int32, _ io.Reader, _ portable.RestoreOptions) (portable.Result, error) {
+	// Hold the worker after a successful preview rollback, before publication.
+	close(s.rolledBack)
+	select {
+	case <-ctx.Done():
+	case <-s.finish:
+	}
+	return portable.Result{Preview: true, Inserted: 1}, nil
+}
+
+func TestPortableLateAnalysisCancellation(t *testing.T) {
+	for _, cancelFirst := range []bool{true, false} {
+		name := "publication wins"
+		if cancelFirst {
+			name = "cancellation wins"
+		}
+		t.Run(name, func(t *testing.T) {
+			session := &portableAnalysisSession{rolledBack: make(chan struct{}), finish: make(chan struct{})}
+			jobs, err := OpenPortableRestoreJobs(&portableAnalysisStore{session: session}, t.TempDir(), make(chan struct{}, 1))
+			require.NoError(t, err)
+			defer jobs.Close()
+
+			const digest = "synthetic"
+			require.NoError(t, os.WriteFile(jobs.archive(), []byte("synthetic"), 0600))
+			jobs.mu.Lock()
+			err = jobs.save(&portableJob{ID: "fixture", Owner: 1, State: "staged", Digest: digest, Expires: time.Now().Add(time.Hour)})
+			jobs.mu.Unlock()
+			require.NoError(t, err)
+			router := chi.NewRouter()
+			jobs.Routes(router)
+			action := func(name, revision string) int {
+				req := httptest.NewRequest(http.MethodPost, "/fixture/"+name, nil)
+				req.Header.Set("X-Koito-Portable-Restore", "1")
+				req.Header.Set("X-Koito-History-Preview", revision)
+				req.Header.Set("X-Koito-History-Digest", digest)
+				req = req.WithContext(context.WithValue(req.Context(), middleware.UserContextKey, &models.User{ID: 1}))
+				res := httptest.NewRecorder()
+				router.ServeHTTP(res, req)
+				return res.Code
+			}
+			require.Equal(t, http.StatusAccepted, action("analyze", ""))
+			select {
+			case <-session.rolledBack:
+			case <-time.After(time.Second):
+				t.Fatal("analysis did not reach rollback")
+			}
+			jobs.mu.Lock()
+			done := jobs.active
+			jobs.mu.Unlock()
+
+			if cancelFirst {
+				require.Equal(t, http.StatusAccepted, action("cancel", ""))
+			} else {
+				close(session.finish)
+			}
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+				t.Fatal("analysis did not finalize")
+			}
+
+			job := portableStatus(t, jobs, 1, http.StatusOK)
+			if cancelFirst {
+				require.Equal(t, "cancelled", job.State)
+				require.Empty(t, job.Revision)
+				require.Nil(t, job.Result)
+				require.True(t, session.closed)
+				require.NoFileExists(t, jobs.archive())
+				require.Equal(t, http.StatusConflict, action("apply", job.Revision))
+			} else {
+				require.Equal(t, "review", job.State)
+				require.NotEmpty(t, job.Revision)
+				require.NotNil(t, job.Result)
+				require.FileExists(t, jobs.archive())
+				require.False(t, session.closed)
+				require.Equal(t, http.StatusConflict, action("cancel", ""))
+				require.Equal(t, job, portableStatus(t, jobs, 1, http.StatusOK))
+			}
+		})
+	}
 }
