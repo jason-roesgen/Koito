@@ -94,9 +94,11 @@ The desktop writer benchmark used 9,600 generated observations across 120 catalo
 
 Migration 017 checks only pending occurrences in active plans. Other-source scrobbles need the selected or applicable recording and an overlapping exported or offline second. Spotify changes are checked against scoped timing, replay identity and legacy evidence. Retired plans no longer receive history or catalog invalidations. Existing approvals are retained and still revalidated before each batch.
 
+Migration 018 seeks pending evidence by timestamp, replay key, origin, occurrence or fingerprint before checking the plan and its recording assignment. Existing approvals, progress and portable v4 data carry forward. Keep a pre-upgrade SQLite backup for rollback. [Paired performance measurements](SPOTIFY_VALIDATION.md#writer-lookup-optimization--17-december-2026)
+
 A focused AMD64 comparison inserted one synthetic scrobble in each of 200 rolled-back transactions against 300 retired jobs. Migration 016 marked all 300 retired jobs stale and averaged 0.800 ms per insert. Migration 017 marked none stale and averaged 0.099 ms. This comparison excludes transaction commit and active-plan workload.
 
-The varied million-observation desktop writer run reconciled all events after cancellation and restart. It exposed growing batch latency and a five-minute HTTP restore-preview limit for the complete export. Production-scale import and recovery remain gated on performance work. Native ARM64, isolated Pi 4 mixed scrobbling and restart validation remain release gates. [Measurements and reproduction](SPOTIFY_VALIDATION.md)
+The varied million-observation desktop writer run reconciled all events after cancellation and restart. The subsequent paired checkpoint comparison verified the pending-lookup optimization through 500,000 commits. Full-size HTTP portable recovery and production-scale Pi workload validation remain open. Native ARM64, isolated Pi 4 mixed scrobbling and restart validation remain release gates. [Measurements and reproduction](SPOTIFY_VALIDATION.md)
 
 
 ### Representative catalog benchmark

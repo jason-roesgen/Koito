@@ -53,7 +53,7 @@ Migration 015 adds optional immutable Spotify timestamp evidence. The `spotify_t
 
 Portable v4 with optional replay links is the first intended stable v4 contract. Migration 016 adds those links inside v4 event records. A link holds the exact reviewed occurrence token and portable origin. It is scoped by the event's owner and Spotify account and contains no draft IDs, upload filenames or credentials. Links are sorted by occurrence and limited to 128 per event. Restore unions valid links into an existing immutable identity and rejects links that collide with another event. V2 and v3 exports refuse link loss. The current reader accepts earlier v4 files without links. Earlier development v4 readers cannot read files containing links. Use a full SQLite backup for ongoing executions, reviewed decisions and pending work.
 
-Migrations 015 through 017 are forward-only. Restore the compatible pre-upgrade backup on rollback and keep the newer database separately for reconciliation.
+Migrations 015 through 018 are forward-only. Migration 018 changes conflict-lookup indexes and triggers. Portable v4 keeps the same contract. Restore the compatible pre-upgrade backup on rollback and keep the newer database separately for reconciliation.
 
 ## Local verification
 

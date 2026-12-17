@@ -89,3 +89,52 @@ A diagnostic test exercised the unchanged SQLite restore implementation with a l
 ### Isolated ARM64 gate
 
 Use an exact candidate image on a separate Pi 4 container with its own generated archive, database, storage mount and local-only test account. Start with the small recovery and mixed writer fixtures. Measure the large workload separately with representative storage, scrobbling and browsing pressure. Compare all persisted events with the independent ledger, verify accuracy after an interruption, and record HTTP tails, 503 responses with retries, RSS, WAL and temporary storage. Check the real Navidrome retry behavior against the isolated instance before relying on it. Keep portable restore in a separate test window because its preview and apply hold the SQLite writer. Preserve both databases during backup-based rollback. Pi capacity and latency require isolated measurements on the intended storage.
+
+## Writer lookup optimization · 17 December 2026
+
+Migration 017 evaluated incoming evidence inside a correlated group-first scan. SQLite entered `spotify_plan_groups_decision (plan=?)` and then probed the occurrence primary key or one of the group-first time indexes. In the Spotify case it visited more committed prefixes before reaching the matching pending group. Even ordinary unrelated scrobbles could walk the group list.
+
+Migration 018 replaces the two group-first watch indexes with seven partial evidence indexes on pending observations. The trigger uses independently indexable branches for exported seconds, offline seconds, legacy fingerprints, reviewed replay keys, portable origin, occurrence ID and exact offline milliseconds. Each branch joins a candidate group by its integer primary key. Owner, plan, account, selected recording, decision, time-window and retired-state conditions still apply. The indexes omit nulls for optional evidence, and committed or replayed rows leave the indexes in their existing batch transaction. Catalog invalidation and owner/day revision updates stay outside this change.
+
+### Paired checkpoint benchmark
+
+The original disposable databases were unavailable. The benchmark rebuilt synthetic paused jobs with 600,000 observations across 30,000 recordings, 25% with offline timestamp evidence and 300 retired plans. Each test pair shared the same migration-017 seed at 100k, 300k or 500k committed observations. Startup upgraded the second copy to 018. Both then resumed through the HTTP API and ran the same 24 back-to-back scrobbles for an unrelated existing track while the writer was active. Checkpoint setup was outside the timings. The host was the same Arch Linux AMD64 Ryzen 7 5800X with 31 GiB RAM and tmpfs used for the earlier desktop campaign. The SQL probes used Python SQLite and the HTTP and batch runs used the application's Go SQLite driver. The SQL lookup samples include the VM-step counter. The rolled-back ordinary insert timings exclude commit and HTTP work.
+
+Each cell shows migration 017 → migration 018.
+
+| Committed before resume | Conflict lookup p50 (ms) | Ordinary insert p50 (ms) | Batch p50 / p95 (ms) | HTTP scrobble p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 100,000 | 19.71 → 0.011 | 48.32 → 0.028 | 59.5 / 1485.8 → 37.3 / 44.0 | 1234 → 142 |
+| 300,000 | 58.46 → 0.006 | 34.18 → 0.031 | 134.1 / 677.1 → 35.0 / 44.5 | 2548 → 166 |
+| 500,000 | 97.48 → 0.006 | 20.60 → 0.050 | 196.1 / 543.4 → 35.2 / 41.0 | 4091 → 303 |
+
+The conflict probe rose from approximately 435,000 to 2.18 million SQLite VM steps in 017. The indexed probe stayed around 95 steps at all three checkpoints. All 144 concurrent HTTP requests were acknowledged and reconciled with persisted listens. Each of the six paired worker runs stopped at a committed boundary and passed database checks. An extra migration-017-only repetition at 500,000 commits returned a retryable HTTP 503 and was excluded from the paired table.
+
+| Committed before resume | Watch indexes (MiB) | End database (MiB) | Peak WAL (MiB) | Peak RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| 100,000 | 88.6 → 235.7 | 494.9 → 642.2 | 4.7 → 237.1 | 71.9 → 70.4 |
+| 300,000 | 53.2 → 141.4 | 625.0 → 711.8 | 4.7 → 142.3 | 81.8 → 76.0 |
+| 500,000 | 17.7 → 47.2 | 756.9 → 782.9 | 4.7 → 47.5 | 82.5 → 71.7 |
+
+Index sizes use SQLite `dbstat` at the start of each test. The end database sizes reflect the short writer runs, which advanced by different numbers of batches during the HTTP requests. Peak WAL on migration 018 includes the index build.
+
+The checkpoint fixtures use a fixed 20 observations per recording. They isolate the effect of completed progress, so their times should be compared within each pair. Pending evidence collisions can still yield multiple candidates. Extra indexes require temporary WAL space during upgrade and add storage per pending row. The full million-observation campaign was not repeated.
+
+### Upgrade, backup and release gates
+
+A migration-017 paused import was upgraded, checked on repeated migration startup and resumed from its original cursor. A separate recovery reopened its pre-018 SQLite backup under migration 017 and resumed independently. Both produced the same portable v4 history, passed integrity and foreign-key checks and rejected in-place downgrade of the upgraded copy. Keep the pre-upgrade backup separately from the database containing later progress.
+
+New catalog items can still change the global catalog revision between analysis and plan persistence. This is a conservative check that protects matches made before confirmation. A new analysis of the staged files takes a fresh snapshot. Scoped pending-evidence lookup does not replace this preparation check.
+
+Validation passed on migration 018 with the full Go suite, focused Spotify and portable-history race tests, and the loopback HTTP replay, replacement-plan and portable restore scenarios. Calendar, Hall of Fame, Wrapped, update and Listening Sources frontend tests passed, as did TypeScript checks and the production build. Node reported a deprecation warning for the build tooling's module registration hook.
+
+The remaining release gates are native ARM64 testing with representative storage and mixed scrobbling, and the full-size HTTP portable preview and apply path. The existing five-minute HTTP restore behavior is unchanged.
+
+### Reproduce the checkpoint comparison
+
+Build instrumented `cmd/api` binaries from `f394041` and the migration-018 revision in separate checkouts, using [the optional batch timing overlay](.github/scripts/spotify_benchmark_overlay.py). Pass the resulting binaries in baseline-first order. Use a fresh output directory with several GiB free for the generated SQLite copies and WALs.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python .github/scripts/benchmark_spotify_pending_lookup.py \
+  /path/to/koito-17 /path/to/koito-18 /path/to/new-synthetic-checkpoints
+```
