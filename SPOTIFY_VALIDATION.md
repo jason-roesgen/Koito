@@ -128,7 +128,7 @@ New catalog items can still change the global catalog revision between analysis 
 
 Validation passed on migration 018 with the full Go suite, focused Spotify and portable-history race tests, and the loopback HTTP replay, replacement-plan and portable restore scenarios. Calendar, Hall of Fame, Wrapped, update and Listening Sources frontend tests passed, as did TypeScript checks and the production build. Node reported a deprecation warning for the build tooling's module registration hook.
 
-The remaining release gates are native ARM64 testing with representative storage and mixed scrobbling, and the full-size HTTP portable preview and apply path. The existing five-minute HTTP restore behavior is unchanged.
+The remaining release gates are native ARM64 testing with representative storage and mixed scrobbling, and a representative maintenance-window rehearsal. The staged workflow below completed full-size HTTP recovery. The legacy five-minute endpoint remains available for small files.
 
 ### Reproduce the checkpoint comparison
 
@@ -138,3 +138,44 @@ Build instrumented `cmd/api` binaries from `f394041` and the migration-018 revis
 PYTHONDONTWRITEBYTECODE=1 python .github/scripts/benchmark_spotify_pending_lookup.py \
   /path/to/koito-17 /path/to/koito-18 /path/to/new-synthetic-checkpoints
 ```
+
+
+## Staged HTTP recovery
+
+The original disposable export had expired. The replacement fixture was generated with the migration-018 checkpoint harness using 30,000 recordings and 600,000 generated Spotify events, plus 164 generated ListenBrainz events. The v4 export held 600,164 events and measured 407,795,393 bytes. Upload, analysis, confirmation, Apply, and re-export all used actual authenticated localhost HTTP on the Ryzen 7 5800X desktop and tmpfs. Each background stage was observed through separate status requests.
+
+| Stage | Observed |
+| --- | --- |
+| Upload and durable staging | 0.42 s, with exact SHA-256 and byte count verified |
+| Background analysis | 9 min 3.44 s |
+| Apply confirmation response | 0.51 ms |
+| Background restoration | 9 min 16.45 s |
+| Re-export | 8.38 s |
+| Terminal summary dismissal | 0.49 ms. The payload was already removed at completion |
+
+The destination restored 600,164 events, zero replays and zero conflicts. The source fixture contained 39,000,000,000 measured milliseconds and 150,000 events with offline timestamps. A disk-backed comparison matched every portable identity, event body and referenced catalog association after re-export. Integrity and foreign-key checks passed. Peak source-process RSS was 89.6 MiB. Peak open temporary SQLite files totaled 897 MiB, allocated WAL reached 552 MiB, and the final main database was 548 MiB. The staged payload occupied 389 MiB. These peaks can occur at different times.
+
+Four scrobbles during the writer-held checking phase of Apply returned HTTP 503 with `Retry-After: 5` in 5.004–5.006 seconds. They wrote no events. The same generated submission retried twice after Apply returned HTTP 200 both times and persisted once. This is synthetic-client evidence. Navidrome retry behavior and Pi performance remain unverified. The staged flow resolves the request deadline, and the atomic transaction still requires a maintenance window.
+
+A 12,000-event rehearsal cancelled during analysis and Apply, restarted before Apply, and killed the process during Apply. Each uncommitted attempt left zero tracks and listens in the destination. Substitution of a different valid portable file failed SHA-256 verification. An explicit Spotify replay link survived the compact staged restore and exact re-export. Replacing the terminal manifest with its restoring state simulated losing the final status update. Startup reported the committed receipt without inserting a second copy.
+
+The full Go suite, focused races, staged v2/v3/v4 HTTP tests, frontend suites, typecheck and production build passed. Headless Chromium refreshed during the fictional analysis and completed the Settings restore flow after reopening Export. The migration 018 gate passed the pending-evidence, execution and portable-history regressions before the staged workflow was added.
+
+To repeat the HTTP run against a generated portable fixture, build the candidate `cmd/api` and run the harness from the repository root. Both harnesses create disposable localhost instances and require a fresh output directory.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python .github/scripts/benchmark_portable_restore.py \
+  /path/to/koito /path/to/synthetic-v4.ndjson /path/to/new-restore-run --events 600164
+PYTHONDONTWRITEBYTECODE=1 python .github/scripts/test_portable_restore_recovery.py \
+  /path/to/koito /path/to/synthetic-v4.ndjson /path/to/new-interruption-run
+```
+
+
+### Change inventory
+
+- Staged API and lifecycle. `engine/handlers/portable_restore_jobs.go`, `engine/handlers/portable_history.go`, `engine/routes.go`, `engine/engine.go`.
+- SQLite session and receipt. `internal/portable/history.go`, `internal/db/db.go`, `internal/db/sqlite/portable_restore.go`, `db/migrations_sqlite/019_portable_restore_receipts.sql`.
+- Backend verification. `engine/portable_history_test.go`, `engine/handlers/portable_restore_jobs_test.go`, `internal/db/sqlite/portable_history_test.go`, `.github/scripts/test_wrapped_upgrade.py`.
+- Settings and synthetic demo. `client/app/components/modals/ExportModal.tsx`, `client/app/components/modals/SettingsModal.tsx`, `client/demo.ts`, `client/portableRestoreDemo.ts`.
+- HTTP validation. `.github/scripts/benchmark_portable_restore.py`, `.github/scripts/test_portable_restore_recovery.py`.
+- Recovery documentation. `PORTABLE_HISTORY.md`, `LISTENING_SOURCES.md`, `ROADMAP.md`, `SPOTIFY_VALIDATION.md`.
