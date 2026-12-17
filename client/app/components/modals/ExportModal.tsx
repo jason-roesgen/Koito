@@ -1,83 +1,164 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AsyncButton } from "../AsyncButton";
 import SubHeader from "../primitives/SubHeader";
 
-const endpoint = "/apis/portable-history/v4/";
+const exportURL = "/apis/portable-history/v4/";
+const jobsURL = "/apis/portable-restore/";
+const restoreHeader = { "X-Koito-Portable-Restore": "1" };
 
-type RestoreResult = {
-  inserted: number;
-  replays: number;
-  rejected: number;
-  conflicts: number;
-  preview: boolean;
-  preview_id?: string;
-  error?: string;
+type RestoreJob = {
+  id: string;
+  sha256: string;
+  bytes: number;
+  revision?: string;
+  state: "staged" | "analyzing" | "review" | "restoring" | "completed" | "failed" | "cancelled";
+  stage?: "validating" | "checking" | "committing";
+  events: number;
+  message?: string;
+  result?: { inserted: number; replays: number; rejected: number; conflicts: number };
 };
 
-export default function ExportModal({ username, userID }: { username: string; userID: number }) {
-  const [file, setFile] = useState<File>();
-  const [busy, setBusy] = useState<"preview" | "restore">();
-  const [result, setResult] = useState<RestoreResult>();
-  const [error, setError] = useState("");
+async function responseJSON(response: Response) {
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.error ?? "Portable restore request failed.");
+  }
+  return response.status === 204 || response.status === 202 && !response.headers.get("Content-Type")
+    ? null : response.json();
+}
 
-  const restore = async (mode: "preview" | "restore") => {
-    if (!file || mode === "restore" && !result?.preview_id) return;
-    setBusy(mode);
+export default function ExportModal({ username, userID, demo = false }: { username: string; userID: number; demo?: boolean }) {
+  const [file, setFile] = useState<File>();
+  const [job, setJob] = useState<RestoreJob | null>(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const active = job?.state === "analyzing" || job?.state === "restoring";
+
+  useEffect(() => {
+    if (busy) return;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const controller = new AbortController();
+    const refresh = async () => {
+      try {
+        const next = await responseJSON(await fetch(jobsURL, { signal: controller.signal }));
+        if (!disposed) setJob(next);
+        if (!disposed && (next?.state === "analyzing" || next?.state === "restoring")) {
+          timer = setTimeout(refresh, 2500);
+        }
+      } catch {
+        if (!disposed) {
+          setError("Restore status is temporarily unavailable.");
+          if (active) timer = setTimeout(refresh, 5000);
+        }
+      }
+    };
+    void refresh();
+    return () => {
+      disposed = true;
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [active, busy, userID]);
+
+  const upload = async () => {
+    if (!file) return;
+    setBusy("upload");
     setError("");
-    setResult(undefined);
     try {
-      const response = await fetch(endpoint, {
+      setJob(await responseJSON(await fetch(jobsURL, {
         method: "POST",
         headers: {
+          ...restoreHeader,
           "Content-Type": "application/x-ndjson",
-          "X-Koito-History-Mode": mode,
           "X-Koito-History-Destination": String(userID),
-          ...(mode === "restore" && result?.preview_id ? { "X-Koito-History-Preview": result.preview_id } : {}),
         },
         body: file,
-      });
-      const data: RestoreResult = await response.json();
-      if (typeof data.inserted === "number") setResult(data);
-      if (!response.ok) setError(data.error || "Portable restore did not commit.");
-    } catch {
-      setError("The connection closed before the result was received. Preview the same file again to check which events are already present.");
+      })));
+      setFile(undefined);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Upload did not finish.");
     } finally {
-      setBusy(undefined);
+      setBusy("");
     }
   };
+
+  const command = async (action: "analyze" | "apply" | "cancel" | "discard") => {
+    if (!job) return;
+    setBusy(action);
+    setError("");
+    try {
+      const path = jobsURL + job.id + (action === "discard" ? "" : "/" + action);
+      const next = await responseJSON(await fetch(path, {
+        method: action === "discard" ? "DELETE" : "POST",
+        headers: action === "apply" ? {
+          ...restoreHeader,
+          "X-Koito-History-Preview": job.revision ?? "",
+          "X-Koito-History-Digest": job.sha256,
+        } : restoreHeader,
+      }));
+      if (action !== "cancel") setJob(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Restore request did not finish.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const stage = job?.stage === "validating" ? "Validating file"
+    : job?.stage === "committing" ? "Committing restored history"
+    : job?.state === "analyzing" ? "Checking destination history" : "Applying restoration";
+  const terminal = job?.state === "completed" || job?.state === "cancelled";
 
   return (
     <div className="space-y-4">
       <SubHeader>Listening history</SubHeader>
-      <div className="space-y-2">
-        <p>Portable v4 preserves independent plays, sources, measured time, fractional timestamps and Spotify timestamp evidence. Use a SQLite backup to recover the complete instance.</p>
-        <a className="default inline-block" href={endpoint}>Download portable history v4</a>
+      {demo ? <p>The demo uses a fictional staged file.</p> : <div className="space-y-2">
+        <p>Portable v4 preserves independent plays, sources, measured time, and timestamp evidence. Use a SQLite backup to recover the complete instance.</p>
+        <a className="default inline-block" href={exportURL}>Download portable history v4</a>
         <p>Legacy v1 supports older Koito versions and can omit event metadata.</p>
         <a className="default inline-block" href="/apis/web/v1/export">Download legacy history v1</a>
-      </div>
+      </div>}
       <section className="space-y-3">
         <h3 className="text-lg font-semibold">Restore portable history</h3>
-        <p>Restores into <strong>{username}</strong>, your signed-in account. Existing classifications are kept on repeat restores.</p>
-        <p>Previewing or restoring a large file can temporarily block scrobbles. Use a maintenance window and verify any failed submissions before resuming.</p>
-        <label className="block">
-          <span className="block">Portable v2, v3 or v4 file</span>
-          <input type="file" accept=".ndjson,application/x-ndjson" disabled={!!busy} onChange={e => {
-            setFile(e.target.files?.[0]);
-            setResult(undefined);
-            setError("");
-          }} />
-        </label>
-        <div className="flex flex-wrap gap-2">
-          <AsyncButton loading={busy === "preview"} disabled={!file || !!busy} onClick={() => restore("preview")}>Preview restore</AsyncButton>
-          <AsyncButton loading={busy === "restore"} disabled={!result?.preview_id || !!result.error || !!busy} onClick={() => restore("restore")}>
-            Restore to {username}
-          </AsyncButton>
-        </div>
+        <p>Restores into <strong>{username}</strong>. Analysis and restore continue after you close this window.</p>
+        <p>Both steps can temporarily block scrobbles. Schedule a maintenance window for a large file.</p>
+        {!demo && (!job || terminal) && <div className="flex flex-wrap items-end gap-2">
+          <label className="block">
+            <span className="block">Portable v2, v3, or v4 file</span>
+            <input type="file" accept=".ndjson,application/x-ndjson" disabled={!!busy}
+              onChange={e => { setFile(e.target.files?.[0]); setError(""); }} />
+          </label>
+          <AsyncButton loading={busy === "upload"} disabled={!file || !!busy} onClick={upload}>Stage file</AsyncButton>
+        </div>}
+        {job && <>
+          <div role="status" aria-live="polite" className="space-y-1">
+            <p>{active ? `${stage} · ${job.events.toLocaleString()} events`
+              : job.state === "review" ? "Analysis complete. Review the expected result before restoring."
+              : job.state === "completed" ? "Restore complete."
+              : job.state === "staged" ? `File staged · ${(job.bytes / 1048576).toLocaleString(undefined, { maximumFractionDigits: 2 })} MiB`
+              : null}</p>
+            {job.message && <p>{job.message}</p>}
+            {job.result && <p>
+              {job.result.inserted.toLocaleString()} {job.state === "review" ? "would be inserted" : "inserted"} · {job.result.replays.toLocaleString()} replays · {job.result.rejected.toLocaleString()} rejected · {job.result.conflicts.toLocaleString()} conflicts
+            </p>}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {(job.state === "staged" || job.state === "failed" || job.state === "review") &&
+              <AsyncButton loading={busy === "analyze"} disabled={!!busy} onClick={() => command("analyze")}>
+                {job.state === "staged" ? "Analyze file" : "Analyze again"}
+              </AsyncButton>}
+            {job.state === "review" && <AsyncButton loading={busy === "apply"} disabled={!!busy} onClick={() => command("apply")}>
+              Restore to {username}
+            </AsyncButton>}
+            {active && job.stage !== "committing" && <AsyncButton loading={busy === "cancel"} disabled={!!busy}
+              onClick={() => command("cancel")}>Cancel operation</AsyncButton>}
+            {!active && <AsyncButton loading={busy === "discard"} disabled={!!busy} onClick={() => command("discard")}>
+              {terminal ? "Dismiss" : "Discard staged file"}
+            </AsyncButton>}
+          </div>
+        </>}
         {error && <p role="alert">{error}</p>}
-        {result && <p role="status">
-          {result.preview && !result.error ? "Preview only. Confirmation expires after five minutes. " : ""}
-          {result.inserted.toLocaleString()} {result.preview ? "would be inserted" : "inserted"} · {result.replays.toLocaleString()} replays · {result.rejected.toLocaleString()} rejected · {result.conflicts.toLocaleString()} conflicts
-        </p>}
       </section>
     </div>
   );

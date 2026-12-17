@@ -1,3 +1,4 @@
+import { syntheticPortableRestore } from "./portableRestoreDemo";
 import { buildDemoProfile } from "./musicalProfileDemo";
 import { demoIdentity } from "./wrappedDemoIdentity";
 import { wrappedDemoAudio } from "./wrappedDemoAudio";
@@ -472,6 +473,7 @@ export function demoDataPlugin(): Plugin {
   const archiveDemo = syntheticWrappedArchive(wrapped);
   const sourcesDemo = syntheticListeningSources();
   const spotifyPlansDemo = syntheticSpotifyPlans();
+  const portableRestoreDemo = syntheticPortableRestore();
   return {
     name: "koito-synthetic-history", apply: "serve",
     configureServer(server) {
@@ -519,6 +521,12 @@ export function demoDataPlugin(): Plugin {
           }, 850);
           res.on("close", () => clearTimeout(pending));
           return;
+        }
+        if (url.pathname.startsWith("/apis/portable-restore/")) {
+          if (req.method === "POST" && url.pathname === "/apis/portable-restore/") req.resume();
+          const result = portableRestoreDemo(url.pathname.slice("/apis/portable-restore".length), req.method,
+            String(req.headers["x-koito-history-preview"] ?? ""));
+          return send(result.body, result.status);
         }
         if (url.pathname.startsWith("/apis/portable-history/")) return send({ error: "Portable history preview and restore are unavailable in synthetic demo mode." }, 403);
         if (!url.pathname.startsWith("/apis/web/v1/")) return next();

@@ -45,16 +45,8 @@ export default function SettingsModal({ open, setOpen }: Props) {
           <TabsTrigger className={triggerClasses} value="Account">
             Account
           </TabsTrigger>
-          {user && (
-            <>
-              <TabsTrigger className={triggerClasses} value="API Keys">
-                API Keys
-              </TabsTrigger>
-              <TabsTrigger className={triggerClasses} value="Export">
-                Export
-              </TabsTrigger>
-            </>
-          )}
+          {user && <TabsTrigger className={triggerClasses} value="API Keys">API Keys</TabsTrigger>}
+          {(user || demo) && <TabsTrigger className={triggerClasses} value="Export">Export</TabsTrigger>}
           {(user || demo) && <TabsTrigger className={triggerClasses} value="Listening Sources">Listening Sources</TabsTrigger>}
           {user?.role === "admin" && <TabsTrigger className={triggerClasses} value="Metadata">Metadata</TabsTrigger>}
           <TabsTrigger
@@ -81,7 +73,7 @@ export default function SettingsModal({ open, setOpen }: Props) {
           <ApiKeysModal />
         </TabsContent>
         <TabsContent value="Export" className={contentClasses}>
-          {user && <ExportModal key={user.id} username={user.username} userID={user.id} />}
+          {(user || demo) && <ExportModal key={user?.id ?? "demo"} username={user?.username ?? "Demo listener"} userID={user?.id ?? 1} demo={demo} />}
         </TabsContent>
         {(user || demo) && <TabsContent value="Listening Sources" className={contentClasses}>
           <ListeningSources key={user?.id ?? "demo"} owner={user?.id} demo={demo} />
