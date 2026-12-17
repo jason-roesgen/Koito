@@ -26,6 +26,8 @@ func bindRoutes(
 	db db.DB,
 	mbz mbz.MusicBrainzCaller,
 	version string,
+	portableJobs *handlers.PortableRestoreJobs,
+	portableSlot chan struct{},
 ) {
 	if !(len(cfg.AllowedOrigins()) == 0) && !(cfg.AllowedOrigins()[0] == "") {
 		r.Use(cors.Handler(cors.Options{
@@ -57,8 +59,16 @@ func bindRoutes(
 	r.Route("/apis/portable-history/{version}", func(r chi.Router) {
 		r.Use(http.NewCrossOriginProtection().Handler)
 		r.Use(middleware.Authenticate(db, middleware.AuthModeSessionCookie))
-		handlers.PortableHistoryRoutes(r, db)
+		handlers.PortableHistoryRoutes(r, db, portableSlot)
 	})
+
+	if portableJobs != nil {
+		r.Route("/apis/portable-restore", func(r chi.Router) {
+			r.Use(http.NewCrossOriginProtection().Handler)
+			r.Use(middleware.Authenticate(db, middleware.AuthModeSessionCookie))
+			portableJobs.Routes(r)
+		})
+	}
 
 	r.Route("/apis/web/v1", func(r chi.Router) {
 		r.Use(http.NewCrossOriginProtection().Handler)

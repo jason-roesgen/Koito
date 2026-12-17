@@ -491,3 +491,49 @@ func TestPreciseListeningHistoryOrderAcrossPages(t *testing.T) {
 		require.Zero(t, page.Items[0].Time.Nanosecond())
 	}
 }
+
+func TestPortableRestoreReceiptMigrationAndBackup(t *testing.T) {
+	dir := t.TempDir()
+	raw := eventDatabase(t, filepath.Join(dir, "live.sqlite"))
+	require.NoError(t, goose.UpTo(raw, ".", 18))
+	s := &Sqlite{db: raw}
+	require.NoError(t, s.Exec(`INSERT INTO users(id,username,password) VALUES(1,'source-fixture','password'),(2,'destination-fixture','password');
+		INSERT INTO releases(id) VALUES(1); INSERT INTO tracks(id,release_id) VALUES(1,1);
+		INSERT INTO listens(track_id,user_id,listened_at,listened_at_nanos,measured_ms) VALUES(1,1,123,42,789)`))
+	backup := filepath.Join(dir, "pre-019.sqlite")
+	require.NoError(t, s.Exec("VACUUM INTO ?", backup))
+	baseline := eventDatabase(t, backup)
+	version, err := goose.GetDBVersion(baseline)
+	require.NoError(t, err)
+	require.EqualValues(t, 18, version)
+
+	write := func(store *Sqlite) []byte {
+		t.Helper()
+		var buffer bytes.Buffer
+		require.NoError(t, store.ExportPortableHistoryVersion(t.Context(), 1, &buffer, portable.Version4))
+		return buffer.Bytes()
+	}
+	expected := write(&Sqlite{db: baseline})
+	require.NoError(t, goose.UpTo(raw, ".", 19))
+	require.NoError(t, goose.UpTo(raw, ".", 19))
+	require.Equal(t, expected, write(s))
+	result, err := s.RestorePortableHistory(t.Context(), 2, bytes.NewReader(expected),
+		portable.RestoreOptions{MaxVersion: portable.Version4, JobID: "verified-job"})
+	require.NoError(t, err)
+	require.Equal(t, portable.Result{Inserted: 1}, result)
+	receipt, found, err := s.PortableRestoreReceipt(t.Context(), 2, "verified-job")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, result, receipt)
+	_, found, err = s.PortableRestoreReceipt(t.Context(), 1, "verified-job")
+	require.NoError(t, err)
+	require.False(t, found)
+	require.Error(t, goose.DownTo(raw, ".", 18))
+	verifyEventIntegrity(t, raw)
+	verifyEventIntegrity(t, baseline)
+	var previous, upgraded int
+	require.NoError(t, baseline.QueryRow("SELECT count(*) FROM listens").Scan(&previous))
+	require.NoError(t, raw.QueryRow("SELECT count(*) FROM listens").Scan(&upgraded))
+	require.Equal(t, 1, previous)
+	require.Equal(t, 2, upgraded)
+}

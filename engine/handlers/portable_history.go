@@ -49,8 +49,7 @@ func (p portablePreviews) consume(owner int32, id string, now time.Time) (portab
 	return item, true
 }
 
-func PortableHistoryRoutes(r chi.Router, store db.PortableHistoryStore) {
-	slot := make(chan struct{}, 1)
+func PortableHistoryRoutes(r chi.Router, store db.PortableHistoryStore, slot chan struct{}) {
 	// Every access to previews takes slot. Only digests and tokens are retained.
 	previews := make(portablePreviews)
 	r.Use(func(next http.Handler) http.Handler {

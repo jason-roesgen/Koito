@@ -24,13 +24,41 @@ const portableStage = `
 	CREATE TEMP TABLE portable_events(seq INTEGER PRIMARY KEY, origin TEXT NOT NULL, event INTEGER NOT NULL, track INTEGER NOT NULL,
 		body TEXT NOT NULL, UNIQUE(origin,event));`
 
-func (s *Sqlite) RestorePortableHistory(ctx context.Context, owner int32, input io.Reader, opts portable.RestoreOptions) (portable.Result, error) {
-	result := portable.Result{Preview: opts.Preview}
+type portableRestoreSession struct {
+	*sql.Conn
+}
+
+func (s *Sqlite) OpenPortableRestore(ctx context.Context) (db.PortableRestoreSession, error) {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
-		return result, err
+		return nil, err
 	}
-	defer conn.Close()
+	return portableRestoreSession{conn}, nil
+}
+
+func (s *Sqlite) PortableRestoreReceipt(ctx context.Context, owner int32, job string) (portable.Result, bool, error) {
+	var result portable.Result
+	err := s.db.QueryRowContext(ctx, "SELECT inserted,replays FROM portable_restore_receipts WHERE owner=? AND job=?", owner, job).
+		Scan(&result.Inserted, &result.Replays)
+	if errors.Is(err, sql.ErrNoRows) {
+		return result, false, nil
+	}
+	return result, err == nil, err
+}
+
+func (s *Sqlite) RestorePortableHistory(ctx context.Context, owner int32, input io.Reader, opts portable.RestoreOptions) (portable.Result, error) {
+	session, err := s.OpenPortableRestore(ctx)
+	if err != nil {
+		return portable.Result{Preview: opts.Preview}, err
+	}
+	defer session.Close()
+	return session.RestorePortableHistory(ctx, owner, input, opts)
+}
+
+func (session portableRestoreSession) RestorePortableHistory(ctx context.Context, owner int32, input io.Reader, opts portable.RestoreOptions) (portable.Result, error) {
+	result := portable.Result{Preview: opts.Preview}
+	conn := session.Conn
+	var err error
 	if _, err = conn.ExecContext(ctx, "PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-4096"); err != nil {
 		return result, err
 	}
@@ -46,7 +74,7 @@ func (s *Sqlite) RestorePortableHistory(ctx context.Context, owner int32, input 
 	if opts.Verify != nil {
 		input = io.TeeReader(input, hash)
 	}
-	err = stagePortableHistory(ctx, tx, input, opts.MaxVersion)
+	err = stagePortableHistory(ctx, tx, input, opts.MaxVersion, opts.Progress)
 	if err == nil && opts.Verify != nil {
 		var digest [32]byte
 		copy(digest[:], hash.Sum(nil))
@@ -65,6 +93,28 @@ func (s *Sqlite) RestorePortableHistory(ctx context.Context, owner int32, input 
 	// inspecting destination state, avoiding a read-to-write snapshot upgrade.
 	if _, err = tx.ExecContext(ctx, "UPDATE portable_instance SET origin=origin WHERE singleton=1"); err != nil {
 		return result, err
+	}
+	if opts.CheckDestination != nil {
+		var revision int64
+		if err := tx.QueryRowContext(ctx, "PRAGMA main.data_version").Scan(&revision); err != nil {
+			return result, err
+		}
+		if err := opts.CheckDestination(revision); err != nil {
+			return result, err
+		}
+	}
+	if opts.JobID != "" && !opts.Preview {
+		err := tx.QueryRowContext(ctx, "SELECT inserted,replays FROM portable_restore_receipts WHERE owner=? AND job=?", owner, opts.JobID).
+			Scan(&result.Inserted, &result.Replays)
+		if err == nil {
+			return result, tx.Rollback()
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return result, err
+		}
+	}
+	if opts.Progress != nil {
+		opts.Progress("checking", 0)
 	}
 	var exists bool
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=?)", owner).Scan(&exists); err != nil {
@@ -94,6 +144,9 @@ func (s *Sqlite) RestorePortableHistory(ctx context.Context, owner int32, input 
 			err = fmt.Errorf("event %d: %w", seq, err)
 			break
 		}
+		if opts.Progress != nil && seq%1024 == 0 {
+			opts.Progress("checking", seq)
+		}
 		if replay {
 			result.Replays++
 		} else {
@@ -116,6 +169,18 @@ func (s *Sqlite) RestorePortableHistory(ctx context.Context, owner int32, input 
 	if opts.Preview {
 		return result, tx.Rollback()
 	}
+	if opts.Progress != nil {
+		opts.Progress("committing", result.Inserted+result.Replays)
+	}
+	if opts.JobID != "" {
+		_, err = tx.ExecContext(ctx, `INSERT INTO portable_restore_receipts(owner,job,inserted,replays) VALUES(?,?,?,?)
+			ON CONFLICT(owner) DO UPDATE SET job=excluded.job,inserted=excluded.inserted,replays=excluded.replays`,
+			owner, opts.JobID, result.Inserted, result.Replays)
+		if err != nil {
+			result.Inserted = 0
+			return result, err
+		}
+	}
 	if _, err = tx.ExecContext(ctx, "DROP TABLE temp.portable_catalog; DROP TABLE temp.portable_events"); err == nil {
 		err = tx.Commit()
 	}
@@ -125,7 +190,7 @@ func (s *Sqlite) RestorePortableHistory(ctx context.Context, owner int32, input 
 	return result, err
 }
 
-func stagePortableHistory(ctx context.Context, tx *sql.Tx, input io.Reader, maxVersion int) error {
+func stagePortableHistory(ctx context.Context, tx *sql.Tx, input io.Reader, maxVersion int, progress func(string, int64)) error {
 	catalog, err := tx.PrepareContext(ctx, "INSERT INTO temp.portable_catalog(kind,ref,body) VALUES(?,?,?) ON CONFLICT DO NOTHING")
 	if err != nil {
 		return err
@@ -136,6 +201,10 @@ func stagePortableHistory(ctx context.Context, tx *sql.Tx, input io.Reader, maxV
 		return err
 	}
 	defer event.Close()
+	var staged int64
+	if progress != nil {
+		progress("validating", 0)
+	}
 	err = portable.ReadVersion(input, maxVersion, func(item portable.Catalog, raw []byte) error {
 		if err := validPortableCatalog(item); err != nil {
 			return err
@@ -144,6 +213,10 @@ func stagePortableHistory(ctx context.Context, tx *sql.Tx, input io.Reader, maxV
 	}, func(item portable.Event, raw []byte) error {
 		if err := validPortableEvent(item); err != nil {
 			return err
+		}
+		staged++
+		if progress != nil && staged%1024 == 0 {
+			progress("validating", staged)
 		}
 		return stagePortableRecord(ctx, event, item.Origin, item.ID, item.Track, string(raw))
 	})

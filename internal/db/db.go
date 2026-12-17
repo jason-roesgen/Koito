@@ -115,7 +115,14 @@ type ExportStore interface {
 	GetExportPage(ctx context.Context, opts GetExportPageOpts) ([]*ExportItem, error)
 }
 
+type PortableRestoreSession interface {
+	RestorePortableHistory(context.Context, int32, io.Reader, portable.RestoreOptions) (portable.Result, error)
+	Close() error
+}
+
 type PortableHistoryStore interface {
+	OpenPortableRestore(context.Context) (PortableRestoreSession, error)
+	PortableRestoreReceipt(context.Context, int32, string) (portable.Result, bool, error)
 	ExportPortableHistoryVersion(context.Context, int32, io.Writer, int) error
 	RestorePortableHistory(context.Context, int32, io.Reader, portable.RestoreOptions) (portable.Result, error)
 }

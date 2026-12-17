@@ -81,6 +81,11 @@ type RestoreOptions struct {
 	Preview    bool
 	MaxVersion int
 	Verify     func([32]byte) error
+	// CheckDestination runs after reserving the SQLite writer. A session must
+	// use the same connection for preview and apply to compare data_version.
+	CheckDestination func(int64) error
+	Progress         func(stage string, events int64)
+	JobID            string
 }
 
 type Result struct {

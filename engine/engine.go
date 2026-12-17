@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gabehf/koito/engine/handlers"
 	"github.com/gabehf/koito/engine/middleware"
 	"github.com/gabehf/koito/internal/catalog"
 	"github.com/gabehf/koito/internal/cfg"
@@ -239,7 +240,14 @@ func Run(
 	mux.Use(middleware.WithRequestID)
 	mux.Use(middleware.Logger(l))
 	mux.Use(chimiddleware.Recoverer)
-	bindRoutes(mux, &ready, store, mbzC, version)
+	portableSlot := make(chan struct{}, 1)
+	portableJobs, err := handlers.OpenPortableRestoreJobs(store, path.Join(cfg.ConfigDir(), "portable-restore"), portableSlot)
+	if err != nil {
+		l.Error().Err(err).Msg("Staged portable restore unavailable")
+	} else {
+		defer portableJobs.Close()
+	}
+	bindRoutes(mux, &ready, store, mbzC, version, portableJobs, portableSlot)
 
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr(),
