@@ -132,4 +132,30 @@ func TestAnalyticsOverviewRequiresAnOwnerSession(t *testing.T) {
 		require.Equal(t, []string{"spotify"}, got.Sources)
 	}
 
+	const hourlyPath = "/apis/web/v1/analytics/hourly"
+	zero := "0"
+	request("", hourlyPath+"?source=spotify", http.StatusUnauthorized)
+	request(session1, hourlyPath+"?duration_mode=invalid", http.StatusBadRequest)
+	request(session1, hourlyPath+"?owner_id=2", http.StatusBadRequest)
+	for _, fixture := range []struct {
+		session string
+		plays   int64
+		want    *string
+	}{
+		{session1, 1, &zero}, {session2, 0, nil},
+	} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, host()+hourlyPath+"?from=1000&to=1000&tz=UTC&source=spotify&duration_mode=measured", nil)
+		require.NoError(t, err)
+		req.AddCookie(&http.Cookie{Name: "koito_session", Value: fixture.session})
+		res, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		require.Equal(t, http.StatusOK, res.StatusCode)
+		require.Equal(t, "private, no-store", res.Header.Get("Cache-Control"))
+		var hourly db.AnalyticsHourly
+		require.NoError(t, json.NewDecoder(res.Body).Decode(&hourly))
+		require.Equal(t, fixture.plays, hourly.Hours[0].Plays)
+		require.Equal(t, fixture.want, hourly.Hours[0].Duration.SelectedMS)
+	}
+
 }

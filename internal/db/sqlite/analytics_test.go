@@ -207,4 +207,60 @@ func BenchmarkAnalyticsOverview(b *testing.B) {
 		})
 	}
 
+	b.Run("hourly/legacy-plays-and-estimates", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_, err := s.GetHourlyListening(b.Context(), tf)
+			require.NoError(b, err)
+		}
+	})
+	for _, selection := range []struct {
+		label string
+		scope db.AnalyticsScope
+	}{
+		{"Spotify", scope}, {"Combined", combined},
+	} {
+		b.Run("hourly/"+selection.label, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				_, err := s.GetAnalyticsHourly(b.Context(), selection.scope, tf)
+				require.NoError(b, err)
+			}
+		})
+	}
+	b.Run("hourly/Combined-plays-only-probe", func(b *testing.B) {
+		filter, args, err := analyticsEventFilter(combined, 0, time.Now().Unix())
+		require.NoError(b, err)
+		b.ReportAllocs()
+		for b.Loop() {
+			rows, err := raw.QueryContext(b.Context(), "SELECT l.listened_at FROM listens l WHERE "+filter, args...)
+			require.NoError(b, err)
+			var second int64
+			var counts [24]int64
+			for rows.Next() {
+				require.NoError(b, rows.Scan(&second))
+				counts[time.Unix(second, 0).UTC().Hour()]++
+			}
+			require.NoError(b, rows.Err())
+			require.NoError(b, rows.Close())
+			require.Positive(b, counts[0])
+		}
+	})
+
+	b.Run("hourly/Combined-dashboard", func(b *testing.B) {
+		opts := db.AnalyticsHistoryOptions{GetItemsOpts: db.GetItemsOpts{Timeframe: tf, Page: 1, Limit: 28}}
+		b.ReportAllocs()
+		for b.Loop() {
+			ctx := b.Context()
+			_, err := s.GetAnalyticsOverview(ctx, combined, tf)
+			require.NoError(b, err)
+			_, err = s.GetAnalyticsActivity(ctx, combined, tf)
+			require.NoError(b, err)
+			_, err = s.GetAnalyticsHistory(ctx, combined, opts)
+			require.NoError(b, err)
+			_, err = s.GetAnalyticsHourly(ctx, combined, tf)
+			require.NoError(b, err)
+		}
+	})
+
 }

@@ -75,7 +75,20 @@ type AnalyticsActivity struct {
 	Streak   int            `json:"streak"`
 }
 
+type AnalyticsHour struct {
+	Hour     int               `json:"hour"`
+	Plays    int64             `json:"plays"`
+	Duration DurationBreakdown `json:"duration"`
+}
+
+type AnalyticsHourly struct {
+	Sources  []string          `json:"sources"`
+	Timezone string            `json:"timezone"`
+	Hours    [24]AnalyticsHour `json:"hours"`
+}
+
 type AnalyticsStore interface {
+	GetAnalyticsHourly(context.Context, AnalyticsScope, Timeframe) (AnalyticsHourly, error)
 	GetAnalyticsHistory(context.Context, AnalyticsScope, AnalyticsHistoryOptions) (AnalyticsHistory, error)
 	GetAnalyticsActivity(context.Context, AnalyticsScope, Timeframe) (AnalyticsActivity, error)
 	GetAnalyticsPreferenceKey(context.Context, int32) (string, error)

@@ -27,6 +27,19 @@ func AnalyticsOverviewHandler(store db.AnalyticsStore) http.HandlerFunc {
 	}, "overview")
 }
 
+func AnalyticsHourlyHandler(store db.AnalyticsStore) http.HandlerFunc {
+	return analyticsHandler(func(ctx context.Context, scope db.AnalyticsScope, tf db.Timeframe, opts analyticsReportOptions) (db.AnalyticsHourly, error) {
+		result, err := store.GetAnalyticsHourly(ctx, scope, tf)
+		if err != nil {
+			return result, err
+		}
+		for i := range result.Hours {
+			result.Hours[i].Duration.Select(opts.duration)
+		}
+		return result, nil
+	}, "hourly")
+}
+
 func AnalyticsActivityHandler(store db.AnalyticsStore) http.HandlerFunc {
 	return analyticsHandler(func(ctx context.Context, scope db.AnalyticsScope, tf db.Timeframe, _ analyticsReportOptions) (db.AnalyticsActivity, error) {
 		return store.GetAnalyticsActivity(ctx, scope, tf)
@@ -63,7 +76,7 @@ func analyticsHandler[T any](load func(context.Context, db.AnalyticsScope, db.Ti
 		if report == "history" {
 			opts.history, valid = analyticsHistoryOptions(q)
 		}
-		if report == "overview" && q.Has("duration_mode") {
+		if (report == "overview" || report == "hourly") && q.Has("duration_mode") {
 			opts.duration = db.DurationMode(q.Get("duration_mode"))
 			valid = len(q["duration_mode"]) == 1 && opts.duration.Valid()
 			q.Del("duration_mode")
