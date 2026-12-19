@@ -307,6 +307,10 @@ func analyticsTimeframe(q url.Values, loc *time.Location) (db.Timeframe, bool) {
 		tf.From, tf.To, tf.ExplicitRange = time.Unix(from, 0), time.Unix(to, 0), true
 	}
 	if calendar {
+		_, lastISOWeek := time.Date(tf.Year, time.December, 28, 0, 0, 0, 0, time.UTC).ISOWeek()
+		if tf.Week > lastISOWeek {
+			return tf, false
+		}
 		civil := tf
 		civil.Timezone = time.UTC
 		first, last := db.TimeframeToTimeRange(civil)

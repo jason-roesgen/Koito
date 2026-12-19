@@ -33,7 +33,7 @@ const control = "rounded-lg border border-(--color-bg-tertiary) bg-(--color-bg) 
 const trigger = `${control} flex min-h-10 cursor-pointer list-none items-center gap-2 px-3 [&::-webkit-details-marker]:hidden`;
 const sortLabels = { plays: "Plays", date: "Date", time: "Listening time" };
 
-function ListeningFilters({ params, daily = false }: { params: URLSearchParams; daily?: boolean }) {
+function ListeningFilters({ params, daily = false, personal = false }: { params: URLSearchParams; daily?: boolean; personal?: boolean }) {
   const [dateError, setDateError] = useState("");
   const hasDates = !!(params.get("from") || params.get("to"));
   const sort = params.get("sort") || "plays";
@@ -44,7 +44,7 @@ function ListeningFilters({ params, daily = false }: { params: URLSearchParams; 
       try {
         const from = String(fields.get("from"));
         const to = String(fields.get("to"));
-        if (daily) {
+        if (daily || personal) {
           if (from && to && from > to) throw new RangeError();
         } else {
           repeatSessionDateBounds(from, to);
@@ -368,12 +368,10 @@ export default function ListeningEvolution() {
     queryFn: async ({ signal }): Promise<{ view: "daily-loops"; data: DailyLoopPage } | { view: "repeat-sessions"; data: RepeatSessionPage }> => {
       const params = new URLSearchParams(encoded);
       if (personal || view === "daily-loops") params.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone);
-      if (view === "repeat-sessions") {
+      if (view === "repeat-sessions" && !personal) {
         const dates = repeatSessionDateBounds(params.get("from") ?? "", params.get("to") ?? "");
-        if (!personal) {
-          if (dates.start !== undefined) params.set("from", String(dates.start));
-          if (dates.end !== undefined) params.set("to", String(dates.end));
-        }
+        if (dates.start !== undefined) params.set("from", String(dates.start));
+        if (dates.end !== undefined) params.set("to", String(dates.end));
       }
       if (personal) {
         if (view === "daily-loops") return { view, data: await fetchAnalytics<DailyLoopPage & { sources: AnalyticsSource[] }>(view, analytics.current, params, signal) };
@@ -402,12 +400,12 @@ export default function ListeningEvolution() {
       {changing || query.isPending ? <p role="status">Loading listening patterns…</p>
         : query.isError ? <p role="alert">{query.error.message}</p>
         : result?.view === "daily-loops" ? <DailyLoops key={scopeKey} data={result.data} />
-        : result && <RepeatSessions key={scopeKey} data={result.data} />}
+        : result && <RepeatSessions key={scopeKey} data={result.data} personal={personal} />}
     </main>
   );
 }
 
-function RepeatSessions({ data }: { data: RepeatSessionPage }) {
+function RepeatSessions({ data, personal }: { data: RepeatSessionPage; personal: boolean }) {
   const [params] = useSearchParams();
   const longest = data.overview.longest_session;
   return (
@@ -421,7 +419,7 @@ function RepeatSessions({ data }: { data: RepeatSessionPage }) {
               {data.total_record_count.toLocaleString()} {data.total_record_count === 1 ? "session" : "sessions"}
             </p>
           </div>
-          <ListeningFilters key={params.toString()} params={params} />
+          <ListeningFilters key={params.toString()} params={params} personal={personal} />
           {data.items.length ? (
             <ul className="mt-4 grid gap-2.5">
               {data.items.map((session, index) => <SessionCard key={`${session.track.id}-${session.started_at}-${index}`} session={session}

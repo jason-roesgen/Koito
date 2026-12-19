@@ -559,9 +559,15 @@ export function demoDataPlugin(): Plugin {
         p.has("period") || p.has("from") || p.has("to"))) return null;
     let firstCivil = -Infinity, lastCivil = dateFor(end);
     if (calendar) {
-      const first = new Date(Date.UTC(year, month ? month - 1 : 0, week ? 4 : 1));
-      first.setUTCFullYear(year);
-      if (week) first.setUTCDate(first.getUTCDate() - (first.getUTCDay() + 6) % 7 + (week - 1) * 7);
+      const first = new Date(0);
+      first.setUTCFullYear(year, month ? month - 1 : 0, week ? 4 : 1);
+      if (week) {
+        first.setUTCDate(first.getUTCDate() - (first.getUTCDay() + 6) % 7 + (week - 1) * 7);
+        const lastISODate = new Date(0);
+        lastISODate.setUTCFullYear(year, 11, 28);
+        lastISODate.setUTCDate(lastISODate.getUTCDate() - (lastISODate.getUTCDay() + 6) % 7);
+        if (first > lastISODate) return null;
+      }
       const next = new Date(first);
       if (week) next.setUTCDate(next.getUTCDate() + 7);
       else if (month) next.setUTCMonth(next.getUTCMonth() + 1);
@@ -935,7 +941,8 @@ export function demoDataPlugin(): Plugin {
               if (!validCivilDate(value)) return NaN;
               return demoCivilStart(Date.parse(value) + i * day, dateFor) * 1000;
             });
-            if (!(from < to) || !["plays", "date", "time"].includes(p.get("sort") || "plays") ||
+            const first = p.get("from"), last = p.get("to");
+            if (Number.isNaN(from) || Number.isNaN(to) || (first && last && first > last) || !["plays", "date", "time"].includes(p.get("sort") || "plays") ||
                 !["asc", "desc"].includes(p.get("order") || "desc") || [...query].length > 200 ||
                 !/^[1-9]\d{0,6}$/.test(p.get("page") || "1") || Number(p.get("page")) > 1_000_000) {
               return send({ error: "invalid repeat session filters" }, 400);

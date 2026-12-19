@@ -77,9 +77,17 @@ func evolutionRepeatSessions(store db.RepeatSessionStore, personal bool) http.Ha
 				*bound.dest = &value
 			}
 		}
-		if opts.From != nil && opts.To != nil && *opts.From >= *opts.To {
-			utils.WriteError(w, "invalid date range", http.StatusBadRequest)
-			return
+		if opts.From != nil && opts.To != nil {
+			reversed := *opts.From >= *opts.To
+			if personal {
+				// A skipped civil day can have equal resolved boundaries.
+				// Keep that range empty and reject only reversed date labels.
+				reversed = p.Get("from") > p.Get("to")
+			}
+			if reversed {
+				utils.WriteError(w, "invalid date range", http.StatusBadRequest)
+				return
+			}
 		}
 
 		result, err := store.GetRepeatSessions(ctx, opts)
