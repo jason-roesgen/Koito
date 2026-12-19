@@ -1,33 +1,13 @@
+import { useQuery } from "@tanstack/react-query";
+import { fetchAnalytics, type AnalyticsSource } from "api/analytics";
+import { useAppContext } from "~/providers/AppProvider";
 import type { DailyLoop, DailyLoopPage, RepeatSession, RepeatSessionPage } from "api/repeatSessions";
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { CalendarDays, ChevronRight, Headphones, ListFilter, Music2, Repeat2, Search, Trophy, type LucideIcon } from "lucide-react";
-import { Form, Link, useLoaderData, useSearchParams, type LoaderFunctionArgs } from "react-router";
+import { Form, Link, useSearchParams } from "react-router";
 import HourlyListeningChart, { hourLabel } from "~/components/HourlyListeningChart";
 import Image from "~/components/primitives/Image";
 import { repeatSessionDateBounds } from "~/utils/chartCalendar";
-
-export async function clientLoader({ request }: LoaderFunctionArgs) {
-  const params = new URL(request.url).searchParams;
-  if (params.get("view") === "daily-loops") {
-    params.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone);
-    const response = await fetch(`/apis/web/v1/daily-loops?${params}`, { signal: request.signal });
-    if (!response.ok) throw new Response("Failed to load Daily Loops", { status: response.status });
-    return { view: "daily-loops", data: (await response.json()) as DailyLoopPage } as const;
-  }
-  let dates: ReturnType<typeof repeatSessionDateBounds>;
-  try {
-    dates = repeatSessionDateBounds(params.get("from") ?? "", params.get("to") ?? "");
-  } catch {
-    throw new Response("Choose a valid start-date range.", { status: 400 });
-  }
-  for (const [key, value] of [["from", dates.start], ["to", dates.end]] as const) {
-    if (value === undefined) params.delete(key);
-    else params.set(key, String(value));
-  }
-  const response = await fetch(`/apis/web/v1/repeat-sessions?${params}`, { signal: request.signal });
-  if (!response.ok) throw new Response("Failed to load Repeat Sessions", { status: response.status });
-  return { view: "repeat-sessions", data: (await response.json()) as RepeatSessionPage } as const;
-}
 
 function durationLabel(seconds: number, exact = false) {
   const hours = Math.floor(seconds / 3600);
@@ -358,18 +338,71 @@ function DailyLoops({ data }: { data: DailyLoopPage }) {
 }
 
 export default function ListeningEvolution() {
-  const result = useLoaderData<typeof clientLoader>();
+  const { analytics } = useAppContext();
+  const [search, setSearch] = useSearchParams();
+  const [previousScope, setPreviousScope] = useState<string>();
+  const scopeKey = `${analytics.key ?? ""}:${analytics.current.id}`;
+  const changing = previousScope !== undefined && previousScope !== scopeKey;
+  const personal = analytics.current.id !== "legacy";
+  const view = search.get("view") === "daily-loops" ? "daily-loops" : "repeat-sessions";
+
+  useEffect(() => {
+    if (!analytics.ready) return;
+    if (changing && search.has("page")) {
+      const next = new URLSearchParams(search);
+      next.delete("page");
+      setSearch(next, { replace: true });
+    }
+    setPreviousScope(scopeKey);
+  }, [analytics.ready, changing, search, scopeKey, setSearch]);
+
+  const params = new URLSearchParams();
+  for (const field of ["from", "to", "sort", "order", "q", "page"]) {
+    const value = search.get(field);
+    if (value) params.set(field, value);
+  }
+  const encoded = params.toString();
+  const query = useQuery({
+    queryKey: ["analytics", "evolution", scopeKey, view, encoded],
+    enabled: analytics.ready && !changing,
+    queryFn: async ({ signal }): Promise<{ view: "daily-loops"; data: DailyLoopPage } | { view: "repeat-sessions"; data: RepeatSessionPage }> => {
+      const params = new URLSearchParams(encoded);
+      if (personal || view === "daily-loops") params.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone);
+      if (view === "repeat-sessions") {
+        const dates = repeatSessionDateBounds(params.get("from") ?? "", params.get("to") ?? "");
+        if (!personal) {
+          if (dates.start !== undefined) params.set("from", String(dates.start));
+          if (dates.end !== undefined) params.set("to", String(dates.end));
+        }
+      }
+      if (personal) {
+        if (view === "daily-loops") return { view, data: await fetchAnalytics<DailyLoopPage & { sources: AnalyticsSource[] }>(view, analytics.current, params, signal) };
+        return { view, data: await fetchAnalytics<RepeatSessionPage & { sources: AnalyticsSource[] }>(view, analytics.current, params, signal) };
+      }
+      const response = await fetch(`/apis/web/v1/${view}?${params}`, { signal });
+      if (!response.ok) throw new Error("Could not load listening history.");
+      if (view === "daily-loops") return { view, data: await response.json() as DailyLoopPage };
+      return { view, data: await response.json() as RepeatSessionPage };
+    },
+  });
+  const result = query.data;
   return (
     <main className="mx-auto my-4 w-[calc(100%-1rem)] max-w-[960px] min-w-0 rounded-2xl border border-(--color-bg-tertiary) p-3 sm:my-8 sm:w-11/12 sm:p-5">
       <h1 className="text-2xl! leading-tight! font-semibold! sm:text-3xl!">Listening Evolution</h1>
       <p className={`mt-1 text-sm ${muted}`}>Discover the patterns behind your music history.</p>
       <nav aria-label="Listening Evolution views" className="my-4 flex flex-wrap gap-4">
-        {[["repeat-sessions", "Repeat Sessions", "/listening-evolution"], ["daily-loops", "Daily Loops", "?view=daily-loops"]].map(([view, label, to]) => (
-          <Link key={view} to={to} aria-current={result.view === view ? "page" : undefined}
-            className={`border-b-2 pb-2 font-semibold ${result.view === view ? "border-(--color-primary)" : `border-transparent ${muted}`}`}>{label}</Link>
+        {[["repeat-sessions", "Repeat Sessions", "/listening-evolution"], ["daily-loops", "Daily Loops", "?view=daily-loops"]].map(([tab, label, to]) => (
+          <Link key={tab} to={to} aria-current={view === tab ? "page" : undefined}
+            className={`border-b-2 pb-2 font-semibold ${view === tab ? "border-(--color-primary)" : `border-transparent ${muted}`}`}>{label}</Link>
         ))}
       </nav>
-      {result.view === "daily-loops" ? <DailyLoops data={result.data} /> : <RepeatSessions data={result.data} />}
+      {personal && <p className={`mb-4 text-sm ${muted}`}>
+        {analytics.current.label} · {view === "repeat-sessions" ? "Runs are detected within the selected listening history. Repeat time uses catalog estimates." : "Day totals use plays from the selected sources."}
+      </p>}
+      {changing || query.isPending ? <p role="status">Loading listening patterns…</p>
+        : query.isError ? <p role="alert">{query.error.message}</p>
+        : result?.view === "daily-loops" ? <DailyLoops key={scopeKey} data={result.data} />
+        : result && <RepeatSessions key={scopeKey} data={result.data} />}
     </main>
   );
 }

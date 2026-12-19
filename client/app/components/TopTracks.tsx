@@ -80,7 +80,7 @@ const TopTracks = (props: Props) => {
       <div className={props.className}>
         <CardHeader
           isOffset
-          to={scoped ? undefined : chartLink}
+          to={scoped ? scoped.chartHref : chartLink}
         >
           {header}
         </CardHeader>
@@ -93,7 +93,7 @@ const TopTracks = (props: Props) => {
     <div className={props.className}>
       <CardHeader
         isOffset
-        to={scoped ? undefined : chartLink}
+        to={scoped ? scoped.chartHref : chartLink}
       >
         {header}
       </CardHeader>
@@ -104,7 +104,7 @@ const TopTracks = (props: Props) => {
           type="track"
           data={data}
           separators
-          slug={scoped ? undefined : slug}
+          slug={scoped ? scoped.chartHref : slug}
           showSeeMore={props.showSeeMore}
         />
       </div>

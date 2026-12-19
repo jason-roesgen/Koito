@@ -470,10 +470,30 @@ export function demoDataPlugin(): Plugin {
         hybrid_ms: totals.hybrid, selected_ms: totals[mode],
     };
   }
+  function validCivilDate(value: string) {
+    const parsed = Date.parse(value);
+    return /^\d{4}-\d{2}-\d{2}$/.test(value) && !value.startsWith("0000") &&
+      Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === value;
+  }
+  function demoCivilStart(at: number, dateFor: (at: number) => number) {
+    let low = Math.floor((at - 2 * day) / 1000), high = Math.floor((at + 2 * day) / 1000);
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (dateFor(mid * 1000) < at) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
   function analyticsReport(report: string, p: URLSearchParams, cookie: string | undefined) {
     const sources = [...new Set(p.getAll("source"))].sort();
     const allowed = new Set(["source", "period", "from", "to", "tz", "year", "month", "week"]);
-    if (["overview", "hourly", "rankings", "entity"].includes(report)) allowed.add("duration_mode");
+    const ytd = report === "trends" && p.get("period") === "ytd";
+    const step = p.get("step") ?? "month";
+    if (report === "trends") {
+      allowed.add("step");
+      if (!["day", "week", "month", "year"].includes(step)) return null;
+    }
+    if (["overview", "hourly", "rankings", "entity", "trends"].includes(report)) allowed.add("duration_mode");
     const mode = readDurationMode(p.get("duration_mode"));
     if (p.has("duration_mode") && !mode) return null;
     const kind = p.get("kind");
@@ -505,7 +525,7 @@ export function demoDataPlugin(): Plugin {
     }
     if (p.getAll("source").length > 8 || sources.some(source => !analyticsSources.some(id => id === source)) ||
         [...p.keys()].some(key => !allowed.has(key) || (key !== "source" && p.getAll(key).length !== 1)) ||
-        (p.has("period") && !analyticsPeriods.some(period => period === p.get("period")))) return null;
+        (p.has("period") && !ytd && !analyticsPeriods.some(period => period === p.get("period")))) return null;
 
     let start = new Date(now), end = now.getTime();
     if (p.has("from") || p.has("to")) {
@@ -549,6 +569,12 @@ export function demoDataPlugin(): Plugin {
       firstCivil = first.getTime();
       lastCivil = next.getTime() - day;
     }
+    const civilStart = (at: number) => demoCivilStart(at, dateFor);
+    if (ytd) {
+      const first = new Date(lastCivil);
+      first.setUTCMonth(0, 1);
+      start = new Date(civilStart(first.getTime()) * 1000);
+    }
     const entityId = Number(entityField && p.get(entityField));
     const rows = history.filter(l => {
       if (entityField === "track_id" && l.track.id !== entityId) return false;
@@ -562,6 +588,40 @@ export function demoDataPlugin(): Plugin {
       const time = Math.floor(Date.parse(l.time) / 1000) * 1000;
       return time >= Math.floor(start.getTime() / 1000) * 1000 && time <= end;
     });
+    if (report === "trends") {
+      const from = calendar ? civilStart(firstCivil) : Math.floor(start.getTime() / 1000);
+      const to = calendar ? civilStart(lastCivil + day) - 1 : Math.floor(end / 1000);
+      const lowerCivil = calendar ? firstCivil : dateFor(from * 1000);
+      const groups = new Map<string, Listen[]>();
+      for (const row of rows) {
+        const date = new Date(dateFor(row.time));
+        if (step === "week") date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
+        if (step === "month") date.setUTCDate(1);
+        if (step === "year") date.setUTCMonth(0, 1);
+        const key = date.toISOString().slice(0, 10);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key)!.push(row);
+      }
+      const entities = (input: Listen[]) => ({
+        tracks: new Set(input.map(row => row.track.id)),
+        albums: new Set(input.map(row => row.track.album_id)),
+        artists: new Set(input.flatMap(row => row.track.artists.map(artist => artist.id))),
+      });
+      const current = entities(rows);
+      const prior = entities(history.filter(row => (!sources.length || sources.includes(sourceByListen.get(row)!)) &&
+        Math.floor(Date.parse(row.time) / 1000) < from));
+      const countNew = (kind: typeof kinds[number]) => [...current[kind]].filter(id => !prior[kind].has(id)).length;
+      return {
+        sources, step, timezone: format.resolvedOptions().timeZone, from, to,
+        from_date: new Date(lowerCivil).toISOString().slice(0, 10),
+        to_date: new Date(lastCivil).toISOString().slice(0, 10),
+        calendar_days: Math.max(1, (lastCivil - lowerCivil) / day + 1),
+        duration: durationSummary(rows, mode ?? "estimated"),
+        unique: { tracks: current.tracks.size, albums: current.albums.size, artists: current.artists.size },
+        first_recorded: { tracks: countNew("tracks"), albums: countNew("albums"), artists: countNew("artists") },
+        buckets: [...groups.keys()].sort().map(start => ({ start, duration: durationSummary(groups.get(start)!, mode ?? "estimated") })),
+      };
+    }
     if (report === "rankings") {
       const durationMode = mode ?? "estimated";
       const rankings = Object.fromEntries(kinds.filter(k => kind === null || kind === k || (kind === "tracks,albums" && k !== "artists")).map(k => {
@@ -597,7 +657,9 @@ export function demoDataPlugin(): Plugin {
         return [k, { items: items.slice(offset, offset + rankingLimit), current_page: current,
           total_record_count: items.length, items_per_page: rankingLimit, has_next_page: offset + rankingLimit < items.length }];
       }));
-      return { sources, rank_by: metric, duration_mode: durationMode, rankings };
+      return { sources, rank_by: metric, duration_mode: durationMode, rankings,
+        from: calendar ? civilStart(firstCivil) : Math.floor(start.getTime() / 1000),
+        to: calendar ? civilStart(lastCivil + day) - 1 : Math.floor(end / 1000) };
     }
     if (report === "history") {
       const filtered = rows;
@@ -636,16 +698,6 @@ export function demoDataPlugin(): Plugin {
           return { date: iso(at), listens: counts.get(at) ?? 0 };
         }) };
       if (report === "activity") return activity;
-      // Find the first actual second of a civil day, including offset changes at midnight.
-      const civilStart = (at: number) => {
-        let low = Math.floor((at - 2 * day) / 1000), high = Math.floor((at + 2 * day) / 1000);
-        while (low < high) {
-          const mid = Math.floor((low + high) / 2);
-          if (dateFor(mid * 1000) < at) low = mid + 1;
-          else high = mid;
-        }
-        return low;
-      };
       const from = calendar ? civilStart(firstCivil) : Math.floor(start.getTime() / 1000);
       const to = calendar ? civilStart(lastCivil + day) - 1 : Math.floor(end / 1000);
       const first = rows.at(-1)?.time ?? null, last = rows[0]?.time ?? null;
@@ -794,7 +846,7 @@ export function demoDataPlugin(): Plugin {
           return;
         }
         if (req.method !== "GET") return send({ error: "Synthetic demo is read-only. Disable demo mode to edit local data." }, 403);
-        if (/^analytics\/(overview|activity|history|hourly|rankings|entity)$/.test(path)) {
+        if (/^analytics\/(overview|activity|history|hourly|rankings|entity|trends)$/.test(path)) {
           const result = analyticsReport(path.split("/")[1], p, req.headers.cookie);
           res.setHeader("Cache-Control", "private, no-store");
           return result ? send(result) : send({ error: "invalid analytics filters" }, 400);
@@ -824,7 +876,18 @@ export function demoDataPlugin(): Plugin {
           if (!albums.some(album => album.id === id)) return send({ error: "Album not found" }, 404);
           return send(demoAlbumScores(history).find(score => score.album_id === id) ?? null);
         }
-        if (path === "daily-loops") {
+        const personalEvolution = path === "analytics/daily-loops" || path === "analytics/repeat-sessions";
+        const selectedSources = [...new Set(p.getAll("source"))].sort();
+        const evolutionFields = ["source", "from", "to", "page", "q", "order", "sort", "tz"];
+        if (personalEvolution && (p.getAll("source").length > 8 || selectedSources.some(source => !analyticsSources.some(id => id === source)) ||
+          [...p.keys()].some(key => !evolutionFields.includes(key) || (key !== "source" && p.getAll(key).length !== 1)))) {
+          return send({ error: "invalid evolution filters" }, 400);
+        }
+        const evolutionRows = personalEvolution && selectedSources.length
+          ? history.filter(row => selectedSources.includes(sourceByListen.get(row)!)) : history;
+        const evolutionScope = personalEvolution ? { sources: selectedSources } : {};
+        if (personalEvolution) res.setHeader("Cache-Control", "private, no-store");
+        if (path === "daily-loops" || path === "analytics/daily-loops") {
           const minimum = 50;
           let format: Intl.DateTimeFormat;
           try {
@@ -833,7 +896,7 @@ export function demoDataPlugin(): Plugin {
             format = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: "UTC" });
           }
           const timezone = format.resolvedOptions().timeZone;
-          const all = dailyLoopCounts(history, timezone, format);
+          const all = dailyLoopCounts(evolutionRows, timezone, format);
           const overview = { total_loops: all.length, unique_songs: new Set(all.map(loop => loop.track.id)).size, record: all[0] ?? null };
           const query = p.get("q")?.trim().toLowerCase() || "";
           const from = p.get("from") || "", to = p.get("to") || "";
@@ -841,7 +904,7 @@ export function demoDataPlugin(): Plugin {
           if (!["plays", "date"].includes(sort) || !["asc", "desc"].includes(order) || [...query].length > 200) {
             return send({ error: "invalid daily loop filters" }, 400);
           }
-          if ([from, to].some(date => date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) || (from && to && from > to)) {
+          if ([from, to].some(date => date && !validCivilDate(date)) || (from && to && from > to)) {
             return send({ error: "invalid date range" }, 400);
           }
           const loops = all.filter(loop => (!from || loop.date >= from) && (!to || loop.date <= to) &&
@@ -854,15 +917,34 @@ export function demoDataPlugin(): Plugin {
           const requested = Number(p.get("page") || 1);
           if (!Number.isInteger(requested) || requested < 1 || requested > 1_000_000) return send({ error: "invalid page" }, 400);
           const params = new URLSearchParams({ limit: "20", page: String(Math.min(requested, Math.max(1, Math.ceil(loops.length / 20)))) });
-          return send({ ...page(loops, params), minimum_plays: minimum, timezone, overview } satisfies DailyLoopPage);
+          return send({ ...page(loops, params), minimum_plays: minimum, timezone, overview, ...evolutionScope } satisfies DailyLoopPage);
         }
-        if (path === "repeat-sessions") {
+        if (path === "repeat-sessions" || path === "analytics/repeat-sessions") {
           const query = p.get("q")?.trim().toLowerCase() || "";
-          const from = p.has("from") ? Number(p.get("from")) * 1000 : -Infinity;
-          const to = p.has("to") ? Number(p.get("to")) * 1000 : Infinity;
+          let from = p.has("from") ? Number(p.get("from")) * 1000 : -Infinity;
+          let to = p.has("to") ? Number(p.get("to")) * 1000 : Infinity;
+          if (personalEvolution) {
+            let format: Intl.DateTimeFormat;
+            try {
+              format = new Intl.DateTimeFormat("sv-SE", { timeZone: p.get("tz") ?? "UTC", dateStyle: "short" });
+            } catch { format = new Intl.DateTimeFormat("sv-SE", { timeZone: "UTC", dateStyle: "short" }); }
+            const dateFor = (at: number) => Date.parse(format.format(new Date(at)));
+            [from, to] = ["from", "to"].map((key, i) => {
+              const value = p.get(key);
+              if (!value) return i ? Infinity : -Infinity;
+              if (!validCivilDate(value)) return NaN;
+              return demoCivilStart(Date.parse(value) + i * day, dateFor) * 1000;
+            });
+            if (!(from < to) || !["plays", "date", "time"].includes(p.get("sort") || "plays") ||
+                !["asc", "desc"].includes(p.get("order") || "desc") || [...query].length > 200 ||
+                !/^[1-9]\d{0,6}$/.test(p.get("page") || "1") || Number(p.get("page")) > 1_000_000) {
+              return send({ error: "invalid repeat session filters" }, 400);
+            }
+          }
           const sort = p.get("sort");
           const direction = p.get("order") === "asc" ? 1 : -1;
-          const items = repeatSessions.filter(row => {
+          const sessions = personalEvolution ? wrappedRepeats(evolutionRows) : repeatSessions;
+          const items = sessions.filter(row => {
             const start = Date.parse(row.started_at);
             return start >= from && start < to &&
               [row.track.title, ...row.track.artists.map(artist => artist.name)]
@@ -876,7 +958,7 @@ export function demoDataPlugin(): Plugin {
           const params = new URLSearchParams(p);
           params.set("limit", "20");
           params.set("page", String(Math.min(Math.max(1, Math.ceil(items.length / 20)), Number(p.get("page")) || 1)));
-          return send({ ...page(items, params), minimum_plays: 3, overview: summarizeDemoRepeats(repeatSessions) } satisfies RepeatSessionPage);
+          return send({ ...page(items, params), minimum_plays: 3, overview: summarizeDemoRepeats(sessions), ...evolutionScope } satisfies RepeatSessionPage);
         }
         const rows = select(p);
         const metric = p.get("metric") === "time" ? "time" : "plays";

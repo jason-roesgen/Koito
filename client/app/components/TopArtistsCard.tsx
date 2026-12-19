@@ -43,7 +43,7 @@ export default function TopArtistsCard({ period, rankBy = "plays", scoped }: Pro
   } else if (isError) {
     return (
       <div className="w-[300px]">
-        <CardHeader to={scoped ? undefined : chartLink} isOffset>
+        <CardHeader to={scoped ? scoped.chartHref : chartLink} isOffset>
           {header}
         </CardHeader>
         <p role="alert" className="error">Error: {error?.message}</p>
@@ -54,7 +54,7 @@ export default function TopArtistsCard({ period, rankBy = "plays", scoped }: Pro
   if (!data?.items[0]) {
     return (
       <div className="w-[348px]">
-        <CardHeader to={scoped ? undefined : chartLink} isOffset>
+        <CardHeader to={scoped ? scoped.chartHref : chartLink} isOffset>
           {header}
         </CardHeader>
         <p className="ml-6 mt-6">No listens match this source and period.</p>
@@ -64,7 +64,7 @@ export default function TopArtistsCard({ period, rankBy = "plays", scoped }: Pro
 
   return (
     <div>
-      <CardHeader to={scoped ? undefined : chartLink} isOffset>
+      <CardHeader to={scoped ? scoped.chartHref : chartLink} isOffset>
         {header}
       </CardHeader>
       <div className="max-w-[350px] card">

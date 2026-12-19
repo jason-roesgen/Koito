@@ -40,9 +40,12 @@ export default function Home() {
   });
   function rankingCard(kind: "artists" | "albums" | "tracks", limit: number) {
     if (!personal) return undefined;
-    const page = scopedRanks.data?.rankings[kind];
+    const result = scopedRanks.data;
+    const page = result?.rankings[kind];
+    const chartHref = result && `/chart/top/${kind}?from=${result.from}&to=${result.to}&rank_by=${rankBy}`;
     return {
       isPending: scopedRanks.isPending, isError: scopedRanks.isError, error: scopedRanks.error,
+      chartHref,
       data: page ? { ...page, items: page.items.slice(0, limit) } : undefined,
     };
   }

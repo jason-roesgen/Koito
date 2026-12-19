@@ -1,6 +1,6 @@
 # Source-aware analytics
 
-Last updated 19 December 2026 · Phase 4.3C scoped entity details.
+Last updated 20 December 2026 · Phase 4.3D historical statistics and Evolution.
 
 Phase 4.1 adds a personal dashboard overview, activity calendar and listening history and preserves the existing instance-wide dashboard as the default. It requires no schema migration. The existing migration 019 and portable history v4 remain in use.
 
@@ -102,7 +102,7 @@ Targeted Phase 4.3A acceptance reran the disposable hourly reconciliation and au
 
 Rankings group scoped events per track before projecting their catalog associations. A track contributes once to itself and once to its current release. The catalog has a single current release per track. Release aliases and credited album artists do not add listening events. Every distinct artist credited on the track receives its full contribution, including featured artists. Artist totals can therefore exceed the overall total, while track and album play and duration totals are additive across their complete rankings. Aliases are resolved after ranking and never multiply events. Catalog corrections affect attribution on future reads. Pagination rows and totals come from the same ranking population; subsequent catalog hydration can reflect concurrent catalog edits.
 
-Time order uses exact integer milliseconds. An unavailable total comes after every available value, including zero; unavailable results tie with each other. The leaderboard uses competition ranks, with ascending catalog ID to order ties. Coverage measures the share of events carrying measured playback evidence. Play order uses counts in every duration mode. The personal dashboard fetches all three leaderboards together and reuses play-ranked results when the duration selection changes. Changing source, timeframe, or the active time metric cancels obsolete queries. Full chart pages and legacy `/top/*` retain their instance-wide scope. Personal dashboard rank rows continue to link to catalog detail pages.
+Time order uses exact integer milliseconds. An unavailable total comes after every available value, including zero; unavailable results tie with each other. The leaderboard uses competition ranks, with ascending catalog ID to order ties. Coverage measures the share of events carrying measured playback evidence. Play order uses counts in every duration mode. The personal dashboard fetches all three leaderboards together and reuses play-ranked results when the duration selection changes. Changing source, timeframe, or the active time metric cancels obsolete queries. At Phase 4.3B this applied only to the dashboard. Legacy `/top/*` still retain their instance-wide scope. Personal dashboard rank rows continue to link to catalog detail pages.
 
 Disposable fixtures verified collaborative versus album-only attribution, repeated timestamps, unknown sources, exact measured values, ties, missing evidence, catalog correction and reclassification, multiple owners, and empty periods. Chromium checked keyboard switching, refresh and saved defaults, period changes, delayed responses, mobile/desktop layouts, and the empty state. The independent demo calculation counted 130 plays across the complete displayed track and album rankings and 133 across credited artists. The additional contributions came from collaborations. Existing theme hydration and chart sizing warning status remains documented above.
 
@@ -122,7 +122,7 @@ Activity and rankings also accept one entity filter. For artist details, `kind=t
 
 Album figures use the current release of each recording. Artist figures use individual track credits, including featured artists. Several credited artists can each receive one play from the same event. Personal artist album rankings count the artist's credited tracks on each release. An album credit alone grants no track plays on the personal artist page. Alias changes affect catalog presentation, and association corrections change future attribution without modifying event identity.
 
-Track, album and artist pages keep catalog data and controls independent of personal statistics. Empty source selections retain the catalog page with zero recorded plays and unavailable duration. Source changes update totals, coverage, dates, activity, recent history and relevant rankings. Duration changes update the displayed duration and time-ranked ordering. The global catalog rank and now-playing card are suppressed in personal mode. The legacy instance-wide option retains the existing detail analytics. Certifications, milestones, Album Score and standalone chart pages continue to use instance-wide analytics.
+Track, album and artist pages keep catalog data and controls independent of personal statistics. Empty source selections retain the catalog page with zero recorded plays and unavailable duration. Source changes update totals, coverage, dates, activity, recent history and relevant rankings. Duration changes update the displayed duration and time-ranked ordering. The global catalog rank and now-playing card are suppressed in personal mode. The legacy instance-wide option retains the existing detail analytics. Certifications, milestones and Album Score continue to use instance-wide analytics. Phase 4.3D extends personal scope to the standalone catalog rankings.
 
 ### Entity query performance
 
@@ -139,3 +139,43 @@ The cumulative workload runs summary and history and adds related hybrid-time ra
 Desktop and mobile Chromium passed demo checks for all three pages, period and scope changes, saved preferences, history pagination, rapid switching and empty results. A separate production-bundle browser test with two synthetic accounts verified preference and display isolation; disposable HTTP tests verified authorization with two actual test sessions. The demo's anonymous user probe and the previously documented theme hydration and chart sizing warnings retain their existing status. Native ARM64 and mixed workloads on Pi 4 remain open.
 
 Next, reuse this scope for historical statistics and Listening Evolution. Reconcile range boundaries and source-filtered repeat detection before offering those selectors on the remaining pages.
+
+## Phase 4.3D · Historical statistics, Evolution and full catalog rankings
+
+### Acceptance and inventory
+
+The four checkpoints `9cfcd07`, `c1e55f2`, `8f6325f` and `fde95b3` were reviewed together. The disposable HTTP and SQLite coverage verifies session-derived ownership, combined-source union, identical timestamps, competition ranks, one contribution per track and current release, and one contribution per credited artist. The artist totals are intentionally non-additive. Entity history, activity and dashboard rank counts agree over identical explicit bounds. The fixtures cover zero versus missing measurements, a release reassignment, source reclassification and an empty personal report. Previous and current Chromium checks cover account-specific preferences, stable catalog titles and artwork, rapid source switching, pagination and the legacy option. The Phase 4.3C measurements above were recovered from the benchmark log. The track, album and artist page flows took 2.35–2.51 ms, 3.54–3.84 ms and 6.43–6.62 ms respectively on that desktop fixture.
+
+Historically, Rewind selected a calendar month, a calendar year or browser-local year to date. Its summary contains instance-wide rankings, first-recorded catalog entities, play counts and estimated time. Its legacy plays-per-day calculation uses elapsed 24-hour blocks. The dashboard activity calendar and entity interest curves already expose scoped historical counts. The full catalog rankings previously called the legacy `/top/*` APIs with browser-local day, ISO week, month, year or explicit timestamp windows. Evolution has duration-aware consecutive repeat runs and local calendar-day totals. Wrapped contains deeper period comparisons, memories, listening intelligence and thresholds used by annual stories. These Wrapped calculations, saved editions, Musical Profile, Album Score, certifications, milestones and Personal Music Charts are outside this integration.
+
+### Personal Rewind and trends
+
+`GET /apis/web/v1/analytics/trends` accepts the shared timeframe, source union, optional `duration_mode` and `step=day|week|month|year`. It additionally accepts `period=ytd`, resolved from January 1 in the server-resolved timezone through the request's current recorded second. Calendar ranges use the first actual instant of each boundary date, including when DST skips local midnight. The response returns exact decimal-string durations, coverage, inclusive epoch bounds, distinct counts, first-recorded counts and ordered nonempty buckets. Dates label the civil bucket start; weeks start Monday. Bucket counts and duration components reconcile with overview and history for identical bounds. An empty period returns an empty series and unavailable duration. A known zero remains zero. Neither offline playback evidence nor elapsed gaps are substituted for recorded chronology.
+
+Rewind requests daily buckets for a month and monthly buckets for a year or YTD. It uses the returned bounds for the related shared rankings. Its personal plays-per-day denominator is the number of local calendar dates in the selected interval, including both boundary dates. A first-recorded track, album or artist has its first event in the selected history during the period. Current release and track-credit associations govern album and artist rollups. An earlier event in an excluded source does not affect those first-recorded counts. These are observations in the available history. The date ranges are shown in the Rewind controls and the trends report labels its timezone. The legacy summary and estimated-time behavior remain available through the instance-wide option.
+
+### Personal Evolution and rankings
+
+The session-authenticated `/apis/web/v1/analytics/repeat-sessions` and `/apis/web/v1/analytics/daily-loops` report only the session owner's selected events. The original endpoints continue to use their instance-wide logic. After excluding other sources, Repeat Sessions applies the existing three-play minimum, track duration plus five-minute grace, ten-minute missing-duration fallback, and conservative same-second collision handling. A selected intervening event still breaks a run. An excluded event can remove an interruption, but the elapsed gap is calculated from the original recorded seconds. Search and date filters run after detection. Date filters select session starts by civil day and leave all-time metrics unchanged for the current source selection. Repeat duration remains an estimated sum of catalog duration and elapsed span remains a separate measure.
+
+Daily Loops counts independent selected events per track and local calendar day. The same-second rule belongs to Repeat Sessions only. The 50-play minimum and inclusive calendar dates remain in place. Fall-back hours are combined in the hourly display; a skipped hour receives no events during the transition. Overview counts and records are calculated across the full selected scope before applying search, date, sort and page controls. Requests cancel on superseded scope and page changes. Selecting another scope resets pagination.
+
+The full artist, album and track rankings retain the existing calendar controls, use the session-scoped shared ranking API and report coverage when ranked by time. The dashboard links pass the resolved snapshot bounds to the corresponding full page. Position in a play-ranked list does not depend on duration mode. Rows and counts can change on a subsequent request if events, classification or catalog credits change. Legacy pages still call `/top/*` in the instance-wide option.
+
+### Verification and performance
+
+The Phase 4.3D regression fixtures cover leap day, ISO weeks, January and December boundaries, DST, same-second events, owner isolation, release corrections, reclassification, missing and measured zero evidence, over-catalog evidence and independent Repeat Session and Daily Loop semantics. Chromium covered 1440 px and 390 px layouts, keyboard selection, refresh, Rewind month and YTD, demo reconciliation, Evolution date filters and full rankings pagination and rapid switching. Existing anonymous demo user, theme hydration and chart sizing browser warnings retain their previous status.
+
+Three measured operations per case on the 260,000-event, 9,000-track Ryzen 7 5800X tmpfs fixture gave the following desktop ranges for combined Navidrome and Spotify. Each case used a seeded database.
+
+| Workload | Time |
+| --- | ---: |
+| January trends, daily buckets and first-recorded counts | 123–125 ms |
+| January Rewind, trends plus three top-five rankings | 230–233 ms |
+| All-time Repeat Sessions | 225–235 ms |
+| All-time Daily Loops | 257–259 ms |
+| All-time hybrid Track rankings, page 10 with 20 rows | 211–218 ms |
+
+Peak benchmark process RSS was 76.3 MiB including setup. Daily Loops allocated about 47 MB cumulatively per operation on this fixture. The January Rewind figure is sequential backend query work. Trend data uses a period scan plus one grouped first/last scan through the cutoff; the isolated plan probes used existing track/time and owner/time indexes. SQLite used the time index to stream Repeat Sessions in chronological order and the owner/time index with a temporary track sort for Daily Loops. No index, cache or migration was added. The synthetic fixture has a distributed catalog and does not model every high-repeat listener or concurrent workload. Native ARM64 and mixed Pi 4 workloads remain open.
+
+Phase 4.3E should independently accept the shared range and ownership rules, reconcile legacy and personal dates around timezone changes, and assess deep ranking pages and Evolution alongside ordinary ingestion on ARM64 before extending additional analytics.

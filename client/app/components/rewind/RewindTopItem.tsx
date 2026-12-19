@@ -1,4 +1,6 @@
 import type { Ranked } from "api/api";
+import { durationLabels, selectedDurationMS, type DurationBreakdown, type DurationMode } from "api/analytics";
+import { formatListeningDuration } from "~/utils/formatListeningDuration";
 import Image from "../primitives/Image";
 
 type TopItemProps<T> = {
@@ -7,6 +9,7 @@ type TopItemProps<T> = {
   items: Ranked<T>[];
   getLabel: (item: T) => string;
   includeTime?: boolean;
+  mode?: DurationMode;
   rankBy?: "plays" | "time";
 };
 
@@ -15,12 +18,15 @@ export function RewindTopItem<
     id: string | number;
     listen_count: number;
     time_listened: number;
+    duration?: DurationBreakdown;
   },
->({ title, imageSrc, items, getLabel, includeTime, rankBy = "plays" }: TopItemProps<T>) {
+>({ title, imageSrc, items, getLabel, includeTime, mode, rankBy = "plays" }: TopItemProps<T>) {
   const [top, ...rest] = items;
   const listeningLabel = (item: T) => {
     const plays = `${item.listen_count.toLocaleString()} plays`;
-    const minutes = `${Math.floor(item.time_listened / 60).toLocaleString()} minutes`;
+    const minutes = mode && item.duration
+      ? `${durationLabels[mode]} ${formatListeningDuration(selectedDurationMS(item.duration, mode))}`
+      : `${Math.floor(item.time_listened / 60).toLocaleString()} minutes`;
     return rankBy === "time"
       ? `${minutes} (${plays})`
       : includeTime ? `${plays} (${minutes})` : plays;

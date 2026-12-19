@@ -64,8 +64,10 @@ export type AnalyticsRankingItem = {
   duration: DurationBreakdown;
 };
 export type AnalyticsRankPage = PaginatedResponse<Ranked<AnalyticsRankingItem>>;
-export type RankingCardQuery = { data: AnalyticsRankPage | undefined; isPending: boolean; isError: boolean; error: Error | null };
+export type RankingCardQuery = { chartHref?: string; data: AnalyticsRankPage | undefined; isPending: boolean; isError: boolean; error: Error | null };
 export type AnalyticsRankings = {
+  from: number;
+  to: number;
   sources: AnalyticsSource[];
   rank_by: "plays" | "time";
   duration_mode: DurationMode;
@@ -106,10 +108,27 @@ export type AnalyticsEntityReport = {
   interest: InterestBucket[];
 };
 
+type TrendEntities = { tracks: number; albums: number; artists: number };
+
+export type AnalyticsTrends = {
+  sources: AnalyticsSource[];
+  timezone: string;
+  step: "day" | "week" | "month" | "year";
+  from: number;
+  to: number;
+  from_date: string;
+  to_date: string;
+  calendar_days: number;
+  duration: DurationBreakdown;
+  buckets: { start: string; duration: DurationBreakdown }[];
+  unique: TrendEntities;
+  first_recorded: TrendEntities;
+};
+
 export type AnalyticsHistory = PaginatedResponse<Listen> & { sources: AnalyticsSource[] };
 
 export async function fetchAnalytics<T extends { sources: AnalyticsSource[] }>(
-  report: "overview" | "activity" | "history" | "hourly" | "rankings" | "entity", choice: AnalyticsChoice, filters: URLSearchParams, signal: AbortSignal,
+  report: "overview" | "activity" | "history" | "hourly" | "rankings" | "entity" | "trends" | "repeat-sessions" | "daily-loops", choice: AnalyticsChoice, filters: URLSearchParams, signal: AbortSignal,
 ): Promise<T> {
   const params = new URLSearchParams(filters);
   params.delete("source");
