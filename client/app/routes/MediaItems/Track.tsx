@@ -1,19 +1,16 @@
+import { EntityActivity, EntityRecent, EntityStats, useEntityDetail } from "./EntityListening";
 import CertificationBoard from "~/components/CertificationBoard";
 import { Link, useLoaderData, type LoaderFunctionArgs } from "react-router";
 import { mergeTracks, type Album, type Artist, type Track } from "api/api";
-import LastPlayed from "~/components/LastPlayed";
 import MediaLayout from "./MediaLayout";
-import ActivityGrid from "~/components/ActivityGrid";
-import { timeListenedString } from "~/utils/utils";
-import InterestGraph from "~/components/InterestGraph";
 
-export async function clientLoader({ params }: LoaderFunctionArgs) {
-  let res = await fetch(`/apis/web/v1/track/${params.id}`);
+export async function clientLoader({ params, request }: LoaderFunctionArgs) {
+  let res = await fetch(`/apis/web/v1/track/${params.id}`, { signal: request.signal });
   if (!res.ok) {
     throw new Response("Failed to load track", { status: res.status });
   }
   const track: Track = await res.json();
-  res = await fetch(`/apis/web/v1/album/${track.album_id}`);
+  res = await fetch(`/apis/web/v1/album/${track.album_id}`, { signal: request.signal });
   if (!res.ok) {
     throw new Response("Failed to load album for track", {
       status: res.status,
@@ -25,7 +22,8 @@ export async function clientLoader({ params }: LoaderFunctionArgs) {
 
 export default function Track() {
   const { track, album } = useLoaderData();
-  const period = "all_time";
+  const detail = useEntityDetail("track", track.id);
+  const personal = detail.active;
 
   return (
     <MediaLayout
@@ -50,6 +48,7 @@ export default function Track() {
         }
         return r;
       }}
+      listeningStats={personal ? <EntityStats detail={detail} instanceWide="Certifications and milestones use instance-wide listening history." /> : undefined}
       subContent={
         <>
           {track.artists.length > 0 && (
@@ -79,13 +78,8 @@ export default function Track() {
     >
       <div className="flex flex-col gap-10 md:gap-20 mt-14">
         <CertificationBoard type="track" id={track.id} />
-        <div className="min-w-[350px] flex-1">
-          <LastPlayed limit={11} trackId={track.id} showNowPlaying />
-        </div>
-        <div className="flex flex-wrap gap-10">
-          <InterestGraph type="track" id={track.id} />
-          <ActivityGrid configurable trackId={track.id} />
-        </div>
+        <EntityRecent detail={detail} kind="track" id={track.id} />
+        <EntityActivity detail={detail} kind="track" id={track.id} />
       </div>
     </MediaLayout>
   );

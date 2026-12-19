@@ -473,7 +473,7 @@ export function demoDataPlugin(): Plugin {
   function analyticsReport(report: string, p: URLSearchParams, cookie: string | undefined) {
     const sources = [...new Set(p.getAll("source"))].sort();
     const allowed = new Set(["source", "period", "from", "to", "tz", "year", "month", "week"]);
-    if (["overview", "hourly", "rankings"].includes(report)) allowed.add("duration_mode");
+    if (["overview", "hourly", "rankings", "entity"].includes(report)) allowed.add("duration_mode");
     const mode = readDurationMode(p.get("duration_mode"));
     if (p.has("duration_mode") && !mode) return null;
     const kind = p.get("kind");
@@ -482,11 +482,19 @@ export function demoDataPlugin(): Plugin {
     const rankingPage = Number(p.get("page") ?? "1"), rankingLimit = Number(p.get("limit") ?? "10");
     if (report === "rankings") {
       for (const key of ["kind", "rank_by", "page", "limit"]) allowed.add(key);
-      if ((kind !== null && !kinds.some(k => k === kind)) || !["plays", "time"].includes(metric) ||
+      if ((kind !== null && kind !== "tracks,albums" && !kinds.some(k => k === kind)) || !["plays", "time"].includes(metric) ||
           !Number.isInteger(rankingPage) || rankingPage < 1 || rankingPage > 2147483647 ||
           !Number.isInteger(rankingLimit) || rankingLimit < 1 || rankingLimit > 100) return null;
     }
-    const historyFields = ["artist_id", "album_id", "track_id", "page", "limit"];
+    const entityFields = ["track_id", "album_id", "artist_id"];
+    const entityField = entityFields.find(key => p.has(key));
+    if (["entity", "activity", "rankings"].includes(report)) {
+      for (const key of entityFields) allowed.add(key);
+      if ((report === "entity" && !entityField) || entityFields.filter(key => p.has(key)).length > 1 ||
+          (entityField && (!/^\+?\d+$/.test(p.get(entityField)!) ||
+            Number(p.get(entityField)) < 1 || Number(p.get(entityField)) > 2147483647))) return null;
+    }
+    const historyFields = [...entityFields, "page", "limit"];
     if (report === "history") {
       for (const key of historyFields) {
         allowed.add(key);
@@ -541,18 +549,22 @@ export function demoDataPlugin(): Plugin {
       firstCivil = first.getTime();
       lastCivil = next.getTime() - day;
     }
+    const entityId = Number(entityField && p.get(entityField));
     const rows = history.filter(l => {
+      if (entityField === "track_id" && l.track.id !== entityId) return false;
+      if (entityField === "album_id" && l.track.album_id !== entityId) return false;
+      if (entityField === "artist_id" && !l.track.artists.some(a => a.id === entityId)) return false;
       if (sources.length && !sources.includes(sourceByListen.get(l)!)) return false;
       if (calendar) {
         const date = dateFor(l.time);
         return date >= firstCivil && date <= lastCivil;
       }
-      const time = Date.parse(l.time);
-      return time >= start.getTime() && time <= end;
+      const time = Math.floor(Date.parse(l.time) / 1000) * 1000;
+      return time >= Math.floor(start.getTime() / 1000) * 1000 && time <= end;
     });
     if (report === "rankings") {
       const durationMode = mode ?? "estimated";
-      const rankings = Object.fromEntries(kinds.filter(k => kind === null || kind === k).map(k => {
+      const rankings = Object.fromEntries(kinds.filter(k => kind === null || kind === k || (kind === "tracks,albums" && k !== "artists")).map(k => {
         const entities = k === "tracks" ? tracks : k === "albums" ? albums : artists;
         const byId = new Map(entities.map(entity => [entity.id, entity] as const));
         const groups = new Map<number, Listen[]>();
@@ -588,11 +600,7 @@ export function demoDataPlugin(): Plugin {
       return { sources, rank_by: metric, duration_mode: durationMode, rankings };
     }
     if (report === "history") {
-      const filtered = rows.filter(l => {
-        if (p.has("track_id")) return l.track.id === Number(p.get("track_id"));
-        if (p.has("album_id")) return l.track.album_id === Number(p.get("album_id"));
-        return !p.has("artist_id") || l.track.artists.some(a => a.id === Number(p.get("artist_id")));
-      });
+      const filtered = rows;
       if (p.get("order") === "asc") filtered.reverse();
       const limit = Number(p.get("limit")) || 100;
       const current = Math.min(Number(p.get("page")) || 1, Math.max(1, Math.ceil(filtered.length / limit)));
@@ -617,16 +625,41 @@ export function demoDataPlugin(): Plugin {
       const date = dateFor(listen.time);
       counts.set(date, (counts.get(date) ?? 0) + 1);
     }
-    if (report === "activity") {
+    if (report === "activity" || report === "entity") {
       let date = counts.has(lastCivil) ? lastCivil : lastCivil - day;
       let streak = 0;
       for (; counts.has(date); date -= day) streak++;
       const iso = (value: number) => new Date(value).toISOString().slice(0, 10);
-      return { sources, total: rows.length, end_date: iso(lastCivil), streak,
+      const activity = { sources, total: rows.length, end_date: iso(lastCivil), streak,
         activity: Array.from({ length: 252 }, (_, i) => {
           const at = lastCivil - (251 - i) * day;
           return { date: iso(at), listens: counts.get(at) ?? 0 };
         }) };
+      if (report === "activity") return activity;
+      // Find the first actual second of a civil day, including offset changes at midnight.
+      const civilStart = (at: number) => {
+        let low = Math.floor((at - 2 * day) / 1000), high = Math.floor((at + 2 * day) / 1000);
+        while (low < high) {
+          const mid = Math.floor((low + high) / 2);
+          if (dateFor(mid * 1000) < at) low = mid + 1;
+          else high = mid;
+        }
+        return low;
+      };
+      const from = calendar ? civilStart(firstCivil) : Math.floor(start.getTime() / 1000);
+      const to = calendar ? civilStart(lastCivil + day) - 1 : Math.floor(end / 1000);
+      const first = rows.at(-1)?.time ?? null, last = rows[0]?.time ?? null;
+      const firstSecond = first ? Math.floor(Date.parse(first) / 1000) : 0;
+      const span = to - firstSecond + 1;
+      const interest = first ? Array.from({ length: 16 }, (_, i) => ({
+        bucket_start: new Date((firstSecond + Math.ceil(i * span / 16)) * 1000),
+        bucket_end: new Date((firstSecond + Math.ceil((i + 1) * span / 16)) * 1000),
+        listen_count: 0,
+      })) : [];
+      for (const row of rows) interest[Math.floor((Math.floor(Date.parse(row.time) / 1000) - firstSecond) * 16 / span)].listen_count++;
+      return { sources, entity: { kind: entityField!.slice(0, -3), id: entityId },
+        from, to, first_listen: first, last_listen: last,
+        duration: durationSummary(rows, mode ?? "estimated"), activity, interest };
     }
     const days = new Set(counts.keys());
 
@@ -761,7 +794,7 @@ export function demoDataPlugin(): Plugin {
           return;
         }
         if (req.method !== "GET") return send({ error: "Synthetic demo is read-only. Disable demo mode to edit local data." }, 403);
-        if (/^analytics\/(overview|activity|history|hourly|rankings)$/.test(path)) {
+        if (/^analytics\/(overview|activity|history|hourly|rankings|entity)$/.test(path)) {
           const result = analyticsReport(path.split("/")[1], p, req.headers.cookie);
           res.setHeader("Cache-Control", "private, no-store");
           return result ? send(result) : send({ error: "invalid analytics filters" }, 400);

@@ -21,6 +21,7 @@ interface Props {
   showNowPlaying?: boolean;
   showSeeMore?: boolean;
   analyticsPeriod?: string;
+  analyticsBounds?: { from: number; to: number };
 }
 
 const getLastListens = (args: {
@@ -38,7 +39,7 @@ const sizeClasses = "w-full max-w-[750px] lg:max-w-[1200px]";
 
 export default function LastPlays(props: Props) {
   const { analytics } = useAppContext();
-  const personal = props.analyticsPeriod !== undefined && analytics.current.id !== "legacy";
+  const personal = (props.analyticsPeriod !== undefined || props.analyticsBounds !== undefined) && analytics.current.id !== "legacy";
   const queryClient = useQueryClient();
   const args = {
     limit: props.limit,
@@ -48,11 +49,19 @@ export default function LastPlays(props: Props) {
     track_id: props.trackId,
     page: 0,
   };
+  const filters = personal && props.analyticsBounds
+    ? new URLSearchParams({ from: String(props.analyticsBounds.from), to: String(props.analyticsBounds.to) })
+    : new URLSearchParams({ period: personal ? (props.analyticsPeriod ?? "all_time") : "all_time" });
+  if (args.artist_id) filters.set("artist_id", String(args.artist_id));
+  if (args.album_id) filters.set("album_id", String(args.album_id));
+  if (args.track_id) filters.set("track_id", String(args.track_id));
+  const historyLink = `/listens?${filters}`;
+  filters.set("limit", String(props.limit));
   const { isPending, isError, data, error } = useQuery({
-    queryKey: personal ? ["analytics", "history", analytics.key, analytics.current.id, props.analyticsPeriod, props.limit] : ["last-listens", args],
+    queryKey: personal ? ["analytics", "history", analytics.key, analytics.current.id, filters.toString()] : ["last-listens", args],
     queryFn: ({ signal }) => personal
       ? fetchAnalytics<AnalyticsHistory>("history", analytics.current,
-        new URLSearchParams({ period: props.analyticsPeriod!, limit: String(props.limit) }), signal)
+        filters, signal)
       : getLastListens(args),
     enabled: props.analyticsPeriod === undefined || analytics.ready,
   });
@@ -95,11 +104,6 @@ export default function LastPlays(props: Props) {
     return false;
   };
 
-  let params = "";
-  params += props.artistId ? `&artist_id=${props.artistId}` : "";
-  params += props.albumId ? `&album_id=${props.albumId}` : "";
-  params += props.trackId ? `&track_id=${props.trackId}` : "";
-
   if (isPending) {
     return <LastPlaysSkeleton limit={props.limit} />;
   } else if (isError) {
@@ -112,7 +116,7 @@ export default function LastPlays(props: Props) {
   }
 
   const listens = data.items;
-  const link = `/listens?period=${personal ? props.analyticsPeriod : "all_time"}${params}`;
+  const link = historyLink;
 
   return (
     <div className={`text-[13px] sm:text-[15px] ${sizeClasses}`}>

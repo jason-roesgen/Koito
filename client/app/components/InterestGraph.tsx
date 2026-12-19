@@ -8,6 +8,7 @@ interface Props {
   buckets?: number;
   type: string;
   id: number;
+  scoped?: InterestBucket[];
 }
 
 const getInterest = (args: { buckets: number; type: string; id: number }) =>
@@ -16,13 +17,14 @@ const getInterest = (args: { buckets: number; type: string; id: number }) =>
     args,
   );
 
-export default function InterestGraph({ buckets = 16, type, id }: Props) {
+export default function InterestGraph({ buckets = 16, type, id, scoped }: Props) {
   const args = {
     buckets,
     type: type,
     id: id,
   };
-  const { isPending, isError, data, error } = useQuery({
+  const legacy = useQuery({
+    enabled: scoped === undefined,
     queryKey: ["interest", args],
     queryFn: () => getInterest(args),
   });
@@ -32,25 +34,30 @@ export default function InterestGraph({ buckets = 16, type, id }: Props) {
 
   const title = "Interest over time";
 
-  if (isPending) {
+  const data = scoped ?? legacy.data;
+  if (scoped === undefined && legacy.isPending) {
     return <InterestGraphSkeleton />;
-  } else if (isError) {
+  } else if (scoped === undefined && legacy.isError) {
     return (
-      <div className="w-[350px] sm:w-[550px]">
+      <div className="w-[350px] max-w-full sm:w-[550px]">
         <CardHeader>{title}</CardHeader>
-        <p className="error">Error: {error.message}</p>
+        <p className="error">Error: {legacy.error.message}</p>
       </div>
     );
   }
+
+  if (!data?.length) return (
+    <div><CardHeader isOffset>{title}</CardHeader><p>No listens in this period.</p></div>
+  );
 
   // Note: I would really like to have the animation for the graph, however
   // the line graph can get weirdly clipped before the animation is done
   // so I think I just have to remove it for now.
 
   return (
-    <div className="flex flex-col items-start">
+    <div className="flex flex-col items-start max-w-full">
       <CardHeader isOffset>{title}</CardHeader>
-      <div className="flex flex-col items-center w-[350px] sm:w-[514px] md:w-[550px] h-[150px] sm:h-[175px] text-[12px] p-6 card">
+      <div className="flex flex-col items-center w-[350px] max-w-full sm:w-[514px] md:w-[550px] h-[150px] sm:h-[175px] text-[12px] p-6 card">
         <AreaChart
           style={{
             width: "100%",
@@ -96,9 +103,9 @@ export default function InterestGraph({ buckets = 16, type, id }: Props) {
 
 export function InterestGraphSkeleton() {
   return (
-    <div className="flex flex-col items-start">
+    <div className="flex flex-col items-start max-w-full">
       <CardHeader isOffset>Interest over time</CardHeader>
-      <div className="flex flex-col items-center w-[350px] sm:w-[550px] h-[175px] text-[12px] p-6 card">
+      <div className="flex flex-col items-center w-[350px] max-w-full sm:w-[550px] h-[175px] text-[12px] p-6 card">
         <div className="w-full max-w-[450px] h-[120px] relative overflow-hidden rounded-(--border-radius) flex justify-around items-center">
           <div className="w-full h-3/4 bg rounded-(--border-radius) animate-pulse" />
         </div>

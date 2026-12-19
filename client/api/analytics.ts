@@ -1,4 +1,4 @@
-import type { ImageList, Listen, PaginatedResponse, Ranked, Stats } from "./api";
+import type { ImageList, InterestBucket, Listen, PaginatedResponse, Ranked, Stats } from "./api";
 
 
 export const analyticsSources = ["navidrome", "spotify", "unknown"] as const;
@@ -93,10 +93,23 @@ export type AnalyticsActivity = {
   sources: AnalyticsSource[];
 };
 
+export type AnalyticsEntityKind = "track" | "album" | "artist";
+export type AnalyticsEntityReport = {
+  entity: { kind: AnalyticsEntityKind; id: number };
+  sources: AnalyticsSource[];
+  from: number;
+  to: number;
+  first_listen: string | null;
+  last_listen: string | null;
+  duration: DurationBreakdown;
+  activity: AnalyticsActivity;
+  interest: InterestBucket[];
+};
+
 export type AnalyticsHistory = PaginatedResponse<Listen> & { sources: AnalyticsSource[] };
 
 export async function fetchAnalytics<T extends { sources: AnalyticsSource[] }>(
-  report: "overview" | "activity" | "history" | "hourly" | "rankings", choice: AnalyticsChoice, filters: URLSearchParams, signal: AbortSignal,
+  report: "overview" | "activity" | "history" | "hourly" | "rankings" | "entity", choice: AnalyticsChoice, filters: URLSearchParams, signal: AbortSignal,
 ): Promise<T> {
   const params = new URLSearchParams(filters);
   params.delete("source");

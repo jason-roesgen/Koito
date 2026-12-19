@@ -10,6 +10,7 @@ export default function AnalyticsScopeSelector() {
   const [savedDuration, setSavedDuration] = useState<boolean | undefined>();
   if (analytics.unavailable) return <p role="status" className="p-2 text-sm">Source selection is unavailable. Showing instance-wide history.</p>;
   if (!analytics.key || !analytics.ready) return null;
+  const entityDetail = /^\/(track|album|artist)\/\d+\/?$/.test(pathname);
   const nonDefault = analytics.current.id !== analytics.preferred.id;
 
   return (
@@ -32,7 +33,7 @@ export default function AnalyticsScopeSelector() {
           </div>
         )}
         <p className="text-(--color-fg-secondary)">
-          {pathname === "/" ? "Applies to overview, activity, hourly listening, rankings and recent listens." : pathname === "/listens" ? "Applies to listening history." : "This page uses instance-wide analytics."}
+          {pathname === "/" ? "Applies to overview, activity, hourly listening, rankings and recent listens." : pathname === "/listens" ? "Applies to listening history." : entityDetail ? "Applies to personal detail statistics, activity, history and related rankings." : "This page uses instance-wide analytics."}
         </p>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -52,7 +53,7 @@ export default function AnalyticsScopeSelector() {
             <button type="button" className="underline" onClick={() => { analytics.selectDuration(analytics.preferredDuration); setSavedDuration(undefined); }}>Use duration default</button>
           </div>
         )}
-        <p className="text-(--color-fg-secondary)">Applies to the personal overview, hourly duration and time rankings.</p>
+        <p className="text-(--color-fg-secondary)">Applies to the personal overview, hourly duration, detail totals and time rankings.</p>
       </div>
       {savedDuration !== undefined && (
         <p role="status">{savedDuration ? "Duration default saved for this browser." : "This browser could not save the duration default."}</p>

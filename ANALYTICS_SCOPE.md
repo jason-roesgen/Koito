@@ -1,6 +1,6 @@
 # Source-aware analytics
 
-Last updated 19 December 2026 · Phase 4.3B scoped dashboard rankings.
+Last updated 19 December 2026 · Phase 4.3C scoped entity details.
 
 Phase 4.1 adds a personal dashboard overview, activity calendar and listening history and preserves the existing instance-wide dashboard as the default. It requires no schema migration. The existing migration 019 and portable history v4 remain in use.
 
@@ -111,3 +111,31 @@ Disposable fixtures verified collaborative versus album-only attribution, repeat
 Seven iterations on the 260,000-event Ryzen 7 5800X tmpfs fixture used the combined Navidrome and Spotify scope. Track-only requests averaged 209 ms by plays and 218 ms by hybrid duration. Album-only requests averaged 198 and 221 ms. Artist-only requests averaged 212 and 198 ms. The single request for all three leaderboards averaged 235 ms by plays and 242 ms by hybrid duration. Ranking allocation fell from about 19.9 MB to 6.0 MB by plays and 7.2 MB by hybrid after deferring duration formatting to the returned page. The five sequential scoped dashboard reads averaged 906 ms, compared with the previously reported 684 ms for the four-read dashboard under the comparable synthetic workload. This measures cumulative query work. Peak benchmark process RSS was 89.0 MiB including fixture setup.
 
 The query plan used the existing owner/time index for one event scan, the track primary key, and temporary grouping structures for track and entity totals. SQLite may build a query-local covering index for credit expansion. No persistent index or migration was added. Real ARM64 storage, concurrent ingest and full-dashboard workload validation remain outstanding.
+
+## Phase 4.3C · Source-aware track, album and artist details
+
+Independent acceptance of Phase 4.3B checked the ranking diff and reran the owner-isolation, source-union, credit attribution, duration, tie-order, page and legacy checks. Play-ranked rows keep the same order when duration mode changes. Personal requests use account-, source- and interval-specific query keys and abort superseded reads.
+
+`GET /apis/web/v1/analytics/entity` accepts exactly one positive `track_id`, `album_id` or `artist_id`. The authenticated session determines ownership. It accepts the same source union, rolling or calendar period, explicit inclusive Unix-second range, timezone and optional duration mode as other personal endpoints. The result includes canonical sources, entity identity, resolved bounds, exact first and last timestamps, duration and evidence coverage, a civil-day activity series and a 16-bucket interest series. The activity series shows up to 36 weeks while its total covers the complete period. Interest counts cover the full period and are placed into fixed-width buckets from the first recorded listen through the requested cutoff.
+
+Activity and rankings also accept one entity filter. For artist details, `kind=tracks,albums` reuses one grouped ranking scan. History continues to use the existing entity filter and stable timestamp, precision and event ID ordering. The detail page passes the resolved summary bounds to history and related rankings, including when following the link to paginated history. Year 1 is a valid explicit lower bound and preserves the submitted end cutoff. Under a fixed event population, detail totals equal the corresponding dashboard ranking contribution, history total and activity total. Separate requests can observe concurrent listening, classification or catalog changes even with identical bounds.
+
+Album figures use the current release of each recording. Artist figures use individual track credits, including featured artists. Several credited artists can each receive one play from the same event. Personal artist album rankings count the artist's credited tracks on each release. An album credit alone grants no track plays on the personal artist page. Alias changes affect catalog presentation, and association corrections change future attribution without modifying event identity.
+
+Track, album and artist pages keep catalog data and controls independent of personal statistics. Empty source selections retain the catalog page with zero recorded plays and unavailable duration. Source changes update totals, coverage, dates, activity, recent history and relevant rankings. Duration changes update the displayed duration and time-ranked ordering. The global catalog rank and now-playing card are suppressed in personal mode. The legacy instance-wide option retains the existing detail analytics. Certifications, milestones, Album Score and standalone chart pages continue to use instance-wide analytics.
+
+### Entity query performance
+
+The Ryzen 7 5800X desktop tmpfs fixture had 9,000 tracks and 260,000 listens. The following are rounded ranges of mean query times across two warm benchmark runs using combined Navidrome and Spotify history.
+
+| Entity | Summary with duration and activity | History, first page | Standalone activity | Cumulative page queries |
+| --- | ---: | ---: | ---: | ---: |
+| Track | 0.24–0.25 ms | 1.96–2.13 ms | 0.18 ms | 2.35–2.51 ms |
+| Album | 0.32–0.33 ms | 2.24–2.36 ms | 0.24–0.25 ms | 3.54–3.84 ms |
+| Artist | 0.61 ms | 2.49–2.61 ms | 0.41–0.42 ms | 6.43–6.62 ms |
+
+The cumulative workload runs summary and history and adds related hybrid-time rankings for albums and artists. Summary walks the matching event stream once to calculate duration, dates, interest and civil-day activity. This is backend query work for representative fixture entities. It excludes catalog page loads, browser rendering and mixed scrobbling. Peak benchmark process RSS was 84.8 MiB including database seeding. SQLite used the existing track/time index, the release or artist credit index where applicable, and a temporary sort for chronological ordering. No migration, persistent cache or index was added.
+
+Desktop and mobile Chromium passed demo checks for all three pages, period and scope changes, saved preferences, history pagination, rapid switching and empty results. A separate production-bundle browser test with two synthetic accounts verified preference and display isolation; disposable HTTP tests verified authorization with two actual test sessions. The demo's anonymous user probe and the previously documented theme hydration and chart sizing warnings retain their existing status. Native ARM64 and mixed workloads on Pi 4 remain open.
+
+Next, reuse this scope for historical statistics and Listening Evolution. Reconcile range boundaries and source-filtered repeat detection before offering those selectors on the remaining pages.

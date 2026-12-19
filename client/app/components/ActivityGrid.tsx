@@ -20,6 +20,7 @@ interface Props {
   trackId?: number;
   configurable?: boolean;
   analyticsPeriod?: string;
+  scoped?: AnalyticsActivity;
   autoAdjust?: boolean;
 }
 
@@ -44,6 +45,7 @@ export default function ActivityGrid({
   albumId = 0,
   trackId = 0,
   analyticsPeriod,
+  scoped,
 }: Props) {
   const args = {
     step: "day",
@@ -55,26 +57,23 @@ export default function ActivityGrid({
     track_id: trackId,
   };
   const { analytics } = useAppContext();
-  const personal = analyticsPeriod !== undefined && analytics.current.id !== "legacy";
-  const { isPending, isError, data, error } = useQuery<ListenActivityResponse | AnalyticsActivity>({
+  const personal = !!scoped || analyticsPeriod !== undefined && analytics.current.id !== "legacy";
+  const query = useQuery<ListenActivityResponse | AnalyticsActivity>({
     queryKey: personal ? ["analytics", "activity", analytics.key, analytics.current.id, analyticsPeriod] : ["listen-activity", args],
     queryFn: ({ signal }) => personal
-      ? fetchAnalytics<AnalyticsActivity>("activity", analytics.current, new URLSearchParams({ period: analyticsPeriod }), signal)
+      ? fetchAnalytics<AnalyticsActivity>("activity", analytics.current, new URLSearchParams({ period: analyticsPeriod! }), signal)
       : getActivity(args),
-    enabled: analyticsPeriod === undefined || analytics.ready,
+    enabled: !scoped && (analyticsPeriod === undefined || analytics.ready),
   });
 
   const width = useWindowWidth();
 
-  if (isPending) {
+  const data = scoped ?? query.data;
+  if (!scoped && query.isError) {
+    return <p role="alert" className="error">{query.error.message}</p>;
+  }
+  if (!data) {
     return <ActivityGridSkeleton />;
-  } else if (isError) {
-    return (
-      <div className="w-[350px]">
-        <CardHeader>{header}</CardHeader>
-        <p className="error">Error: {error.message}</p>
-      </div>
-    );
   }
 
   let target = 100;
