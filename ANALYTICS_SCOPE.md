@@ -1,6 +1,6 @@
 # Source-aware analytics
 
-Last updated 20 December 2026 · Phase 4.3D historical statistics and Evolution.
+Last updated 20 December 2026 · Phase 4.3E cross-page acceptance.
 
 Phase 4.1 adds a personal dashboard overview, activity calendar and listening history and preserves the existing instance-wide dashboard as the default. It requires no schema migration. The existing migration 019 and portable history v4 remain in use.
 
@@ -21,7 +21,7 @@ The global toolbar offers the instance-wide legacy view, all of the signed-in li
 
 The current choice lives in session storage and survives in-app navigation and refresh. **Save as default** explicitly updates local storage for that browser. **Use default** restores the saved selection without changing it. The namespace distinguishes accounts, database installations, browser origins and demo fixtures. A username change starts a fresh preference namespace. Browser preferences do not sync across devices or profiles. When browser storage is unavailable, the current selection works in memory.
 
-The personal dashboard period controls the overview, calendar, hourly listening, recent listens and top artists, albums and tracks. The full history page uses the global source and its own URL date filters. Changing source resets history to page one. Query keys identify account, source and filters, and requests consume cancellation signals. Event deletion continues through the existing authorized event-ID API. Successful deletion refreshes the affected statistics and listings. Milestones retain instance-wide results. The legacy dashboard and full chart pages retain their existing period controls and scope. The legacy now-playing indicator appears in instance-wide recent history. Other analytics pages retain their instance-wide scope.
+The personal dashboard period controls the overview, calendar, hourly listening, recent listens and top artists, albums and tracks. The full history page uses the global source and its own URL date filters. Changing source resets history to page one. Query keys identify account, source and filters, and requests consume cancellation signals. Event deletion continues through the existing authorized event-ID API. Successful deletion refreshes the affected statistics and listings. Milestones retain instance-wide results. The instance-wide option retains the legacy dashboard and full chart queries. The legacy now-playing indicator appears in instance-wide recent history. See Phases 4.3C and 4.3D below for other pages that share the personal scope.
 
 ## Query inventory and next checkpoints
 
@@ -179,3 +179,39 @@ Three measured operations per case on the 260,000-event, 9,000-track Ryzen 7 580
 Peak benchmark process RSS was 76.3 MiB including setup. Daily Loops allocated about 47 MB cumulatively per operation on this fixture. The January Rewind figure is sequential backend query work. Trend data uses a period scan plus one grouped first/last scan through the cutoff; the isolated plan probes used existing track/time and owner/time indexes. SQLite used the time index to stream Repeat Sessions in chronological order and the owner/time index with a temporary track sort for Daily Loops. No index, cache or migration was added. The synthetic fixture has a distributed catalog and does not model every high-repeat listener or concurrent workload. Native ARM64 and mixed Pi 4 workloads remain open.
 
 Phase 4.3E should independently accept the shared range and ownership rules, reconcile legacy and personal dates around timezone changes, and assess deep ranking pages and Evolution alongside ordinary ingestion on ARM64 before extending additional analytics.
+
+## Phase 4.3E · Cross-page acceptance
+
+**Local verdict** Rankings, entity details, Rewind and Evolution passed independent acceptance of `255b63d..526950a` with the calendar corrections below. The shared owner/source predicate and recorded chronology are ready for Phase 4.4 source-specific certification work. Native ARM64, physical Raspberry Pi storage, actual Navidrome retry behavior and production validation remain release gates.
+
+### Reconciliation and authorization
+
+A single disposable HTTP fixture covers two owners and all three sources. The first listener's leap-day Navidrome + Spotify union has 52 plays, 3 tracks, 2 releases and 3 credited artists. The independently expected totals are 6,180,000 estimated ms, 135,013 measured ms and 6,075,013 hybrid ms. Two of 52 events carry measurements, including a known zero and one value above catalog duration. Navidrome and Spotify alone have 26 plays each. Personal all-recorded adds one unclassified event for 53 plays. The second listener has three measured-zero plays, while the same interval has 56 plays through legacy instance-wide history.
+
+Overview, the activity calendar, hourly distribution, recent listens, paginated history and daily Rewind totals reconcile when requested with the same explicit bounds. The test also checks the Rewind first-recorded rollups against prior scoped history. The equivalent full and dashboard track, album and artist rankings use the same counts and preserve play order under all duration modes. The leading track, release and credited artist contribute 50, 51 and 51 events respectively; those counts agree with entity totals, activity and history. The two one-play tracks share a competition rank and sort by ID. Album-only credit yields an empty personal artist report. Search, ranking page size and top-N cards intentionally show subsets. Independent live requests can use different cutoffs or see intervening database changes. Artist credits are non-additive across artists.
+
+The same fixture has a 50-play repeat run and one qualifying Daily Loop under the combined scope. Including an unclassified same-second interruption splits that run into 3 and 46 attributed repeat plays. The excluded events affect the selected event sequence, while the elapsed gaps remain based on the original timestamps. Daily Loops count both independently addressable events in the same second and keep the 50-play calendar-day threshold. Offline evidence attached to an event on a different day does not change either its recorded day or repeat placement. Catalog and classification corrections update the aggregates while the event IDs, portable identity, replay keys, timestamps, playback durations and offline evidence remain unchanged.
+
+All ten analytics endpoints reject anonymous and API-key-only requests. Report endpoints reject caller-supplied owner IDs. Legacy history, summary, aggregate, ranking and Evolution routes continue to respond with their existing instance-wide semantics. The preference key stays session-derived. Chromium production-bundle fixtures used the same browser for two accounts and two installation keys and verified that source and duration defaults remain independent of each other and of active tab choices. Live browser checks used the synthetic demo at 1440 px and 390 px and covered keyboard selection, dashboard ranking links and exact bounds, navigation, refresh, rapid scope and duration switching, history and ranking pagination, and empty or unavailable results. Existing demo anonymous-user, theme hydration and chart sizing warnings retain their documented status.
+
+### Calendar fixes
+
+- An explicit ISO week 53 now requires a year that actually has week 53. Previously, the 2021 request selected January 3–9, 2022. The scoped API and demo now reject that request and retain the valid 2020 week across the year boundary.
+- Personal Repeat Sessions treats a valid date skipped by a timezone transition as an empty history range. Previously, Pacific/Apia on December 30, 2011 resolved to equal timestamps and returned 400. The API now distinguishes equal resolved boundaries from reversed date labels. The personal form sends the labels for server timezone resolution; the legacy form still follows its existing browser-local behavior.
+
+### Desktop measurements
+
+Recovered isolated measurements on the 9,000-track, 260,000-event tmpfs fixture include a 906 ms combined dashboard query flow, 2.35–2.51 ms for a representative track, 3.54–3.84 ms for an album, 6.43–6.62 ms for an artist, 211–218 ms for a deep hybrid ranking page and 230–233 ms for Rewind. The earlier plans and peak RSS are recorded above.
+
+The final mixed HTTP run used the equivalent distribution on an ext4 database on the Ryzen 7 5800X desktop with Arch Linux 7.3.8 and Go 1.27.5. Four authenticated readers each ran three page flows, for 39 successful requests, while a FIFO writer sent 40 synthetic ListenBrainz submissions with a Navidrome-configured test key. Each flow used serial requests for its constituents and overlapped with the other workers.
+
+| Mixed page flow | Observed latency |
+| --- | ---: |
+| Dashboard, five scoped reads | 1.10–1.24 s |
+| Artist entity, history and related rankings | 15.5–39.1 ms |
+| Full hybrid track ranking, page 10 | 253–301 ms |
+| Trends, rankings, Repeat Sessions and Daily Loops | 840–970 ms |
+
+All 40 submissions returned success and persisted exactly once. Acknowledgement latency was 116.3 ms p50, 142.8 ms p95 and 149.4 ms max. No HTTP 503 contention responses were observed in this run. Peak process RSS was 102.6 MiB including setup. Retained SQLite probes used the owner/time and track/time indexes for scoped scans, temporary grouping/sorting for rankings and Daily Loops, and the time index for chronological repeats. The mixed timings include HTTP and normal catalog resolution. This bounded desktop test establishes neither retry behavior of an actual Navidrome client nor performance on physical Pi storage.
+
+Hall of Fame and certifications, milestones, Musical Profile, Album Score, Wrapped, legacy/public analytics and the separate Personal Music Charts branch retain their existing instance-wide scope. No migration, index or persistent cache was introduced. The full Go suite, focused race tests, frontend test scripts, the calendar suite under America/Santiago, TypeScript, production build and Chromium passed. The optional second demo launch stopped on a port conflict; Chromium used the already-running synthetic demo.
