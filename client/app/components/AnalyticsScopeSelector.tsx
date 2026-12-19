@@ -31,7 +31,7 @@ export default function AnalyticsScopeSelector() {
           </div>
         )}
         <p className="text-(--color-fg-secondary)">
-          {pathname === "/" ? "Applies to the overview card." : "This page uses instance-wide analytics."}
+          {pathname === "/" ? "Applies to overview, activity and recent listens." : pathname === "/listens" ? "Applies to listening history." : "This page uses instance-wide analytics."}
         </p>
       </div>
       {saved !== undefined && (

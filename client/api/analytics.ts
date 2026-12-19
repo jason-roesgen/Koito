@@ -1,6 +1,5 @@
-import type { Stats } from "./api";
+import type { Listen, PaginatedResponse, Stats } from "./api";
 
-export const analyticsEndpoint = "/apis/web/v1/analytics/overview";
 
 export const analyticsSources = ["navidrome", "spotify", "unknown"] as const;
 export type AnalyticsSource = (typeof analyticsSources)[number];
@@ -30,17 +29,34 @@ export type AnalyticsOverview = Stats & {
   measured_events: number;
 };
 
-export async function getAnalyticsOverview(choice: AnalyticsChoice, period: string, signal: AbortSignal) {
-  const params = new URLSearchParams({ period });
+export type AnalyticsActivity = {
+  activity: { date: string; listens: number }[];
+  end_date: string;
+  streak: number;
+  total: number;
+  sources: AnalyticsSource[];
+};
+
+export type AnalyticsHistory = PaginatedResponse<Listen> & { sources: AnalyticsSource[] };
+
+export async function fetchAnalytics<T extends { sources: AnalyticsSource[] }>(
+  report: "overview" | "activity" | "history", choice: AnalyticsChoice, filters: URLSearchParams, signal: AbortSignal,
+): Promise<T> {
+  const params = new URLSearchParams(filters);
+  params.delete("source");
   for (const source of choice.sources) params.append("source", source);
-  const response = await fetch(analyticsEndpoint + "?" + params, { signal, cache: "no-store" });
+  const response = await fetch(`/apis/web/v1/analytics/${report}?${params}`, { signal, cache: "no-store" });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new Error(body?.error || "Could not load analytics overview");
+    throw new Error(body?.error || "Could not load listening analytics");
   }
-  const overview: AnalyticsOverview = await response.json();
-  if (!Array.isArray(overview.sources) || overview.sources.join(",") !== choice.sources.join(",")) {
+  const result: T = await response.json();
+  if (!Array.isArray(result.sources) || result.sources.join(",") !== choice.sources.join(",")) {
     throw new Error("The returned analytics scope did not match the selection");
   }
-  return overview;
+  return result;
+}
+
+export function getAnalyticsOverview(choice: AnalyticsChoice, period: string, signal: AbortSignal) {
+  return fetchAnalytics<AnalyticsOverview>("overview", choice, new URLSearchParams({ period }), signal);
 }

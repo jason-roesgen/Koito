@@ -1,4 +1,4 @@
-import { analyticsEndpoint, analyticsPeriods, analyticsSources, type AnalyticsSource } from "./api/analytics";
+import { analyticsPeriods, analyticsSources, type AnalyticsSource } from "./api/analytics";
 import { syntheticPortableRestore } from "./portableRestoreDemo";
 import { buildDemoProfile } from "./musicalProfileDemo";
 import { demoIdentity } from "./wrappedDemoIdentity";
@@ -436,9 +436,19 @@ export function demoDataPlugin(): Plugin {
     const source: AnalyticsSource = group < 7 ? "navidrome" : group < 11 ? "spotify" : "unknown";
     return [listen, source] as const;
   }));
-  function analyticsOverview(p: URLSearchParams, cookie: string | undefined) {
+  const eventByListen = new Map(history.map((listen, index) => [listen, String(history.length - index)]));
+  function analyticsReport(report: string, p: URLSearchParams, cookie: string | undefined) {
     const sources = [...new Set(p.getAll("source"))].sort();
-    const allowed = new Set(["source", "period", "from", "to", "tz"]);
+    const allowed = new Set(["source", "period", "from", "to", "tz", "year", "month", "week"]);
+    const historyFields = ["artist_id", "album_id", "track_id", "page", "limit"];
+    if (report === "history") {
+      for (const key of historyFields) {
+        allowed.add(key);
+        if (p.has(key) && (!/^\d+$/.test(p.get(key)!) || Number(p.get(key)) < 1 || Number(p.get(key)) > 2147483647)) return null;
+      }
+      allowed.add("order");
+      if (Number(p.get("limit")) > 500 || (p.has("order") && !["asc", "desc"].includes(p.get("order")!))) return null;
+    }
     if (p.getAll("source").length > 8 || sources.some(source => !analyticsSources.some(id => id === source)) ||
         [...p.keys()].some(key => !allowed.has(key) || (key !== "source" && p.getAll(key).length !== 1)) ||
         (p.has("period") && !analyticsPeriods.some(period => period === p.get("period")))) return null;
@@ -460,15 +470,72 @@ export function demoDataPlugin(): Plugin {
         default: start = new Date(-62135596800000);
       }
     }
-    const rows = history.filter(l => Date.parse(l.time) >= start.getTime() && Date.parse(l.time) <= end &&
-      (!sources.length || sources.includes(sourceByListen.get(l)!)));
     let format: Intl.DateTimeFormat;
     try {
       format = new Intl.DateTimeFormat("sv-SE", { timeZone: p.get("tz") ?? /(?:^|;\s*)tz=([^;]+)/.exec(cookie ?? "")?.[1] ?? "UTC", dateStyle: "short" });
     } catch {
       format = new Intl.DateTimeFormat("sv-SE", { timeZone: "UTC", dateStyle: "short" });
     }
-    const days = new Set(rows.map(l => Date.parse(format.format(new Date(l.time)))));
+    const dateFor = (at: string | number) => Date.parse(format.format(new Date(at)));
+    const year = Number(p.get("year")), month = Number(p.get("month")), week = Number(p.get("week"));
+    const calendar = p.has("year") || p.has("month") || p.has("week");
+    if (calendar && (!Number.isInteger(year) || year < 1 || year > 9998 ||
+        [month, week].some(v => !Number.isInteger(v) || v < 0) || month > 12 || week > 53 ||
+        (p.has("month") && !month) || (p.has("week") && !week) || (month && week) ||
+        p.has("period") || p.has("from") || p.has("to"))) return null;
+    let firstCivil = -Infinity, lastCivil = dateFor(end);
+    if (calendar) {
+      const first = new Date(Date.UTC(year, month ? month - 1 : 0, week ? 4 : 1));
+      first.setUTCFullYear(year);
+      if (week) first.setUTCDate(first.getUTCDate() - (first.getUTCDay() + 6) % 7 + (week - 1) * 7);
+      const next = new Date(first);
+      if (week) next.setUTCDate(next.getUTCDate() + 7);
+      else if (month) next.setUTCMonth(next.getUTCMonth() + 1);
+      else next.setUTCFullYear(year + 1);
+      firstCivil = first.getTime();
+      lastCivil = next.getTime() - day;
+    }
+    const rows = history.filter(l => {
+      if (sources.length && !sources.includes(sourceByListen.get(l)!)) return false;
+      if (calendar) {
+        const date = dateFor(l.time);
+        return date >= firstCivil && date <= lastCivil;
+      }
+      const time = Date.parse(l.time);
+      return time >= start.getTime() && time <= end;
+    });
+    if (report === "history") {
+      const filtered = rows.filter(l => {
+        if (p.has("track_id")) return l.track.id === Number(p.get("track_id"));
+        if (p.has("album_id")) return l.track.album_id === Number(p.get("album_id"));
+        return !p.has("artist_id") || l.track.artists.some(a => a.id === Number(p.get("artist_id")));
+      });
+      if (p.get("order") === "asc") filtered.reverse();
+      const limit = Number(p.get("limit")) || 100;
+      const current = Math.min(Number(p.get("page")) || 1, Math.max(1, Math.ceil(filtered.length / limit)));
+      const offset = (current - 1) * limit;
+      return { sources, total_record_count: filtered.length, items_per_page: limit, current_page: current,
+        has_next_page: offset + limit < filtered.length,
+        items: filtered.slice(offset, offset + limit).map(l => ({ ...l, source: sourceByListen.get(l), event_id: eventByListen.get(l) })) };
+    }
+    const counts = new Map<number, number>();
+    for (const listen of rows) {
+      const date = dateFor(listen.time);
+      counts.set(date, (counts.get(date) ?? 0) + 1);
+    }
+    if (report === "activity") {
+      let date = counts.has(lastCivil) ? lastCivil : lastCivil - day;
+      let streak = 0;
+      for (; counts.has(date); date -= day) streak++;
+      const iso = (value: number) => new Date(value).toISOString().slice(0, 10);
+      return { sources, total: rows.length, end_date: iso(lastCivil), streak,
+        activity: Array.from({ length: 252 }, (_, i) => {
+          const at = lastCivil - (251 - i) * day;
+          return { date: iso(at), listens: counts.get(at) ?? 0 };
+        }) };
+    }
+    const days = new Set(counts.keys());
+
     let longest = 0;
     for (const date of days) {
       if (days.has(date - day)) continue;
@@ -599,8 +666,8 @@ export function demoDataPlugin(): Plugin {
           return;
         }
         if (req.method !== "GET") return send({ error: "Synthetic demo is read-only. Disable demo mode to edit local data." }, 403);
-        if (url.pathname === analyticsEndpoint) {
-          const result = analyticsOverview(p, req.headers.cookie);
+        if (/^analytics\/(overview|activity|history)$/.test(path)) {
+          const result = analyticsReport(path.split("/")[1], p, req.headers.cookie);
           res.setHeader("Cache-Control", "private, no-store");
           return result ? send(result) : send({ error: "invalid analytics filters" }, 400);
         }

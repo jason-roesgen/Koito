@@ -1,4 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
+import { fetchAnalytics, type AnalyticsActivity } from "api/analytics";
+import { useAppContext } from "~/providers/AppProvider";
 import Popup from "./Popup";
 import {
   apiFetch,
@@ -17,6 +19,7 @@ interface Props {
   albumId?: number;
   trackId?: number;
   configurable?: boolean;
+  analyticsPeriod?: string;
   autoAdjust?: boolean;
 }
 
@@ -40,6 +43,7 @@ export default function ActivityGrid({
   artistId = 0,
   albumId = 0,
   trackId = 0,
+  analyticsPeriod,
 }: Props) {
   const args = {
     step: "day",
@@ -50,9 +54,14 @@ export default function ActivityGrid({
     album_id: albumId,
     track_id: trackId,
   };
-  const { isPending, isError, data, error } = useQuery({
-    queryKey: ["listen-activity", args],
-    queryFn: () => getActivity(args),
+  const { analytics } = useAppContext();
+  const personal = analyticsPeriod !== undefined && analytics.current.id !== "legacy";
+  const { isPending, isError, data, error } = useQuery<ListenActivityResponse | AnalyticsActivity>({
+    queryKey: personal ? ["analytics", "activity", analytics.key, analytics.current.id, analyticsPeriod] : ["listen-activity", args],
+    queryFn: ({ signal }) => personal
+      ? fetchAnalytics<AnalyticsActivity>("activity", analytics.current, new URLSearchParams({ period: analyticsPeriod }), signal)
+      : getActivity(args),
+    enabled: analyticsPeriod === undefined || analytics.ready,
   });
 
   const width = useWindowWidth();
@@ -85,7 +94,7 @@ export default function ActivityGrid({
   // Build a lookup from normalized date key → listen count
   const listenMap = new Map<string, number>();
   for (const item of data.activity) {
-    const d = new Date(item.start_time);
+    const d = new Date("date" in item ? item.date + "T00:00:00" : item.start_time);
     const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
     listenMap.set(key, item.listens);
   }
@@ -101,7 +110,7 @@ export default function ActivityGrid({
 
   // Align the grid to calendar weeks (Monday = row 0, Sunday = row 6).
   // Column 0 is the oldest week; the last column is the current (partial) week.
-  const today = new Date();
+  const today = "end_date" in data ? new Date(data.end_date + "T00:00:00") : new Date();
   today.setHours(0, 0, 0, 0);
   const daysSinceMonday = (today.getDay() + (7 - firstDay)) % 7; // Mon=0 … Sun=6
   const gridStart = new Date(today);
@@ -123,7 +132,7 @@ export default function ActivityGrid({
   // if window size is small (640px)
   if (width <= 640) {
     // remove 10 weeks from data
-    cells.splice(0, 10 * 7);
+    cells.splice(0, (width <= 400 ? 14 : 10) * 7);
   }
 
   const CELL_W = "w-[9px] sm:w-[10px]";
@@ -138,7 +147,8 @@ export default function ActivityGrid({
   return (
     <div className="flex flex-col items-start">
       <CardHeader isOffset>{header}</CardHeader>
-      <div className="flex flex-col min-w-[350px] sm:h-[175px] items-center gap-6 pt-4 sm:pt-6 px-4 sm:px-7 pb-4 sm:pb-5 card">
+      {personal && "total" in data && <p className="mb-2 text-sm">{data.total.toLocaleString()} plays in period · up to 36 weeks shown</p>}
+      <div className="flex flex-col max-w-full sm:min-w-[350px] sm:h-[175px] items-center gap-6 pt-4 sm:pt-6 px-4 sm:px-7 pb-4 sm:pb-5 card">
         <div className="flex items-start gap-2">
           <div className={`grid grid-rows-7 ${CELL_GAP}`}>
             {DAY_LABELS.map((label, i) => (

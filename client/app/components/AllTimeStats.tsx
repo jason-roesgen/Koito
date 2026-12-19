@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch, type Stats } from "api/api";
-import { useState } from "react";
 import { analyticsPeriods, getAnalyticsOverview } from "api/analytics";
 import { useAppContext } from "~/providers/AppProvider";
 import CardHeader from "./primitives/CardHeader";
@@ -8,16 +7,17 @@ import CardHeader from "./primitives/CardHeader";
 const getStats = (period: string) =>
   apiFetch<Stats>("/apis/web/v1/stats", { period });
 
-export default function AllTimeStats() {
+export default function AllTimeStats({ period, setPeriod, showStats = true }: {
+  period?: string; setPeriod?: (period: string) => void; showStats?: boolean;
+}) {
   const { analytics } = useAppContext();
   const { current } = analytics;
-  const [period, setPeriod] = useState("all_time");
-  const personal = current.id !== "legacy";
+  const personal = period !== undefined && current.id !== "legacy";
   const { isPending, isError, data, error } = useQuery({
     // Keep private data out of other scopes' and accounts' query entries.
-    queryKey: personal ? ["analytics-overview", analytics.key, current.id, period] : ["stats", "all_time"],
+    queryKey: personal ? ["analytics", "overview", analytics.key, current.id, period] : ["stats", "all_time"],
     queryFn: ({ signal }) => personal ? getAnalyticsOverview(current, period, signal) : getStats("all_time"),
-    enabled: analytics.ready,
+    enabled: analytics.ready && showStats,
   });
 
   const periodLabels: Record<string, string> = {
@@ -33,7 +33,7 @@ export default function AllTimeStats() {
           <label className="flex items-center gap-2">
             <span>Overview period</span>
             <select className="rounded-(--border-radius) border border-(--color-border) bg-primary px-2 py-1"
-              value={period} onChange={event => setPeriod(event.target.value)}>
+              value={period} onChange={event => setPeriod?.(event.target.value)}>
               {analyticsPeriods.map(value => <option key={value} value={value}>{periodLabels[value]}</option>)}
             </select>
           </label>
@@ -42,6 +42,7 @@ export default function AllTimeStats() {
     </>
   );
 
+  if (!showStats) return <section>{heading}</section>;
   if (isPending) return <section>{heading}<p role="status" className="mt-4">Loading listening statistics…</p></section>;
   if (isError) return <section>{heading}<p role="alert" className="error">{error.message}</p></section>;
 

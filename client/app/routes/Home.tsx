@@ -17,6 +17,7 @@ export function meta({}: Route.MetaArgs) {
 }
 
 export default function Home() {
+  const [overviewPeriod, setOverviewPeriod] = useState("all_time");
   const [period, setPeriod] = useState("week");
   const { dashboard, analytics } = useAppContext();
   const { visible, ready, rankBy } = dashboard;
@@ -35,12 +36,12 @@ export default function Home() {
               </p>
             )}
             {analytics.current.id !== "legacy" && (
-              <p className="text-sm text-(--color-fg-secondary)">Other dashboard sections use instance-wide history.</p>
+              <p className="text-sm text-(--color-fg-secondary)">Rankings, milestones and listening by hour use instance-wide history.</p>
             )}
-            {(visible.stats || visible.activity) && (
+            {(visible.stats || visible.activity || (analytics.current.id !== "legacy" && visible.recent)) && (
               <div className="flex flex-col lg:flex-row gap-10 md:gap-20">
-                {visible.stats && <AllTimeStats />}
-                {visible.activity && <ActivityGrid configurable />}
+                {(visible.stats || (analytics.current.id !== "legacy" && (visible.activity || visible.recent))) && <AllTimeStats period={overviewPeriod} setPeriod={setOverviewPeriod} showStats={visible.stats} />}
+                {visible.activity && <ActivityGrid configurable analyticsPeriod={overviewPeriod} />}
               </div>
             )}
             {visible.milestones && <ListeningMilestones />}
@@ -58,7 +59,7 @@ export default function Home() {
                     className="min-w-[350px] w-full max-w-[750px] 2xl:max-w-[450px]"
                   />
                 )}
-                {visible.recent && <LastPlayed showNowPlaying={true} limit={28} showSeeMore />}
+                {visible.recent && <LastPlayed showNowPlaying limit={28} showSeeMore analyticsPeriod={overviewPeriod} />}
               </div>
             )}
           </>
