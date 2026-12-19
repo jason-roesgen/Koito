@@ -207,6 +207,53 @@ func BenchmarkAnalyticsOverview(b *testing.B) {
 		})
 	}
 
+	for _, kind := range []string{"track", "album", "artist"} {
+		entity, err := combined.WithEntity(db.AnalyticsEntity{Kind: kind, ID: 1})
+		require.NoError(b, err)
+		filter, args, err := analyticsEventFilter(entity, 0, time.Now().Unix())
+		require.NoError(b, err)
+		plan, err := raw.Query("EXPLAIN QUERY PLAN SELECT l.listened_at, COALESCE(l.listened_at_nanos,0), t.duration, l.measured_ms FROM listens l JOIN tracks t ON t.id=l.track_id WHERE "+filter+" ORDER BY l.listened_at, COALESCE(l.listened_at_nanos,0), l.event_id", args...)
+		require.NoError(b, err)
+		for plan.Next() {
+			var id, parent, unused int
+			var detail string
+			require.NoError(b, plan.Scan(&id, &parent, &unused, &detail))
+			b.Log(kind, detail)
+		}
+		require.NoError(b, plan.Err())
+		require.NoError(b, plan.Close())
+		for _, query := range []string{"summary", "history", "activity", "page-flow"} {
+			b.Run("entity/"+kind+"/"+query, func(b *testing.B) {
+				history := db.AnalyticsHistoryOptions{GetItemsOpts: db.GetItemsOpts{Timeframe: tf, Page: 1, Limit: 11}}
+				b.ReportAllocs()
+				for b.Loop() {
+					if query == "summary" || query == "page-flow" {
+						_, err := s.GetAnalyticsEntity(b.Context(), entity, tf)
+						require.NoError(b, err)
+					}
+					if query == "history" || query == "page-flow" {
+						_, err := s.GetAnalyticsHistory(b.Context(), entity, history)
+						require.NoError(b, err)
+					}
+					if query == "activity" {
+						_, err := s.GetAnalyticsActivity(b.Context(), entity, tf)
+						require.NoError(b, err)
+					}
+					if query == "page-flow" && kind != "track" {
+						groups, limit := "tracks", 8
+						if kind == "artist" {
+							groups, limit = "tracks,albums", 99
+						}
+						_, err := s.GetAnalyticsRankings(b.Context(), entity, db.AnalyticsRankingOptions{
+							Timeframe: tf, Kind: groups, RankBy: "time", Duration: db.DurationHybrid, Limit: limit, Page: 1,
+						})
+						require.NoError(b, err)
+					}
+				}
+			})
+		}
+	}
+
 	b.Run("hourly/legacy-plays-and-estimates", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {

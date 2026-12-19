@@ -94,6 +94,73 @@ func TestAnalyticsRankingsAttributionAndDuration(t *testing.T) {
 	other, err := db.NewAnalyticsScope(2, []string{"spotify"})
 	require.NoError(t, err)
 	require.EqualValues(t, 2, get(other, opts).Rankings["tracks"].Items[0].Item.ID)
+	// The same scoped event population must reconcile across all surfaces.
+	_, err = raw.Exec("UPDATE listens SET listened_at_nanos=987654321 WHERE event_id=2; UPDATE listens SET listened_at_nanos=0 WHERE event_id=1")
+	require.NoError(t, err)
+	rankings := get(union, db.AnalyticsRankingOptions{Timeframe: tf, RankBy: "plays", Duration: db.DurationEstimated})
+	detail := func(parent db.AnalyticsScope, kind string, id int32, want int64) db.AnalyticsEntityReport {
+		t.Helper()
+		scoped, err := parent.WithEntity(db.AnalyticsEntity{Kind: kind, ID: id})
+		require.NoError(t, err)
+		report, err := s.GetAnalyticsEntity(t.Context(), scoped, tf)
+		require.NoError(t, err)
+		require.Equal(t, want, report.Duration.Events)
+		require.Equal(t, want, report.Activity.Total)
+		require.EqualValues(t, 1000, report.From)
+		require.EqualValues(t, 1000, report.To)
+		var interest int64
+		for _, bucket := range report.Interest {
+			interest += bucket.ListenCount
+		}
+		require.Equal(t, want, interest)
+		activity, err := s.GetAnalyticsActivity(t.Context(), scoped, tf)
+		require.NoError(t, err)
+		require.Equal(t, report.Activity, activity)
+		historyOpts := db.AnalyticsHistoryOptions{GetItemsOpts: db.GetItemsOpts{Timeframe: tf, Page: 1, Limit: 1}}
+		var previous int64
+		for payloadPage := int64(1); payloadPage <= max(want, 1); payloadPage++ {
+			historyOpts.Page = int(payloadPage)
+			page, err := s.GetAnalyticsHistory(t.Context(), scoped, historyOpts)
+			require.NoError(t, err)
+			require.Equal(t, want, page.TotalCount)
+			require.Equal(t, payloadPage < want, page.HasNextPage)
+			if want > 0 {
+				require.NotEqual(t, previous, page.Items[0].EventID)
+				previous = page.Items[0].EventID
+			}
+		}
+		return report
+	}
+	trackReport := detail(union, "track", 1, rankings.Rankings["tracks"].Items[0].Item.Plays)
+	require.EqualValues(t, 3, trackReport.Duration.Events)
+	require.EqualValues(t, 2, trackReport.Duration.MeasuredEvents)
+	require.Equal(t, "360000", *trackReport.Duration.EstimatedMS)
+	require.Equal(t, "135013", *trackReport.Duration.MeasuredMS)
+	require.Equal(t, "255013", *trackReport.Duration.HybridMS)
+	require.EqualValues(t, 0, trackReport.First.Nanosecond())
+	require.EqualValues(t, 987654321, trackReport.Last.Nanosecond())
+	detail(union, "album", 1, 3)
+	detail(all, "album", 1, 4)
+	detail(union, "artist", 1, 3)
+	featured := detail(union, "artist", 2, rankings.Rankings["artists"].Items[0].Item.Plays)
+	require.EqualValues(t, 4, featured.Duration.Events)
+	empty := detail(union, "artist", 3, 0) // Release credit alone.
+	require.Nil(t, empty.First)
+	require.Nil(t, empty.Last)
+	require.Empty(t, empty.Interest)
+	detail(other, "track", 1, 0)
+	detail(other, "track", 2, 1)
+	unknown, err := db.NewAnalyticsScope(1, []string{db.SourceUnknown})
+	require.NoError(t, err)
+	require.Nil(t, detail(unknown, "track", 2, 1).Duration.HybridMS)
+	require.Equal(t, "0", *detail(union, "track", 3, 1).Duration.MeasuredMS)
+	scopedArtist, err := union.WithEntity(db.AnalyticsEntity{Kind: "artist", ID: 2})
+	require.NoError(t, err)
+	releases := get(scopedArtist, db.AnalyticsRankingOptions{Kind: "tracks,albums", Timeframe: tf, RankBy: "plays", Duration: db.DurationEstimated, Limit: 10, Page: 1}).Rankings
+	require.Len(t, releases, 2)
+	require.EqualValues(t, 3, releases["albums"].Items[0].Item.Plays)
+	require.EqualValues(t, 1, releases["albums"].Items[1].Item.Plays)
+
 	opts.Timeframe.To = opts.Timeframe.From.Add(-time.Second)
 	require.Empty(t, get(union, opts).Rankings["tracks"].Items)
 
@@ -104,6 +171,11 @@ func TestAnalyticsRankingsAttributionAndDuration(t *testing.T) {
 	require.Equal(t, "Corrected", corrected.Title)
 	require.Equal(t, "135013", *corrected.Duration.SelectedMS)
 	require.EqualValues(t, 2, corrected.Plays)
+	_, err = raw.Exec("UPDATE tracks SET release_id=2 WHERE id=1")
+	require.NoError(t, err)
+	detail(union, "album", 1, 0)
+	detail(union, "album", 2, 3)
+	detail(unknown, "album", 2, 1)
 	var evidence int64
 	require.NoError(t, raw.QueryRow("SELECT measured_ms FROM listens WHERE event_id=2 AND external_key='long'").Scan(&evidence))
 	require.EqualValues(t, 135013, evidence)

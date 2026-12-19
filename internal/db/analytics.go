@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/gabehf/koito/internal/models"
 )
@@ -15,6 +16,7 @@ var ErrAnalyticsScope = errors.New("invalid analytics scope")
 type AnalyticsScope struct {
 	owner   int32
 	sources []string
+	entity  AnalyticsEntity
 }
 
 func NewAnalyticsScope(owner int32, sources []string) (AnalyticsScope, error) {
@@ -34,6 +36,33 @@ func NewAnalyticsScope(owner int32, sources []string) (AnalyticsScope, error) {
 func (s AnalyticsScope) Owner() int32 { return s.owner }
 
 func (s AnalyticsScope) Sources() []string { return append([]string{}, s.sources...) }
+
+type AnalyticsEntity struct {
+	Kind string `json:"kind"`
+	ID   int32  `json:"id"`
+}
+
+func (s AnalyticsScope) WithEntity(entity AnalyticsEntity) (AnalyticsScope, error) {
+	if entity.ID <= 0 || (entity.Kind != "track" && entity.Kind != "album" && entity.Kind != "artist") {
+		return AnalyticsScope{}, ErrAnalyticsScope
+	}
+	s.entity = entity
+	return s, nil
+}
+
+func (s AnalyticsScope) Entity() AnalyticsEntity { return s.entity }
+
+type AnalyticsEntityReport struct {
+	Entity   AnalyticsEntity   `json:"entity"`
+	Sources  []string          `json:"sources"`
+	From     int64             `json:"from"`
+	To       int64             `json:"to"`
+	First    *time.Time        `json:"first_listen"`
+	Last     *time.Time        `json:"last_listen"`
+	Duration DurationBreakdown `json:"duration"`
+	Activity AnalyticsActivity `json:"activity"`
+	Interest []InterestBucket  `json:"interest"`
+}
 
 type AnalyticsOverview struct {
 	Duration         DurationBreakdown `json:"duration"`
@@ -88,6 +117,7 @@ type AnalyticsHourly struct {
 }
 
 type AnalyticsStore interface {
+	GetAnalyticsEntity(context.Context, AnalyticsScope, Timeframe) (AnalyticsEntityReport, error)
 	GetAnalyticsRankings(context.Context, AnalyticsScope, AnalyticsRankingOptions) (AnalyticsRankings, error)
 	GetAnalyticsHourly(context.Context, AnalyticsScope, Timeframe) (AnalyticsHourly, error)
 	GetAnalyticsHistory(context.Context, AnalyticsScope, AnalyticsHistoryOptions) (AnalyticsHistory, error)

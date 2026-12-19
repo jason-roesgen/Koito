@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"context"
 	"math/big"
 	"path/filepath"
 	"testing"
@@ -77,6 +78,22 @@ func TestAnalyticsHourlyReconcilesThroughDST(t *testing.T) {
 		overview.Duration.Select(mode)
 		require.Equal(t, *overview.Duration.SelectedMS, total.String())
 	}
+
+	// The last second of the 25-hour local day belongs to the selected
+	// album, while the next midnight belongs to the next local date.
+	entityScope, err := combined.WithEntity(db.AnalyticsEntity{Kind: "album", ID: 1})
+	require.NoError(t, err)
+	entity, err := s.GetAnalyticsEntity(ctx, entityScope, tf)
+	require.NoError(t, err)
+	require.Equal(t, activity, entity.Activity)
+	require.Equal(t, "2024-10-27", entity.Activity.EndDate)
+	require.EqualValues(t, 4, entity.Activity.Activity[len(entity.Activity.Activity)-1].Listens)
+	require.Equal(t, tf.To.UTC(), *entity.Last)
+	require.EqualValues(t, 90000, entity.To-entity.From+1)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = s.GetAnalyticsEntity(canceled, entityScope, tf)
+	require.ErrorIs(t, err, context.Canceled)
 
 	_, err = raw.Exec("UPDATE listens SET source='navidrome',provenance='user_confirmed' WHERE event_id=3; UPDATE tracks SET duration=120 WHERE id=1")
 	require.NoError(t, err)

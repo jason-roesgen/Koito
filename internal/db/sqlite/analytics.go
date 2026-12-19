@@ -28,6 +28,18 @@ func analyticsEventFilter(scope db.AnalyticsScope, start, end int64) (string, []
 			args = append(args, source)
 		}
 	}
+	entity := scope.Entity()
+	switch entity.Kind {
+	case "track":
+		filter += " AND l.track_id=?"
+	case "album":
+		filter += " AND l.track_id IN (SELECT id FROM tracks WHERE release_id=?)"
+	case "artist":
+		filter += " AND l.track_id IN (SELECT track_id FROM artist_tracks WHERE artist_id=?)"
+	}
+	if entity.ID > 0 {
+		args = append(args, entity.ID)
+	}
 	return filter, args, nil
 }
 
@@ -102,13 +114,17 @@ func analyticsDayCounts(ctx context.Context, tx *sql.Tx, filter string, args []a
 		if err := rows.Scan(&second); err != nil {
 			return nil, err
 		}
-		y, m, d := time.Unix(second, 0).In(loc).Date()
-		days[time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix()]++
+		days[analyticsCivilDay(time.Unix(second, 0).In(loc))]++
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return days, nil
+}
+
+func analyticsCivilDay(at time.Time) int64 {
+	y, m, d := at.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix()
 }
 
 func analyticsActiveDays(ctx context.Context, tx *sql.Tx, filter string, args []any, loc *time.Location) (int, int, error) {

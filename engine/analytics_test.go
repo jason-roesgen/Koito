@@ -181,4 +181,36 @@ func TestAnalyticsOverviewRequiresAnOwnerSession(t *testing.T) {
 		require.Equal(t, db.DurationMeasured, rankings.Duration)
 	}
 
+	const entityPath = "/apis/web/v1/analytics/entity"
+	request("", entityPath+"?track_id=99001", http.StatusUnauthorized)
+	request(session1, entityPath, http.StatusBadRequest)
+	request(session1, entityPath+"?track_id=99001&album_id=99001", http.StatusBadRequest)
+	request(session1, entityPath+"?track_id=99001&owner_id=2", http.StatusBadRequest)
+	request(session1, entityPath+"?track_id=99001&track_id=99002", http.StatusBadRequest)
+	request(session1, entityPath+"?track_id=0", http.StatusBadRequest)
+	for _, fixture := range []struct {
+		session  string
+		plays    int64
+		duration *string
+		cutoff   string
+	}{
+		{session1, 1, &zero, "1000"}, {session2, 0, nil, "1000"}, {session1, 0, nil, "999"},
+	} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, host()+entityPath+
+			"?track_id=99001&from=-62135596800&to="+fixture.cutoff+"&source=spotify&duration_mode=measured", nil)
+		require.NoError(t, err)
+		req.AddCookie(&http.Cookie{Name: "koito_session", Value: fixture.session})
+		res, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		require.Equal(t, http.StatusOK, res.StatusCode)
+		require.Equal(t, "private, no-store", res.Header.Get("Cache-Control"))
+		var report db.AnalyticsEntityReport
+		require.NoError(t, json.NewDecoder(res.Body).Decode(&report))
+		require.EqualValues(t, 99001, report.Entity.ID)
+		require.Equal(t, fixture.plays, report.Activity.Total)
+		require.Equal(t, fixture.plays, report.Duration.Events)
+		require.Equal(t, fixture.duration, report.Duration.SelectedMS)
+	}
+
 }

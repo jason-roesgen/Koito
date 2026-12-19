@@ -57,6 +57,8 @@ func (s *Sqlite) GetAnalyticsRankings(ctx context.Context, scope db.AnalyticsSco
 		switch opts.Kind {
 		case "tracks", "albums", "artists":
 			kinds = []string{opts.Kind}
+		case "tracks,albums":
+			kinds = []string{"tracks", "albums"}
 		default:
 			return result, errors.New("invalid analytics ranking kind")
 		}

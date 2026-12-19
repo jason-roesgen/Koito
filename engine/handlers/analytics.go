@@ -20,6 +20,14 @@ type analyticsReportOptions struct {
 	duration db.DurationMode
 }
 
+func AnalyticsEntityHandler(store db.AnalyticsStore) http.HandlerFunc {
+	return analyticsHandler(func(ctx context.Context, scope db.AnalyticsScope, tf db.Timeframe, opts analyticsReportOptions) (db.AnalyticsEntityReport, error) {
+		result, err := store.GetAnalyticsEntity(ctx, scope, tf)
+		result.Duration.Select(opts.duration)
+		return result, err
+	}, "entity")
+}
+
 func AnalyticsOverviewHandler(store db.AnalyticsStore) http.HandlerFunc {
 	return analyticsHandler(func(ctx context.Context, scope db.AnalyticsScope, tf db.Timeframe, opts analyticsReportOptions) (db.AnalyticsOverview, error) {
 		result, err := store.GetAnalyticsOverview(ctx, scope, tf)
@@ -87,7 +95,12 @@ func analyticsHandler[T any](load func(context.Context, db.AnalyticsScope, db.Ti
 		if report == "rankings" {
 			opts.rankings, valid = analyticsRankingOptions(q)
 		}
-		if (report == "overview" || report == "hourly" || report == "rankings") && q.Has("duration_mode") {
+		if report == "entity" || report == "activity" || report == "rankings" {
+			var err error
+			scope, err = analyticsEntityScope(scope, q, report == "entity")
+			valid = valid && err == nil
+		}
+		if (report == "overview" || report == "hourly" || report == "rankings" || report == "entity") && q.Has("duration_mode") {
 			opts.duration = db.DurationMode(q.Get("duration_mode"))
 			valid = valid && len(q["duration_mode"]) == 1 && opts.duration.Valid()
 			q.Del("duration_mode")
@@ -114,6 +127,26 @@ func analyticsHandler[T any](load func(context.Context, db.AnalyticsScope, db.Ti
 	}
 }
 
+func analyticsEntityScope(scope db.AnalyticsScope, q url.Values, required bool) (db.AnalyticsScope, error) {
+	var entity db.AnalyticsEntity
+	for _, kind := range []string{"track", "album", "artist"} {
+		key := kind + "_id"
+		if !q.Has(key) {
+			continue
+		}
+		id, err := strconv.ParseInt(q.Get(key), 10, 32)
+		if entity.ID != 0 || len(q[key]) != 1 || err != nil || id <= 0 {
+			return scope, db.ErrAnalyticsScope
+		}
+		entity = db.AnalyticsEntity{Kind: kind, ID: int32(id)}
+		q.Del(key)
+	}
+	if entity.ID == 0 && !required {
+		return scope, nil
+	}
+	return scope.WithEntity(entity)
+}
+
 func analyticsRankingOptions(q url.Values) (db.AnalyticsRankingOptions, bool) {
 	opts := db.AnalyticsRankingOptions{RankBy: "plays", Page: 1, Limit: 10}
 	for _, key := range []string{"kind", "rank_by", "page", "limit"} {
@@ -127,7 +160,7 @@ func analyticsRankingOptions(q url.Values) (db.AnalyticsRankingOptions, bool) {
 		switch key {
 		case "kind":
 			switch value {
-			case "tracks", "albums", "artists":
+			case "tracks", "albums", "artists", "tracks,albums":
 				opts.Kind = value
 			default:
 				return opts, false
@@ -237,7 +270,7 @@ func analyticsTimeframe(q url.Values, loc *time.Location) (db.Timeframe, bool) {
 		if errFrom != nil || errTo != nil || from > to || from < -62135596800 || to > 253402300799 || q.Has("period") {
 			return tf, false
 		}
-		tf.From, tf.To = time.Unix(from, 0), time.Unix(to, 0)
+		tf.From, tf.To, tf.ExplicitRange = time.Unix(from, 0), time.Unix(to, 0), true
 	}
 	return tf, true
 }

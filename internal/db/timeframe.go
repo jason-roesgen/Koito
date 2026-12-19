@@ -5,15 +5,16 @@ import (
 )
 
 type Timeframe struct {
-	Period   Period
-	Year     int
-	Month    int
-	Week     int
-	FromUnix int64
-	ToUnix   int64
-	From     time.Time
-	To       time.Time
-	Timezone *time.Location
+	Period        Period
+	Year          int
+	Month         int
+	Week          int
+	FromUnix      int64
+	ToUnix        int64
+	From          time.Time
+	To            time.Time
+	Timezone      *time.Location
+	ExplicitRange bool // From and To are present even when equal to the zero time.
 }
 
 func TimeframeToTimeRange(tf Timeframe) (t1, t2 time.Time) {
@@ -26,6 +27,9 @@ func TimeframeToTimeRange(tf Timeframe) (t1, t2 time.Time) {
 	// ---------------------------------------------------------------------
 	// 1. Explicit From / To (time.Time) — highest precedence
 	// ---------------------------------------------------------------------
+	if tf.ExplicitRange {
+		return tf.From, tf.To
+	}
 	if !tf.From.IsZero() {
 		if tf.To.IsZero() {
 			return tf.From, now

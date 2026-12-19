@@ -11,22 +11,31 @@ import (
 
 func (s *Sqlite) GetAnalyticsHistory(ctx context.Context, scope db.AnalyticsScope, opts db.AnalyticsHistoryOptions) (db.AnalyticsHistory, error) {
 	var result db.AnalyticsHistory
+	var entity db.AnalyticsEntity
+	switch {
+	case opts.TrackID > 0:
+		entity = db.AnalyticsEntity{Kind: "track", ID: int32(opts.TrackID)}
+	case opts.AlbumID > 0:
+		entity = db.AnalyticsEntity{Kind: "album", ID: int32(opts.AlbumID)}
+	case opts.ArtistID > 0:
+		entity = db.AnalyticsEntity{Kind: "artist", ID: int32(opts.ArtistID)}
+	}
+	if entity.Kind != "" {
+		var err error
+		if scope.Entity().ID > 0 && scope.Entity() != entity {
+			return result, db.ErrAnalyticsScope
+		}
+		scope, err = scope.WithEntity(entity)
+		if err != nil {
+			return result, err
+		}
+	}
 	start, end := db.TimeframeToTimeRange(opts.Timeframe)
 	filter, args, err := analyticsEventFilter(scope, start.Unix(), end.Unix())
 	if err != nil {
 		return result, err
 	}
-	switch {
-	case opts.TrackID > 0:
-		filter += " AND l.track_id=?"
-		args = append(args, opts.TrackID)
-	case opts.AlbumID > 0:
-		filter += " AND EXISTS (SELECT 1 FROM tracks t WHERE t.id=l.track_id AND t.release_id=?)"
-		args = append(args, opts.AlbumID)
-	case opts.ArtistID > 0:
-		filter += " AND EXISTS (SELECT 1 FROM artist_tracks a WHERE a.track_id=l.track_id AND a.artist_id=?)"
-		args = append(args, opts.ArtistID)
-	}
+
 	direction := " DESC"
 	if opts.OldestFirst {
 		direction = " ASC"
@@ -81,7 +90,7 @@ func (s *Sqlite) GetAnalyticsHistory(ctx context.Context, scope db.AnalyticsScop
 }
 
 func (s *Sqlite) GetAnalyticsActivity(ctx context.Context, scope db.AnalyticsScope, tf db.Timeframe) (db.AnalyticsActivity, error) {
-	result := db.AnalyticsActivity{Activity: []db.AnalyticsDay{}, Sources: scope.Sources()}
+	var result db.AnalyticsActivity
 	start, end := db.TimeframeToTimeRange(tf)
 	filter, args, err := analyticsEventFilter(scope, start.Unix(), end.Unix())
 	if err != nil {
@@ -96,15 +105,19 @@ func (s *Sqlite) GetAnalyticsActivity(ctx context.Context, scope db.AnalyticsSco
 	if err != nil {
 		return result, err
 	}
+	return buildAnalyticsActivity(scope, end, tf.Timezone, days), tx.Commit()
+}
+
+func buildAnalyticsActivity(scope db.AnalyticsScope, end time.Time, timezone *time.Location, days map[int64]int64) db.AnalyticsActivity {
+	result := db.AnalyticsActivity{Activity: make([]db.AnalyticsDay, 0, 252), Sources: scope.Sources()}
 	for _, count := range days {
 		result.Total += count
 	}
-	loc := tf.Timezone
+	loc := timezone
 	if loc == nil {
 		loc = time.UTC
 	}
-	y, m, d := end.In(loc).Date()
-	last := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	last := time.Unix(analyticsCivilDay(end.In(loc)), 0).UTC()
 	result.EndDate = last.Format(time.DateOnly)
 	current := last.Unix()
 	if days[current] == 0 {
@@ -116,5 +129,5 @@ func (s *Sqlite) GetAnalyticsActivity(ctx context.Context, scope db.AnalyticsSco
 	for at := last.AddDate(0, 0, -251); !at.After(last); at = at.AddDate(0, 0, 1) {
 		result.Activity = append(result.Activity, db.AnalyticsDay{Date: at.Format(time.DateOnly), Listens: days[at.Unix()]})
 	}
-	return result, tx.Commit()
+	return result
 }
