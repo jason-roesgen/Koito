@@ -1,0 +1,130 @@
+package sqlite
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/gabehf/koito/internal/db"
+)
+
+// analyticsEventFilter supplies the same event predicate to each aggregate.
+// The l alias denotes listens, before joining or grouping catalog entities.
+func analyticsEventFilter(scope db.AnalyticsScope, start, end int64) (string, []any, error) {
+	if scope.Owner() <= 0 {
+		return "", nil, db.ErrAnalyticsScope
+	}
+	filter := "l.user_id=? AND l.listened_at BETWEEN ? AND ?"
+	args := []any{scope.Owner(), start, end}
+	sources := scope.Sources()
+	if len(sources) > 0 {
+		filter += " AND l.source IN (?" + strings.Repeat(",?", len(sources)-1) + ")"
+		for _, source := range sources {
+			args = append(args, source)
+		}
+	}
+	return filter, args, nil
+}
+
+func (s *Sqlite) GetAnalyticsOverview(ctx context.Context, scope db.AnalyticsScope, tf db.Timeframe) (db.AnalyticsOverview, error) {
+	var result db.AnalyticsOverview
+	start, end := db.TimeframeToTimeRange(tf)
+	filter, args, err := analyticsEventFilter(scope, start.Unix(), end.Unix())
+	if err != nil {
+		return result, err
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback()
+
+	// Aggregate events per track before expanding artist credits, so
+	// collaborations do not multiply plays, seconds or coverage.
+	err = tx.QueryRowContext(ctx, `
+		WITH selected_tracks AS MATERIALIZED (
+			SELECT l.track_id, COUNT(*) AS plays, COUNT(l.measured_ms) AS measured
+			FROM listens l WHERE `+filter+` GROUP BY l.track_id
+		)
+		SELECT COALESCE(SUM(st.plays),0), COUNT(*), COUNT(DISTINCT t.release_id),
+			(SELECT COUNT(DISTINCT a.artist_id) FROM selected_tracks st JOIN artist_tracks a ON a.track_id=st.track_id),
+			COALESCE(SUM(st.plays * CASE WHEN t.duration>0 THEN t.duration ELSE 0 END),0),
+			COALESCE(SUM(st.measured),0)
+		FROM selected_tracks st JOIN tracks t ON t.id=st.track_id`, args...).Scan(
+		&result.Plays, &result.Tracks, &result.Albums, &result.Artists, &result.EstimatedSeconds, &result.MeasuredEvents)
+	if err != nil {
+		return result, err
+	}
+	if result.Plays > 0 {
+		result.ActiveDays, result.LongestStreak, err = analyticsActiveDays(ctx, tx, filter, args, tf.Timezone)
+		if err != nil {
+			return result, err
+		}
+	}
+	if result.ActiveDays > 0 {
+		result.AvgDailyPlays = float64(result.Plays) / float64(result.ActiveDays)
+	}
+	if result.Artists > 0 {
+		result.TracksPerArtist = float64(result.Tracks) / float64(result.Artists)
+		result.AlbumsPerArtist = float64(result.Albums) / float64(result.Artists)
+	}
+	result.MinutesListened = result.EstimatedSeconds / 60
+	result.Sources = scope.Sources()
+	return result, tx.Commit()
+}
+
+func analyticsActiveDays(ctx context.Context, tx *sql.Tx, filter string, args []any, loc *time.Location) (int, int, error) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT l.listened_at FROM listens l WHERE "+filter, args...)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+
+	// Use UTC midnights as identifiers for local civil days. Their spacing
+	// stays constant across DST and fractional timezone offsets.
+	days := make(map[int64]bool)
+	for rows.Next() {
+		var second int64
+		if err := rows.Scan(&second); err != nil {
+			return 0, 0, err
+		}
+		y, m, d := time.Unix(second, 0).In(loc).Date()
+		days[time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix()] = true
+	}
+	if err := rows.Err(); err != nil {
+		return 0, 0, err
+	}
+	longest := 0
+	const day = 86400
+	for start := range days {
+		if days[start-day] {
+			continue
+		}
+		streak := 1
+		for at := start + day; days[at]; at += day {
+			streak++
+		}
+		longest = max(longest, streak)
+	}
+	return len(days), longest, nil
+}
+
+// The portable installation ID already survives ordinary updates and backup
+// restores. Only expose a purpose-specific key for the authenticated account.
+func (s *Sqlite) GetAnalyticsPreferenceKey(ctx context.Context, owner int32) (string, error) {
+	var instance, username string
+	err := s.db.QueryRowContext(ctx, `SELECT p.origin,u.username FROM portable_instance p CROSS JOIN users u
+		WHERE p.singleton=1 AND u.id=?`, owner).Scan(&instance, &username)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("koito:analytics-preferences:v1:%s:%d:%s", instance, owner, username)))
+	return hex.EncodeToString(sum[:]), nil
+}

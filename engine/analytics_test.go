@@ -1,0 +1,95 @@
+package engine_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/gabehf/koito/internal/db"
+	"github.com/gabehf/koito/internal/models"
+	"github.com/stretchr/testify/require"
+)
+
+func TestAnalyticsOverviewRequiresAnOwnerSession(t *testing.T) {
+	truncateTestData(t)
+	t.Cleanup(func() { truncateTestData(t) })
+	ctx := t.Context()
+	loggedIn := func(name string) (*models.User, string) {
+		u, err := store.SaveUser(ctx, db.SaveUserOpts{Username: name, Password: "Disposable-password", Role: models.UserRoleUser})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, store.Exec("DELETE FROM users WHERE id=?", u.ID)) })
+		session, err := store.SaveSession(ctx, u.ID, time.Now().Add(time.Hour), false)
+		require.NoError(t, err)
+		return u, session.ID.String()
+	}
+	first, session1 := loggedIn("analytics-first")
+	second, session2 := loggedIn("analytics-second")
+	require.NoError(t, store.Exec("INSERT INTO releases(id) VALUES(99001); INSERT INTO tracks(id,release_id,duration) VALUES(99001,99001,120)"))
+	for _, owner := range []*models.User{first, second} {
+		require.NoError(t, store.Exec(`INSERT INTO listens(user_id,track_id,listened_at,source,provenance)
+			VALUES (?,99001,1000,'navidrome','connection')`, owner.ID))
+	}
+	require.NoError(t, store.Exec(`INSERT INTO listens(user_id,track_id,listened_at,source,provenance,measured_ms,replay_namespace,external_key)
+		VALUES (?,99001,1000,'spotify','import_format',0,'test','owner-spotify')`, first.ID))
+	const keyEndpoint = "/apis/web/v1/analytics/preference-key"
+	preferenceKey := func(session string, want int) string {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, host()+keyEndpoint, nil)
+		require.NoError(t, err)
+		if session != "" {
+			req.AddCookie(&http.Cookie{Name: "koito_session", Value: session})
+		}
+		res, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		require.Equal(t, want, res.StatusCode)
+		if want != http.StatusOK {
+			return ""
+		}
+		require.Equal(t, "private, no-store", res.Header.Get("Cache-Control"))
+		var payload struct {
+			Key string `json:"key"`
+		}
+		require.NoError(t, json.NewDecoder(res.Body).Decode(&payload))
+		require.Len(t, payload.Key, 64)
+		return payload.Key
+	}
+	preferenceKey("", http.StatusUnauthorized)
+	key1 := preferenceKey(session1, http.StatusOK)
+	require.Equal(t, key1, preferenceKey(session1, http.StatusOK))
+	require.NotEqual(t, key1, preferenceKey(session2, http.StatusOK))
+
+	const endpoint = "/apis/web/v1/analytics/overview"
+	request := func(session, path string, want int) db.AnalyticsOverview {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, host()+path, nil)
+		require.NoError(t, err)
+		if session != "" {
+			req.AddCookie(&http.Cookie{Name: "koito_session", Value: session})
+		}
+		res, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		require.Equal(t, want, res.StatusCode)
+		var overview db.AnalyticsOverview
+		if want == http.StatusOK {
+			require.Equal(t, "private, no-store", res.Header.Get("Cache-Control"))
+			require.NoError(t, json.NewDecoder(res.Body).Decode(&overview))
+		}
+		return overview
+	}
+	request("", endpoint+"?source=spotify", http.StatusUnauthorized)
+	request(session1, endpoint+"?owner_id=2", http.StatusBadRequest)
+	request(session1, endpoint+"?source=", http.StatusBadRequest)
+	request(session1, endpoint+"?source=made-up", http.StatusBadRequest)
+	request(session1, endpoint+"?from=1200&to=1000", http.StatusBadRequest)
+	request(session1, endpoint+"?period=bogus", http.StatusBadRequest)
+	got := request(session1, endpoint+"?source=spotify&source=navidrome&source=spotify&from=1000&to=1000", http.StatusOK)
+	require.EqualValues(t, 2, got.Plays)
+	require.EqualValues(t, 240, got.EstimatedSeconds)
+	require.EqualValues(t, 1, got.MeasuredEvents)
+	require.Equal(t, []string{"navidrome", "spotify"}, got.Sources)
+	require.Zero(t, request(session2, endpoint+"?source=spotify", http.StatusOK).Plays)
+	require.EqualValues(t, 1, request(session2, endpoint, http.StatusOK).Plays)
+}

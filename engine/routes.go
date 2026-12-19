@@ -140,6 +140,8 @@ func bindRoutes(
 			r.Use(middleware.Authenticate(db, middleware.AuthModeSessionCookie))
 			handlers.NavidromeMetadataRoutes(r, db)
 			handlers.ListeningSourcesRoutes(r, db)
+			r.Get("/analytics/overview", handlers.AnalyticsOverviewHandler(db))
+			r.Get("/analytics/preference-key", handlers.AnalyticsPreferenceKeyHandler(db))
 			r.Get("/wrapped/soundtrack", handlers.WrappedSoundtrackStatus())
 			r.Get("/wrapped/soundtrack/{id}", handlers.WrappedSoundtrack(db))
 			handlers.WrappedArchiveRoutes(r, db, version)

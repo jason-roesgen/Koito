@@ -1,0 +1,176 @@
+package sqlite
+
+import (
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/gabehf/koito/internal/db"
+	"github.com/pressly/goose/v3"
+	"github.com/stretchr/testify/require"
+)
+
+func TestAnalyticsOverviewSourceUnion(t *testing.T) {
+	raw := eventDatabase(t, filepath.Join(t.TempDir(), "overview.db"))
+	require.NoError(t, goose.Up(raw, "."))
+	_, err := raw.Exec(`
+		INSERT INTO users(id,username,password) VALUES(1,'owner','fixture'),(2,'other','fixture');
+		INSERT INTO releases(id) VALUES(1),(2);
+		INSERT INTO tracks(id,release_id,duration) VALUES(1,1,180),(2,1,240),(3,2,0);
+		INSERT INTO artists(id) VALUES(1),(2),(3);
+		INSERT INTO artist_tracks(artist_id,track_id,is_primary) VALUES(1,1,1),(2,1,0),(2,2,1),(3,3,1);
+		INSERT INTO listens(event_id,user_id,track_id,listened_at,source,provenance,measured_ms,replay_namespace,external_key)
+		VALUES (1,1,1,1704151800,'navidrome','connection',NULL,'fixture','first'),
+		       (2,1,1,1704151800,'spotify','import_format',0,'fixture','second'),
+		       (3,1,2,1704151800,'unknown','unclassified',NULL,'fixture','third'),
+		       (4,1,3,1704238200,'spotify','import_format',1234,'fixture','fourth'),
+		       (5,2,2,1704151800,'spotify','import_format',999,'fixture','second')`)
+	require.NoError(t, err)
+	s := &Sqlite{db: raw}
+	loc, err := time.LoadLocation("Asia/Kathmandu")
+	require.NoError(t, err)
+	tf := db.Timeframe{From: time.Unix(1704151800, 0), To: time.Unix(1704238200, 0), Timezone: loc}
+	get := func(owner int32, sources ...string) db.AnalyticsOverview {
+		t.Helper()
+		scope, err := db.NewAnalyticsScope(owner, sources)
+		require.NoError(t, err)
+		got, err := s.GetAnalyticsOverview(t.Context(), scope, tf)
+		require.NoError(t, err)
+		return got
+	}
+	all := get(1)
+	require.EqualValues(t, 4, all.Plays)
+	require.EqualValues(t, 3, all.Tracks)
+	require.EqualValues(t, 2, all.Albums)
+	require.EqualValues(t, 3, all.Artists)
+	require.EqualValues(t, 600, all.EstimatedSeconds)
+	require.EqualValues(t, 2, all.MeasuredEvents)
+	require.Equal(t, 2, all.ActiveDays)
+	require.Equal(t, 2, all.LongestStreak)
+	union := get(1, db.SourceSpotify, db.SourceNavidrome, db.SourceSpotify)
+	require.EqualValues(t, 3, union.Plays)
+	require.EqualValues(t, 2, union.Tracks)
+	require.EqualValues(t, 2, union.Albums)
+	require.EqualValues(t, 3, union.Artists)
+	require.EqualValues(t, 360, union.EstimatedSeconds)
+	require.EqualValues(t, 2, union.MeasuredEvents)
+	require.Equal(t, []string{"navidrome", "spotify"}, union.Sources)
+	require.EqualValues(t, 1, get(1, db.SourceUnknown).Plays)
+	require.EqualValues(t, 1, get(2, db.SourceSpotify).Plays)
+	empty := get(2, db.SourceNavidrome)
+	require.Zero(t, empty.Plays)
+	require.Zero(t, empty.AvgDailyPlays)
+
+	var identityBefore, identityAfter string
+	const identity = "SELECT portable_origin || ':' || portable_event || ':' || replay_namespace || ':' || external_key FROM listens WHERE event_id=2"
+	require.NoError(t, raw.QueryRow(identity).Scan(&identityBefore))
+	_, err = raw.Exec("UPDATE listens SET source='navidrome', provenance='user_confirmed' WHERE event_id=2; UPDATE tracks SET duration=300 WHERE id=1")
+	require.NoError(t, err)
+	require.NoError(t, raw.QueryRow(identity).Scan(&identityAfter))
+	require.Equal(t, identityBefore, identityAfter)
+	require.EqualValues(t, 1, get(1, db.SourceSpotify).Plays)
+	require.EqualValues(t, 2, get(1, db.SourceNavidrome).Plays)
+	require.EqualValues(t, 600, get(1, db.SourceNavidrome).EstimatedSeconds)
+	require.EqualValues(t, 1, get(1, db.SourceNavidrome).MeasuredEvents)
+	tf.To = tf.From
+	require.EqualValues(t, 3, get(1).Plays)
+	require.Equal(t, 1, get(1).ActiveDays)
+
+	// 11:30 and 23:30 UTC are on the same UTC date but different local
+	// dates with a fractional offset. Include both boundary seconds.
+	_, err = raw.Exec("INSERT INTO listens(user_id,track_id,listened_at) VALUES(1,1,1704108600)")
+	require.NoError(t, err)
+	tf.From = time.Unix(1704108600, 0)
+	require.Equal(t, 2, get(1).ActiveDays)
+
+	firstKey, err := s.GetAnalyticsPreferenceKey(t.Context(), 1)
+	require.NoError(t, err)
+	repeatedKey, err := s.GetAnalyticsPreferenceKey(t.Context(), 1)
+	require.NoError(t, err)
+	require.Len(t, firstKey, 64)
+	require.Equal(t, firstKey, repeatedKey)
+	secondKey, err := s.GetAnalyticsPreferenceKey(t.Context(), 2)
+	require.NoError(t, err)
+	require.NotEqual(t, firstKey, secondKey)
+	_, err = raw.Exec("UPDATE portable_instance SET origin=lower(hex(randomblob(16))) WHERE singleton=1")
+	require.NoError(t, err)
+	otherInstallKey, err := s.GetAnalyticsPreferenceKey(t.Context(), 1)
+	require.NoError(t, err)
+	require.NotEqual(t, firstKey, otherInstallKey)
+
+	_, err = s.GetAnalyticsOverview(t.Context(), db.AnalyticsScope{}, tf)
+	require.ErrorIs(t, err, db.ErrAnalyticsScope)
+}
+
+func BenchmarkAnalyticsOverview(b *testing.B) {
+	raw := eventDatabase(b, filepath.Join(b.TempDir(), "overview.db"))
+	require.NoError(b, goose.Up(raw, "."))
+	_, err := raw.Exec(`
+		INSERT INTO users(id,username,password) VALUES(1,'owner','fixture'),(2,'other','fixture');
+		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<3000)
+			INSERT INTO releases(id) SELECT i FROM n;
+		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<9000)
+			INSERT INTO tracks(id,release_id,duration) SELECT i,(i-1)/3+1,60+i%300 FROM n;
+		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1200)
+			INSERT INTO artists(id) SELECT i FROM n;
+		INSERT INTO artist_tracks(artist_id,track_id,is_primary) SELECT id%1200+1,id,1 FROM tracks;
+		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<260000)
+			INSERT INTO listens(user_id,track_id,listened_at,source,provenance,measured_ms)
+			SELECT CASE WHEN i%7=0 THEN 2 ELSE 1 END,i%9000+1,1600000000+i*143,
+				CASE WHEN i%10<2 THEN 'spotify' WHEN i%10<4 THEN 'unknown' ELSE 'navidrome' END,
+				CASE WHEN i%10 BETWEEN 2 AND 3 THEN 'unclassified' ELSE 'user_confirmed' END,
+				CASE WHEN i%10<2 THEN i%300000 END FROM n;
+		ANALYZE`)
+	require.NoError(b, err)
+	s := &Sqlite{db: raw}
+	tf := db.Timeframe{Period: db.PeriodAllTime, Timezone: time.UTC}
+	for _, source := range []string{"", db.SourceSpotify, db.SourceNavidrome, "legacy"} {
+		b.Run(fmt.Sprintf("scope=%q", source), func(b *testing.B) {
+			ctx := b.Context()
+			if source == "legacy" {
+				b.ReportAllocs()
+				for b.Loop() {
+					_, err := s.CountListens(ctx, tf)
+					require.NoError(b, err)
+					_, err = s.CountArtists(ctx, tf)
+					require.NoError(b, err)
+					_, err = s.CountTracks(ctx, tf)
+					require.NoError(b, err)
+					_, err = s.CountAlbums(ctx, tf)
+					require.NoError(b, err)
+					_, err = s.CountTimeListened(ctx, tf)
+					require.NoError(b, err)
+					_, err = s.GetActiveDays(ctx, tf.Timezone)
+					require.NoError(b, err)
+					_, err = s.GetLongestListenStreak(ctx, db.ListenActivityOpts{Timezone: tf.Timezone})
+					require.NoError(b, err)
+				}
+				return
+			}
+			var sources []string
+			if source != "" {
+				sources = []string{source}
+			}
+			scope, err := db.NewAnalyticsScope(1, sources)
+			require.NoError(b, err)
+			filter, args, err := analyticsEventFilter(scope, 0, time.Now().Unix())
+			require.NoError(b, err)
+			plan, err := raw.Query("EXPLAIN QUERY PLAN SELECT l.track_id, COUNT(*), COUNT(l.measured_ms) FROM listens l WHERE "+filter+" GROUP BY l.track_id", args...)
+			require.NoError(b, err)
+			for plan.Next() {
+				var id, parent, unused int
+				var detail string
+				require.NoError(b, plan.Scan(&id, &parent, &unused, &detail))
+				b.Log(detail)
+			}
+			require.NoError(b, plan.Err())
+			require.NoError(b, plan.Close())
+			b.ReportAllocs()
+			for b.Loop() {
+				_, err := s.GetAnalyticsOverview(ctx, scope, tf)
+				require.NoError(b, err)
+			}
+		})
+	}
+}

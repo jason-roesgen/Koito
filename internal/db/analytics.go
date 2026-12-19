@@ -1,0 +1,55 @@
+package db
+
+import (
+	"context"
+	"errors"
+	"slices"
+)
+
+var ErrAnalyticsScope = errors.New("invalid analytics scope")
+
+// AnalyticsScope is an authenticated owner and an optional union of sources.
+// Legacy instance-wide callers continue to use their existing store methods.
+type AnalyticsScope struct {
+	owner   int32
+	sources []string
+}
+
+func NewAnalyticsScope(owner int32, sources []string) (AnalyticsScope, error) {
+	if owner <= 0 || len(sources) > 8 {
+		return AnalyticsScope{}, ErrAnalyticsScope
+	}
+	for _, source := range sources {
+		if !ValidListeningSource(source) {
+			return AnalyticsScope{}, ErrAnalyticsScope
+		}
+	}
+	sources = append([]string{}, sources...)
+	slices.Sort(sources)
+	return AnalyticsScope{owner: owner, sources: slices.Compact(sources)}, nil
+}
+
+func (s AnalyticsScope) Owner() int32 { return s.owner }
+
+func (s AnalyticsScope) Sources() []string { return append([]string{}, s.sources...) }
+
+type AnalyticsOverview struct {
+	Plays            int64    `json:"listen_count"`
+	Tracks           int64    `json:"track_count"`
+	Albums           int64    `json:"album_count"`
+	Artists          int64    `json:"artist_count"`
+	EstimatedSeconds int64    `json:"estimated_seconds"`
+	MeasuredEvents   int64    `json:"measured_events"`
+	ActiveDays       int      `json:"days_active"`
+	LongestStreak    int      `json:"longest_streak"`
+	MinutesListened  int64    `json:"minutes_listened"`
+	AvgDailyPlays    float64  `json:"avg_daily_plays"`
+	TracksPerArtist  float64  `json:"tracks_per_artist"`
+	AlbumsPerArtist  float64  `json:"albums_per_artist"`
+	Sources          []string `json:"sources"`
+}
+
+type AnalyticsStore interface {
+	GetAnalyticsPreferenceKey(context.Context, int32) (string, error)
+	GetAnalyticsOverview(context.Context, AnalyticsScope, Timeframe) (AnalyticsOverview, error)
+}
