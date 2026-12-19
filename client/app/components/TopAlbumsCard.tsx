@@ -1,3 +1,4 @@
+import type { RankingCardQuery } from "api/analytics";
 import { fetchRankingPeriod, rankingLinkParams } from "~/utils/chartCalendar";
 import { rankingLabel } from "~/utils/ranking";
 import {
@@ -14,6 +15,7 @@ import { Link } from "react-router";
 import { TopCardSkeleton } from "./skeletons/TopCardSkeleton";
 
 interface Props {
+  scoped?: RankingCardQuery;
   rankBy?: "plays" | "time";
   period: string;
 }
@@ -22,16 +24,18 @@ const getTopAlbums = (args: { limit: number; period: string; page: number }) =>
   fetchRankingPeriod(args.period, timeframe =>
     apiFetch<PaginatedResponse<Ranked<Album>>>("/apis/web/v1/top/albums", { ...args, ...timeframe }));
 
-export default function TopAlbumsCard({ period, rankBy = "plays" }: Props) {
+export default function TopAlbumsCard({ period, rankBy = "plays", scoped }: Props) {
   const numItems = 5;
 
   const args = { limit: numItems, period, page: 0, rank_by: rankBy };
-  const { isPending, isError, data, error } = useQuery({
+  const legacy = useQuery({
+    enabled: !scoped,
     queryKey: ["top/albums", args],
     queryFn: () => getTopAlbums(args),
   });
 
-  const chartLink = `/chart/top/albums?${rankingLinkParams({ ...args, ...data?.timeframe })}`;
+  const { isPending, isError, data, error } = scoped ?? legacy;
+  const chartLink = `/chart/top/albums?${rankingLinkParams({ ...args, ...legacy.data?.timeframe })}`;
 
   const header = "Top albums";
 
@@ -40,28 +44,28 @@ export default function TopAlbumsCard({ period, rankBy = "plays" }: Props) {
   } else if (isError) {
     return (
       <div className="w-[350px]">
-        <CardHeader to={chartLink} isOffset>
+        <CardHeader to={scoped ? undefined : chartLink} isOffset>
           {header}
         </CardHeader>
-        <p className="error">Error: {error.message}</p>
+        <p role="alert" className="error">Error: {error?.message}</p>
       </div>
     );
   }
 
-  if (!data.items[0]) {
+  if (!data?.items[0]) {
     return (
       <div className="w-[350px]">
-        <CardHeader to={chartLink} isOffset>
+        <CardHeader to={scoped ? undefined : chartLink} isOffset>
           {header}
         </CardHeader>
-        <p className="ml-6 mt-6">Nothing to show</p>
+        <p className="ml-6 mt-6">No listens match this source and period.</p>
       </div>
     );
   }
 
   return (
     <div>
-      <CardHeader to={chartLink} isOffset>
+      <CardHeader to={scoped ? undefined : chartLink} isOffset>
         {header}
       </CardHeader>
       <div className="max-w-[350px] card">
@@ -107,8 +111,8 @@ export default function TopAlbumsCard({ period, rankBy = "plays" }: Props) {
             <div>
               <ArtistLinks
                 artists={
-                  data.items[0]?.item.artists
-                    ? [data.items[0]?.item.artists[0]]
+                  data.items[0]?.item.artists?.length
+                    ? data.items[0].item.artists.slice(0, 1)
                     : [{ id: 0, name: "Unknown Artist" }]
                 }
               />
@@ -130,7 +134,7 @@ export default function TopAlbumsCard({ period, rankBy = "plays" }: Props) {
                 link={`/album/${i.item.id}`}
                 title={i.item.title}
                 alt={i.item.title}
-                subtitle={<ArtistLinks artists={[i.item.artists[0]]} />}
+                subtitle={<ArtistLinks artists={i.item.artists.slice(0, 1)} />}
                 meta={rankingLabel(i.item, rankBy)}
               />
             </div>

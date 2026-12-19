@@ -473,9 +473,19 @@ export function demoDataPlugin(): Plugin {
   function analyticsReport(report: string, p: URLSearchParams, cookie: string | undefined) {
     const sources = [...new Set(p.getAll("source"))].sort();
     const allowed = new Set(["source", "period", "from", "to", "tz", "year", "month", "week"]);
-    if (report === "overview" || report === "hourly") allowed.add("duration_mode");
+    if (["overview", "hourly", "rankings"].includes(report)) allowed.add("duration_mode");
     const mode = readDurationMode(p.get("duration_mode"));
     if (p.has("duration_mode") && !mode) return null;
+    const kind = p.get("kind");
+    const metric = p.get("rank_by") ?? "plays";
+    const kinds = ["tracks", "albums", "artists"] as const;
+    const rankingPage = Number(p.get("page") ?? "1"), rankingLimit = Number(p.get("limit") ?? "10");
+    if (report === "rankings") {
+      for (const key of ["kind", "rank_by", "page", "limit"]) allowed.add(key);
+      if ((kind !== null && !kinds.some(k => k === kind)) || !["plays", "time"].includes(metric) ||
+          !Number.isInteger(rankingPage) || rankingPage < 1 || rankingPage > 2147483647 ||
+          !Number.isInteger(rankingLimit) || rankingLimit < 1 || rankingLimit > 100) return null;
+    }
     const historyFields = ["artist_id", "album_id", "track_id", "page", "limit"];
     if (report === "history") {
       for (const key of historyFields) {
@@ -540,6 +550,43 @@ export function demoDataPlugin(): Plugin {
       const time = Date.parse(l.time);
       return time >= start.getTime() && time <= end;
     });
+    if (report === "rankings") {
+      const durationMode = mode ?? "estimated";
+      const rankings = Object.fromEntries(kinds.filter(k => kind === null || kind === k).map(k => {
+        const entities = k === "tracks" ? tracks : k === "albums" ? albums : artists;
+        const byId = new Map(entities.map(entity => [entity.id, entity] as const));
+        const groups = new Map<number, Listen[]>();
+        for (const listen of rows) {
+          const ids = k === "tracks" ? [listen.track.id] : k === "albums" ? [listen.track.album_id] : listen.track.artists.map(artist => artist.id);
+          for (const id of new Set(ids)) {
+            if (!groups.has(id)) groups.set(id, []);
+            groups.get(id)!.push(listen);
+          }
+        }
+        const items = Array.from(groups, ([id, group]) => {
+          const entity = byId.get(id)!;
+          const d = durationSummary(group, durationMode);
+          return { rank: 0, item: {
+            ...entity, name: "name" in entity ? entity.name : "", title: "title" in entity ? entity.title : "",
+            artists: "artists" in entity ? entity.artists : [], is_various_artists: "is_various_artists" in entity && entity.is_various_artists,
+            listen_count: group.length, time_listened: Number(d.estimated_ms ?? 0) / 1000, duration: d,
+          } };
+        });
+        const value = (entry: typeof items[number]) => metric === "plays" ? BigInt(entry.item.listen_count)
+          : BigInt(entry.item.duration.selected_ms ?? "-1");
+        items.sort((a, b) => value(a) === value(b) ? a.item.id - b.item.id : value(a) > value(b) ? -1 : 1);
+        let rank = 0;
+        for (let i = 0; i < items.length; i++) {
+          if (i === 0 || value(items[i]) !== value(items[i - 1])) rank = i + 1;
+          items[i].rank = rank;
+        }
+        const current = Math.min(rankingPage, Math.max(1, Math.ceil(items.length / rankingLimit)));
+        const offset = (current - 1) * rankingLimit;
+        return [k, { items: items.slice(offset, offset + rankingLimit), current_page: current,
+          total_record_count: items.length, items_per_page: rankingLimit, has_next_page: offset + rankingLimit < items.length }];
+      }));
+      return { sources, rank_by: metric, duration_mode: durationMode, rankings };
+    }
     if (report === "history") {
       const filtered = rows.filter(l => {
         if (p.has("track_id")) return l.track.id === Number(p.get("track_id"));
@@ -590,17 +637,17 @@ export function demoDataPlugin(): Plugin {
       while (days.has(date + count * day)) count++;
       longest = Math.max(longest, count);
     }
-    const tracks = new Set(rows.map(l => l.track.id)).size;
-    const albums = new Set(rows.map(l => l.track.album_id)).size;
-    const artists = new Set(rows.flatMap(l => l.track.artists.map(artist => artist.id))).size;
+    const uniqueTracks = new Set(rows.map(l => l.track.id)).size;
+    const uniqueAlbums = new Set(rows.map(l => l.track.album_id)).size;
+    const uniqueArtists = new Set(rows.flatMap(l => l.track.artists.map(artist => artist.id))).size;
     const playback = durationSummary(rows, mode ?? "estimated");
     return {
-      sources, listen_count: rows.length, track_count: tracks, album_count: albums, artist_count: artists,
+      sources, listen_count: rows.length, track_count: uniqueTracks, album_count: uniqueAlbums, artist_count: uniqueArtists,
       estimated_seconds: Number(playback.estimated_ms ?? 0) / 1000, minutes_listened: Math.floor(Number(playback.estimated_ms ?? 0) / 60_000),
       measured_events: playback.measured_events,
       duration: playback,
       days_active: days.size, longest_streak: longest, avg_daily_plays: days.size ? rows.length / days.size : 0,
-      tracks_per_artist: artists ? tracks / artists : 0, albums_per_artist: artists ? albums / artists : 0,
+      tracks_per_artist: uniqueArtists ? uniqueTracks / uniqueArtists : 0, albums_per_artist: uniqueArtists ? uniqueAlbums / uniqueArtists : 0,
     };
   }
   function awardAt(plays: number, time = ""): Certification {
@@ -714,7 +761,7 @@ export function demoDataPlugin(): Plugin {
           return;
         }
         if (req.method !== "GET") return send({ error: "Synthetic demo is read-only. Disable demo mode to edit local data." }, 403);
-        if (/^analytics\/(overview|activity|history|hourly)$/.test(path)) {
+        if (/^analytics\/(overview|activity|history|hourly|rankings)$/.test(path)) {
           const result = analyticsReport(path.split("/")[1], p, req.headers.cookie);
           res.setHeader("Cache-Control", "private, no-store");
           return result ? send(result) : send({ error: "invalid analytics filters" }, 400);

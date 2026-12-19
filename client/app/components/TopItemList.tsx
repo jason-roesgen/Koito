@@ -1,3 +1,4 @@
+import type { AnalyticsRankingItem } from "api/analytics";
 import { rankingLabel } from "~/utils/ranking";
 import { Link, useLocation } from "react-router";
 import ArtistLinks from "./ArtistLinks";
@@ -10,12 +11,12 @@ import {
   type Ranked,
 } from "api/api";
 
-type Item = Album | Track | Artist;
+type Item = Album | Track | Artist | AnalyticsRankingItem;
 
 interface Props<T extends Ranked<Item>> {
   rankBy?: "plays" | "time";
   data: PaginatedResponse<T>;
-  slug: string;
+  slug?: string;
   startIndex?: number;
   separators?: ConstrainBoolean;
   ranked?: boolean;
@@ -36,10 +37,10 @@ export default function TopItemList<T extends Ranked<Item>>({
 }: Props<T>) {
   const location = useLocation();
   const metric = rankBy ?? (new URLSearchParams(location.search).get("rank_by") === "time" ? "time" : "plays");
-  if (startIndex) data.items.splice(0, startIndex - 1);
+  const items = startIndex ? data.items.slice(startIndex - 1) : data.items;
   return (
     <div className={`flex flex-col gap-1 ${className} min-w-[200px]`}>
-      {data.items.map((item, index) => (
+      {items.map((item, index) => (
         <div
           key={`${type}-${item.item.id}`}
           style={{ fontSize: 12 }}
@@ -52,12 +53,12 @@ export default function TopItemList<T extends Ranked<Item>>({
             item={item.item}
             type={type}
           />
-          {separators && index !== data.items.length - 1 && (
+          {separators && index !== items.length - 1 && (
             <div className="border-b border-(--color-bg-tertiary) mt-2" />
           )}
         </div>
       ))}
-      {showSeeMore && data.has_next_page && (
+      {showSeeMore && slug && data.has_next_page && (
         <div className="flex items-center w-full mt-2">
           <Link
             to={slug}
@@ -92,7 +93,7 @@ function ItemCard({
     typedItem.is_various_artists ? (
       "Various Artists"
     ) : (
-      <ArtistLinks artists={[typedItem.artists[0]]} />
+      <ArtistLinks artists={typedItem.artists.slice(0, 1)} />
     )
   ) : !isArtist ? (
     <ArtistLinks artists={typedItem.artists} />
@@ -125,7 +126,7 @@ function ItemCard({
           </td>
           <td className={rankBy === "time" ? "w-[120px] sm:w-[190px]" : "w-[75px]"}>
             <div className="color-fg-secondary text-end">
-              {rankingLabel(typedItem, rankBy)}
+              {rankingLabel(item, rankBy)}
             </div>
           </td>
         </tr>

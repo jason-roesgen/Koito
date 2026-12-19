@@ -32,7 +32,7 @@ export default function AnalyticsScopeSelector() {
           </div>
         )}
         <p className="text-(--color-fg-secondary)">
-          {pathname === "/" ? "Applies to overview, activity, hourly listening and recent listens." : pathname === "/listens" ? "Applies to listening history." : "This page uses instance-wide analytics."}
+          {pathname === "/" ? "Applies to overview, activity, hourly listening, rankings and recent listens." : pathname === "/listens" ? "Applies to listening history." : "This page uses instance-wide analytics."}
         </p>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -52,7 +52,7 @@ export default function AnalyticsScopeSelector() {
             <button type="button" className="underline" onClick={() => { analytics.selectDuration(analytics.preferredDuration); setSavedDuration(undefined); }}>Use duration default</button>
           </div>
         )}
-        <p className="text-(--color-fg-secondary)">Applies to the personal overview and hourly duration.</p>
+        <p className="text-(--color-fg-secondary)">Applies to the personal overview, hourly duration and time rankings.</p>
       </div>
       {savedDuration !== undefined && (
         <p role="status">{savedDuration ? "Duration default saved for this browser." : "This browser could not save the duration default."}</p>

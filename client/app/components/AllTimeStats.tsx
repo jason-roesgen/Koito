@@ -32,7 +32,7 @@ export default function AllTimeStats({ period, setPeriod, showStats = true }: {
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span>{current.label}</span>
           <label className="flex items-center gap-2">
-            <span>Overview period</span>
+            <span>Dashboard period</span>
             <select className="rounded-(--border-radius) border border-(--color-border) bg-primary px-2 py-1"
               value={period} onChange={event => setPeriod?.(event.target.value)}>
               {analyticsPeriods.map(value => <option key={value} value={value}>{periodLabels[value]}</option>)}

@@ -1,4 +1,4 @@
-import type { Listen, PaginatedResponse, Stats } from "./api";
+import type { ImageList, Listen, PaginatedResponse, Ranked, Stats } from "./api";
 
 
 export const analyticsSources = ["navidrome", "spotify", "unknown"] as const;
@@ -52,6 +52,26 @@ export function selectedDurationMS(duration: DurationBreakdown, mode: DurationMo
   return duration[`${mode}_ms`];
 }
 
+export type AnalyticsRankingItem = {
+  id: number;
+  name: string;
+  title: string;
+  image: ImageList;
+  artists: { id: number; name: string }[];
+  is_various_artists: boolean;
+  listen_count: number;
+  time_listened: number;
+  duration: DurationBreakdown;
+};
+export type AnalyticsRankPage = PaginatedResponse<Ranked<AnalyticsRankingItem>>;
+export type RankingCardQuery = { data: AnalyticsRankPage | undefined; isPending: boolean; isError: boolean; error: Error | null };
+export type AnalyticsRankings = {
+  sources: AnalyticsSource[];
+  rank_by: "plays" | "time";
+  duration_mode: DurationMode;
+  rankings: Partial<Record<"artists" | "albums" | "tracks", AnalyticsRankPage>>;
+};
+
 export type AnalyticsHourly = {
   sources: AnalyticsSource[];
   timezone: string;
@@ -76,7 +96,7 @@ export type AnalyticsActivity = {
 export type AnalyticsHistory = PaginatedResponse<Listen> & { sources: AnalyticsSource[] };
 
 export async function fetchAnalytics<T extends { sources: AnalyticsSource[] }>(
-  report: "overview" | "activity" | "history" | "hourly", choice: AnalyticsChoice, filters: URLSearchParams, signal: AbortSignal,
+  report: "overview" | "activity" | "history" | "hourly" | "rankings", choice: AnalyticsChoice, filters: URLSearchParams, signal: AbortSignal,
 ): Promise<T> {
   const params = new URLSearchParams(filters);
   params.delete("source");
