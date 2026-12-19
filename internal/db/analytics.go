@@ -88,6 +88,7 @@ type AnalyticsHourly struct {
 }
 
 type AnalyticsStore interface {
+	GetAnalyticsRankings(context.Context, AnalyticsScope, AnalyticsRankingOptions) (AnalyticsRankings, error)
 	GetAnalyticsHourly(context.Context, AnalyticsScope, Timeframe) (AnalyticsHourly, error)
 	GetAnalyticsHistory(context.Context, AnalyticsScope, AnalyticsHistoryOptions) (AnalyticsHistory, error)
 	GetAnalyticsActivity(context.Context, AnalyticsScope, Timeframe) (AnalyticsActivity, error)

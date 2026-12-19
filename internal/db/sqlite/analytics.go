@@ -49,14 +49,7 @@ func (s *Sqlite) GetAnalyticsOverview(ctx context.Context, scope db.AnalyticsSco
 	// Sum measured values in base-1e9 limbs. SQLite can accumulate
 	// billions of events per limb without a floating-point conversion.
 	var measuredLo, measuredMid, measuredHi, estimatedEvents, fallbackEvents, fallbackSeconds int64
-	err = tx.QueryRowContext(ctx, `
-		WITH selected_tracks AS MATERIALIZED (
-			SELECT l.track_id, COUNT(*) AS plays, COUNT(l.measured_ms) AS measured,
-				SUM(l.measured_ms % 1000000000) AS measured_lo,
-				SUM(l.measured_ms / 1000000000 % 1000000000) AS measured_mid,
-				SUM(l.measured_ms / 1000000000 / 1000000000) AS measured_hi
-			FROM listens l WHERE `+filter+` GROUP BY l.track_id
-		)
+	err = tx.QueryRowContext(ctx, scopedTrackDurations(filter)+`
 		SELECT COALESCE(SUM(st.plays),0), COUNT(*), COUNT(DISTINCT t.release_id),
 			(SELECT COUNT(DISTINCT a.artist_id) FROM selected_tracks st JOIN artist_tracks a ON a.track_id=st.track_id),
 			COALESCE(SUM(st.plays * CASE WHEN t.duration>0 THEN t.duration ELSE 0 END),0),
@@ -71,10 +64,7 @@ func (s *Sqlite) GetAnalyticsOverview(ctx context.Context, scope db.AnalyticsSco
 	if err != nil {
 		return result, err
 	}
-	base := big.NewInt(1000000000)
-	measured := big.NewInt(measuredHi)
-	measured.Mul(measured, base).Add(measured, big.NewInt(measuredMid))
-	measured.Mul(measured, base).Add(measured, big.NewInt(measuredLo))
+	measured := exactMeasuredMS(measuredLo, measuredMid, measuredHi)
 	result.Duration = db.NewDurationBreakdown(result.Plays, result.MeasuredEvents, estimatedEvents, fallbackEvents, result.EstimatedSeconds, fallbackSeconds, measured)
 	if result.Plays > 0 {
 		result.ActiveDays, result.LongestStreak, err = analyticsActiveDays(ctx, tx, filter, args, tf.Timezone)
@@ -153,4 +143,23 @@ func (s *Sqlite) GetAnalyticsPreferenceKey(ctx context.Context, owner int32) (st
 	}
 	sum := sha256.Sum256([]byte(fmt.Sprintf("koito:analytics-preferences:v1:%s:%d:%s", instance, owner, username)))
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// Accumulate exact playback per track before applying catalog attribution rules.
+func scopedTrackDurations(filter string) string {
+	return `WITH selected_tracks AS MATERIALIZED (
+			SELECT l.track_id, COUNT(*) AS plays, COUNT(l.measured_ms) AS measured,
+				SUM(l.measured_ms % 1000000000) AS measured_lo,
+				SUM(l.measured_ms / 1000000000 % 1000000000) AS measured_mid,
+				SUM(l.measured_ms / 1000000000 / 1000000000) AS measured_hi
+			FROM listens l WHERE ` + filter + ` GROUP BY l.track_id
+		)`
+}
+
+func exactMeasuredMS(measuredLo, measuredMid, measuredHi int64) *big.Int {
+	base := big.NewInt(1000000000)
+	measured := big.NewInt(measuredHi)
+	measured.Mul(measured, base).Add(measured, big.NewInt(measuredMid))
+	measured.Mul(measured, base).Add(measured, big.NewInt(measuredLo))
+	return measured
 }

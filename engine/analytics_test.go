@@ -158,4 +158,27 @@ func TestAnalyticsOverviewRequiresAnOwnerSession(t *testing.T) {
 		require.Equal(t, fixture.want, hourly.Hours[0].Duration.SelectedMS)
 	}
 
+	const rankingsPath = "/apis/web/v1/analytics/rankings"
+	request("", rankingsPath+"?source=spotify", http.StatusUnauthorized)
+	request(session1, rankingsPath+"?owner_id=2", http.StatusBadRequest)
+	request(session1, rankingsPath+"?rank_by=measured", http.StatusBadRequest)
+	request(session1, rankingsPath+"?kind=genre", http.StatusBadRequest)
+	for _, fixture := range []struct {
+		session string
+		want    int64
+	}{{session1, 1}, {session2, 0}} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, host()+rankingsPath+"?source=spotify&duration_mode=measured&rank_by=time&kind=tracks", nil)
+		require.NoError(t, err)
+		req.AddCookie(&http.Cookie{Name: "koito_session", Value: fixture.session})
+		res, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		require.Equal(t, http.StatusOK, res.StatusCode)
+		require.Equal(t, "private, no-store", res.Header.Get("Cache-Control"))
+		var rankings db.AnalyticsRankings
+		require.NoError(t, json.NewDecoder(res.Body).Decode(&rankings))
+		require.Equal(t, fixture.want, rankings.Rankings["tracks"].TotalCount)
+		require.Equal(t, db.DurationMeasured, rankings.Duration)
+	}
+
 }

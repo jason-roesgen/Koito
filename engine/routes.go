@@ -144,6 +144,7 @@ func bindRoutes(
 			r.Get("/analytics/history", handlers.AnalyticsHistoryHandler(db))
 			r.Get("/analytics/activity", handlers.AnalyticsActivityHandler(db))
 			r.Get("/analytics/hourly", handlers.AnalyticsHourlyHandler(db))
+			r.Get("/analytics/rankings", handlers.AnalyticsRankingsHandler(db))
 			r.Get("/analytics/preference-key", handlers.AnalyticsPreferenceKeyHandler(db))
 			r.Get("/wrapped/soundtrack", handlers.WrappedSoundtrackStatus())
 			r.Get("/wrapped/soundtrack/{id}", handlers.WrappedSoundtrack(db))

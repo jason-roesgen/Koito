@@ -16,6 +16,7 @@ import (
 
 type analyticsReportOptions struct {
 	history  db.AnalyticsHistoryOptions
+	rankings db.AnalyticsRankingOptions
 	duration db.DurationMode
 }
 
@@ -38,6 +39,13 @@ func AnalyticsHourlyHandler(store db.AnalyticsStore) http.HandlerFunc {
 		}
 		return result, nil
 	}, "hourly")
+}
+
+func AnalyticsRankingsHandler(store db.AnalyticsStore) http.HandlerFunc {
+	return analyticsHandler(func(ctx context.Context, scope db.AnalyticsScope, tf db.Timeframe, opts analyticsReportOptions) (db.AnalyticsRankings, error) {
+		opts.rankings.Timeframe, opts.rankings.Duration = tf, opts.duration
+		return store.GetAnalyticsRankings(ctx, scope, opts.rankings)
+	}, "rankings")
 }
 
 func AnalyticsActivityHandler(store db.AnalyticsStore) http.HandlerFunc {
@@ -76,9 +84,12 @@ func analyticsHandler[T any](load func(context.Context, db.AnalyticsScope, db.Ti
 		if report == "history" {
 			opts.history, valid = analyticsHistoryOptions(q)
 		}
-		if (report == "overview" || report == "hourly") && q.Has("duration_mode") {
+		if report == "rankings" {
+			opts.rankings, valid = analyticsRankingOptions(q)
+		}
+		if (report == "overview" || report == "hourly" || report == "rankings") && q.Has("duration_mode") {
 			opts.duration = db.DurationMode(q.Get("duration_mode"))
-			valid = len(q["duration_mode"]) == 1 && opts.duration.Valid()
+			valid = valid && len(q["duration_mode"]) == 1 && opts.duration.Valid()
 			q.Del("duration_mode")
 		}
 		tf, ok := analyticsTimeframe(q, parseTZ(r))
@@ -101,6 +112,45 @@ func analyticsHandler[T any](load func(context.Context, db.AnalyticsScope, db.Ti
 		}
 		utils.WriteJSON(w, http.StatusOK, result)
 	}
+}
+
+func analyticsRankingOptions(q url.Values) (db.AnalyticsRankingOptions, bool) {
+	opts := db.AnalyticsRankingOptions{RankBy: "plays", Page: 1, Limit: 10}
+	for _, key := range []string{"kind", "rank_by", "page", "limit"} {
+		if !q.Has(key) {
+			continue
+		}
+		value := q.Get(key)
+		if len(q[key]) != 1 {
+			return opts, false
+		}
+		switch key {
+		case "kind":
+			switch value {
+			case "tracks", "albums", "artists":
+				opts.Kind = value
+			default:
+				return opts, false
+			}
+		case "rank_by":
+			if value != "plays" && value != "time" {
+				return opts, false
+			}
+			opts.RankBy = value
+		case "page", "limit":
+			number, err := strconv.ParseInt(value, 10, 32)
+			if err != nil || number < 1 {
+				return opts, false
+			}
+			if key == "page" {
+				opts.Page = int(number)
+			} else {
+				opts.Limit = int(number)
+			}
+		}
+		q.Del(key)
+	}
+	return opts, opts.Limit <= 100
 }
 
 // Remove history-only controls before checking the shared timeframe.

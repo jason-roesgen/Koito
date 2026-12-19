@@ -263,4 +263,39 @@ func BenchmarkAnalyticsOverview(b *testing.B) {
 		}
 	})
 
+	rankOptions := db.AnalyticsRankingOptions{Timeframe: tf, RankBy: "plays", Duration: db.DurationEstimated, Page: 1, Limit: 10}
+	for _, kind := range []string{"tracks", "albums", "artists", ""} {
+		for _, metric := range []string{"plays", "time"} {
+			opts := rankOptions
+			opts.Kind, opts.RankBy = kind, metric
+			if metric == "time" {
+				opts.Duration = db.DurationHybrid
+			}
+			b.Run("rankings/"+kind+"/"+metric, func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					_, err := s.GetAnalyticsRankings(b.Context(), combined, opts)
+					require.NoError(b, err)
+				}
+			})
+		}
+	}
+	b.Run("rankings/combined-dashboard", func(b *testing.B) {
+		historyOpts := db.AnalyticsHistoryOptions{GetItemsOpts: db.GetItemsOpts{Timeframe: tf, Page: 1, Limit: 28}}
+		b.ReportAllocs()
+		for b.Loop() {
+			ctx := b.Context()
+			_, err := s.GetAnalyticsOverview(ctx, combined, tf)
+			require.NoError(b, err)
+			_, err = s.GetAnalyticsActivity(ctx, combined, tf)
+			require.NoError(b, err)
+			_, err = s.GetAnalyticsHistory(ctx, combined, historyOpts)
+			require.NoError(b, err)
+			_, err = s.GetAnalyticsHourly(ctx, combined, tf)
+			require.NoError(b, err)
+			_, err = s.GetAnalyticsRankings(ctx, combined, rankOptions)
+			require.NoError(b, err)
+		}
+	})
+
 }
