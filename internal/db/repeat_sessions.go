@@ -23,6 +23,7 @@ type RepeatSession struct {
 }
 
 type RepeatSessionOpts struct {
+	Scope              *AnalyticsScope
 	Query, Sort, Order string
 	From, To           *int64 // Session start in [From, To), Unix seconds.
 	Page               int

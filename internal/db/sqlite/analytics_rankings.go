@@ -67,6 +67,7 @@ func (s *Sqlite) GetAnalyticsRankings(ctx context.Context, scope db.AnalyticsSco
 		return result, errors.New("invalid analytics ranking metric")
 	}
 	from, to := db.TimeframeToTimeRange(opts.Timeframe)
+	result.From, result.To = from.Unix(), to.Unix()
 	filter, args, err := analyticsEventFilter(scope, from.Unix(), to.Unix())
 	if err != nil {
 		return result, err

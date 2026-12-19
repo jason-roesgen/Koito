@@ -207,6 +207,59 @@ func BenchmarkAnalyticsOverview(b *testing.B) {
 		})
 	}
 
+	{
+		planScope, args, err := analyticsEventFilter(combined, 0, time.Now().Unix())
+		require.NoError(b, err)
+		for _, probe := range []struct{ name, sql string }{
+			{"trend rows", "SELECT l.listened_at,t.duration,l.measured_ms FROM listens l JOIN tracks t ON t.id=l.track_id WHERE " + planScope},
+			{"trend firsts", "SELECT l.track_id,MIN(l.listened_at),MAX(l.listened_at) FROM listens l WHERE " + planScope + " GROUP BY l.track_id"},
+			{"repeat", "SELECT l.event_id,l.user_id,l.track_id,l.listened_at,t.duration FROM listens l JOIN tracks t ON t.id=l.track_id WHERE " + planScope + " ORDER BY l.listened_at,l.event_id"},
+			{"daily loops", "SELECT l.track_id,l.user_id,l.listened_at FROM listens l WHERE " + planScope + " ORDER BY l.track_id"},
+		} {
+			plan, err := raw.Query("EXPLAIN QUERY PLAN "+probe.sql, args...)
+			require.NoError(b, err)
+			for plan.Next() {
+				var id, parent, unused int
+				var detail string
+				require.NoError(b, plan.Scan(&id, &parent, &unused, &detail))
+				b.Log(probe.name, detail)
+			}
+			require.NoError(b, plan.Err())
+			require.NoError(b, plan.Close())
+		}
+
+		month := db.Timeframe{Year: 2021, Month: 1, Timezone: time.UTC}
+		for _, query := range []string{"trends", "rewind", "repeat", "daily-loops", "rankings-page"} {
+			b.Run("historical/"+query, func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					switch query {
+					case "trends", "rewind":
+						_, err := s.GetAnalyticsTrends(b.Context(), combined, month, "day")
+						require.NoError(b, err)
+						if query == "rewind" {
+							_, err := s.GetAnalyticsRankings(b.Context(), combined, db.AnalyticsRankingOptions{
+								Timeframe: month, RankBy: "time", Duration: db.DurationHybrid, Limit: 5, Page: 1,
+							})
+							require.NoError(b, err)
+						}
+					case "repeat":
+						_, err := s.GetRepeatSessions(b.Context(), db.RepeatSessionOpts{Scope: &combined})
+						require.NoError(b, err)
+					case "daily-loops":
+						_, err := s.GetDailyLoops(b.Context(), db.DailyLoopOpts{Scope: &combined, Timezone: time.UTC})
+						require.NoError(b, err)
+					case "rankings-page":
+						_, err := s.GetAnalyticsRankings(b.Context(), combined, db.AnalyticsRankingOptions{
+							Timeframe: tf, Kind: "tracks", RankBy: "time", Duration: db.DurationHybrid, Limit: 20, Page: 10,
+						})
+						require.NoError(b, err)
+					}
+				}
+			})
+		}
+	}
+
 	for _, kind := range []string{"track", "album", "artist"} {
 		entity, err := combined.WithEntity(db.AnalyticsEntity{Kind: kind, ID: 1})
 		require.NoError(b, err)

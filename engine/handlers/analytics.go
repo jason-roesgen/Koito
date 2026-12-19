@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"time"
 
@@ -18,6 +19,20 @@ type analyticsReportOptions struct {
 	history  db.AnalyticsHistoryOptions
 	rankings db.AnalyticsRankingOptions
 	duration db.DurationMode
+	step     string
+}
+
+func AnalyticsTrendsHandler(store db.AnalyticsStore) http.HandlerFunc {
+	return analyticsHandler(func(ctx context.Context, scope db.AnalyticsScope, tf db.Timeframe, opts analyticsReportOptions) (db.AnalyticsTrends, error) {
+		result, err := store.GetAnalyticsTrends(ctx, scope, tf, opts.step)
+		if err == nil {
+			result.Duration.Select(opts.duration)
+			for i := range result.Buckets {
+				result.Buckets[i].Duration.Select(opts.duration)
+			}
+		}
+		return result, err
+	}, "trends")
 }
 
 func AnalyticsEntityHandler(store db.AnalyticsStore) http.HandlerFunc {
@@ -100,7 +115,21 @@ func analyticsHandler[T any](load func(context.Context, db.AnalyticsScope, db.Ti
 			scope, err = analyticsEntityScope(scope, q, report == "entity")
 			valid = valid && err == nil
 		}
-		if (report == "overview" || report == "hourly" || report == "rankings" || report == "entity") && q.Has("duration_mode") {
+		ytd := false
+		if report == "trends" {
+			opts.step = "month"
+			if q.Has("step") {
+				opts.step = q.Get("step")
+				valid = valid && len(q["step"]) == 1 && (opts.step == "day" || opts.step == "week" || opts.step == "month" || opts.step == "year")
+				q.Del("step")
+			}
+			ytd = q.Get("period") == "ytd"
+			if ytd {
+				valid = valid && len(q["period"]) == 1 && !q.Has("year") && !q.Has("month") && !q.Has("week") && !q.Has("from") && !q.Has("to")
+				q.Del("period")
+			}
+		}
+		if (report == "trends" || report == "overview" || report == "hourly" || report == "rankings" || report == "entity") && q.Has("duration_mode") {
 			opts.duration = db.DurationMode(q.Get("duration_mode"))
 			valid = valid && len(q["duration_mode"]) == 1 && opts.duration.Valid()
 			q.Del("duration_mode")
@@ -109,6 +138,11 @@ func analyticsHandler[T any](load func(context.Context, db.AnalyticsScope, db.Ti
 		if !valid || !ok {
 			utils.WriteError(w, "invalid analytics filters", http.StatusBadRequest)
 			return
+		}
+		if ytd {
+			now := time.Now().In(tf.Timezone)
+			tf.From = analyticsCivilStart(time.Date(now.Year(), 1, 1, 0, 0, 0, 0, time.UTC), tf.Timezone)
+			tf.To, tf.ExplicitRange = now, true
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
@@ -272,5 +306,28 @@ func analyticsTimeframe(q url.Values, loc *time.Location) (db.Timeframe, bool) {
 		}
 		tf.From, tf.To, tf.ExplicitRange = time.Unix(from, 0), time.Unix(to, 0), true
 	}
+	if calendar {
+		civil := tf
+		civil.Timezone = time.UTC
+		first, last := db.TimeframeToTimeRange(civil)
+		tf.From = analyticsCivilStart(first, loc)
+		tf.To = analyticsCivilStart(last.Add(time.Second), loc).Add(-time.Second)
+		tf.ExplicitRange = true
+	}
 	return tf, true
+}
+
+// Map a UTC civil-date label to the earliest instant on or after that
+// local date. In some zones a DST transition skips local midnight.
+func analyticsCivilStart(day time.Time, loc *time.Location) time.Time {
+	year, month, date := day.Date()
+	nominal := time.Date(year, month, date, 0, 0, 0, 0, time.UTC)
+	const radius = 2 * 86400
+	low := nominal.Unix() - radius
+	offset := sort.Search(2*radius, func(i int) bool {
+		local := time.Unix(low+int64(i), 0).In(loc)
+		y, m, d := local.Date()
+		return !time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Before(nominal)
+	})
+	return time.Unix(low+int64(offset), 0).In(loc)
 }

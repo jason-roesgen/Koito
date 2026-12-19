@@ -131,11 +131,15 @@ func scanRepeatRuns(ctx context.Context, tx *sql.Tx, opts db.RepeatSessionOpts, 
 
 func scanRepeatRunsBetween(ctx context.Context, tx *sql.Tx, opts db.RepeatSessionOpts, matches map[int32]bool, start, end int64, observe func(repeatRun)) ([]repeatRun, db.RepeatSessionOverview, error) {
 	var overview db.RepeatSessionOverview
+	filter, args, err := evolutionEventFilter(opts.Scope, start, end)
+	if err != nil {
+		return nil, overview, err
+	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT l.rowid, l.user_id, l.track_id, l.listened_at, t.duration
 		FROM listens l JOIN tracks t ON t.id = l.track_id
-		WHERE l.listened_at >= ? AND l.listened_at < ?
-		ORDER BY l.listened_at, l.rowid`, start, end)
+		WHERE `+filter+`
+		ORDER BY l.listened_at, l.rowid`, args...)
 	if err != nil {
 		return nil, overview, err
 	}
@@ -191,6 +195,13 @@ func scanRepeatRunsBetween(ctx context.Context, tx *sql.Tx, opts db.RepeatSessio
 		overview.LongestSession = &session
 	}
 	return runs, overview, nil
+}
+
+func evolutionEventFilter(scope *db.AnalyticsScope, start, end int64) (string, []any, error) {
+	if scope != nil {
+		return analyticsEventFilter(*scope, start, end-1)
+	}
+	return "l.listened_at >= ? AND l.listened_at < ?", []any{start, end}, nil
 }
 
 func matchListeningTracks(ctx context.Context, tx *sql.Tx, query string) (map[int32]bool, error) {

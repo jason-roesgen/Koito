@@ -104,7 +104,7 @@ func loadWrappedEvolution(ctx context.Context, tx *sql.Tx, report *db.WrappedYea
 		if best == nil || loop.plays > best.Plays || (loop.plays == best.Plays && loop.date < best.Date) {
 			detail.BiggestDay = &db.WrappedSongDay{Plays: loop.plays, Date: loop.date}
 		}
-	})
+	}, nil)
 	if err != nil {
 		return nil, err
 	}

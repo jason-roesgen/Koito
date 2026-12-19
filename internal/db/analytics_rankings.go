@@ -23,6 +23,8 @@ type AnalyticsRankingItem struct {
 }
 
 type AnalyticsRankings struct {
+	From     int64                                                          `json:"from"`
+	To       int64                                                          `json:"to"`
 	Sources  []string                                                       `json:"sources"`
 	RankBy   string                                                         `json:"rank_by"`
 	Duration DurationMode                                                   `json:"duration_mode"`

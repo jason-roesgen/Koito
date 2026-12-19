@@ -116,7 +116,34 @@ type AnalyticsHourly struct {
 	Hours    [24]AnalyticsHour `json:"hours"`
 }
 
+type AnalyticsTrendBucket struct {
+	Start    string            `json:"start"`
+	Duration DurationBreakdown `json:"duration"`
+}
+
+type AnalyticsTrendEntities struct {
+	Tracks  int64 `json:"tracks"`
+	Albums  int64 `json:"albums"`
+	Artists int64 `json:"artists"`
+}
+
+type AnalyticsTrends struct {
+	Sources       []string               `json:"sources"`
+	Timezone      string                 `json:"timezone"`
+	Step          string                 `json:"step"`
+	From          int64                  `json:"from"`
+	To            int64                  `json:"to"`
+	Duration      DurationBreakdown      `json:"duration"`
+	FromDate      string                 `json:"from_date"`
+	ToDate        string                 `json:"to_date"`
+	CalendarDays  int64                  `json:"calendar_days"`
+	Buckets       []AnalyticsTrendBucket `json:"buckets"`
+	Unique        AnalyticsTrendEntities `json:"unique"`
+	FirstRecorded AnalyticsTrendEntities `json:"first_recorded"`
+}
+
 type AnalyticsStore interface {
+	GetAnalyticsTrends(context.Context, AnalyticsScope, Timeframe, string) (AnalyticsTrends, error)
 	GetAnalyticsEntity(context.Context, AnalyticsScope, Timeframe) (AnalyticsEntityReport, error)
 	GetAnalyticsRankings(context.Context, AnalyticsScope, AnalyticsRankingOptions) (AnalyticsRankings, error)
 	GetAnalyticsHourly(context.Context, AnalyticsScope, Timeframe) (AnalyticsHourly, error)

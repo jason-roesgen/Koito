@@ -48,7 +48,7 @@ func (s *Sqlite) GetDailyLoops(ctx context.Context, opts db.DailyLoopOpts) (*db.
 			return nil, err
 		}
 	}
-	counts, err := scanDailyLoops(ctx, tx, loc)
+	counts, err := scanDailyLoopsBetween(ctx, tx, loc, -1<<63, time.Now().Unix()+1, nil, nil, opts.Scope)
 	if err != nil {
 		return nil, err
 	}
@@ -119,14 +119,14 @@ func compareDailyLoops(a, b dailyLoopCount, sort, order string) int {
 		cmp.Compare(a.trackID, b.trackID), cmp.Compare(a.userID, b.userID))
 }
 
-func scanDailyLoops(ctx context.Context, tx *sql.Tx, loc *time.Location) ([]dailyLoopCount, error) {
-	return scanDailyLoopsBetween(ctx, tx, loc, -1<<63, time.Now().Unix()+1, nil, nil)
-}
-
-func scanDailyLoopsBetween(ctx context.Context, tx *sql.Tx, loc *time.Location, start, end int64, observedTracks map[int32]bool, observe func(dailyLoopCount)) ([]dailyLoopCount, error) {
+func scanDailyLoopsBetween(ctx context.Context, tx *sql.Tx, loc *time.Location, start, end int64, observedTracks map[int32]bool, observe func(dailyLoopCount), scope *db.AnalyticsScope) ([]dailyLoopCount, error) {
+	filter, args, err := evolutionEventFilter(scope, start, end)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT track_id, user_id, listened_at FROM listens
-		WHERE listened_at >= ? AND listened_at < ? ORDER BY track_id`, start, end)
+		SELECT l.track_id, l.user_id, l.listened_at FROM listens l
+		WHERE `+filter+` ORDER BY l.track_id`, args...)
 	if err != nil {
 		return nil, err
 	}

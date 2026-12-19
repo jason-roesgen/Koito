@@ -213,4 +213,17 @@ func TestAnalyticsOverviewRequiresAnOwnerSession(t *testing.T) {
 		require.Equal(t, fixture.duration, report.Duration.SelectedMS)
 	}
 
+	for _, route := range []string{"trends", "repeat-sessions", "daily-loops"} {
+		path := "/apis/web/v1/analytics/" + route
+		request("", path, http.StatusUnauthorized)
+		request(session1, path+"?owner_id=2", http.StatusBadRequest)
+		request(session1, path+"?source=bogus", http.StatusBadRequest)
+		request(session1, path+"?source=spotify", http.StatusOK)
+	}
+	request(session1, "/apis/web/v1/analytics/repeat-sessions?from=2024-02-30", http.StatusBadRequest)
+	request(session1, "/apis/web/v1/analytics/trends?period=ytd&year=2024", http.StatusBadRequest)
+
+	// Midnight did not exist when São Paulo entered DST on this date.
+	request(session1, "/apis/web/v1/analytics/repeat-sessions?from=2018-11-04&to=2018-11-04&tz=America%2FSao_Paulo", http.StatusOK)
+
 }
