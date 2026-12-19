@@ -77,38 +77,47 @@ func (s *Sqlite) GetAnalyticsOverview(ctx context.Context, scope db.AnalyticsSco
 	return result, tx.Commit()
 }
 
-func analyticsActiveDays(ctx context.Context, tx *sql.Tx, filter string, args []any, loc *time.Location) (int, int, error) {
+func analyticsDayCounts(ctx context.Context, tx *sql.Tx, filter string, args []any, loc *time.Location) (map[int64]int64, error) {
 	if loc == nil {
 		loc = time.UTC
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT l.listened_at FROM listens l WHERE "+filter, args...)
 	if err != nil {
-		return 0, 0, err
+		return nil, err
 	}
 	defer rows.Close()
 
 	// Use UTC midnights as identifiers for local civil days. Their spacing
 	// stays constant across DST and fractional timezone offsets.
-	days := make(map[int64]bool)
+	days := make(map[int64]int64)
 	for rows.Next() {
 		var second int64
 		if err := rows.Scan(&second); err != nil {
-			return 0, 0, err
+			return nil, err
 		}
 		y, m, d := time.Unix(second, 0).In(loc).Date()
-		days[time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix()] = true
+		days[time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix()]++
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return days, nil
+}
+
+func analyticsActiveDays(ctx context.Context, tx *sql.Tx, filter string, args []any, loc *time.Location) (int, int, error) {
+	days, err := analyticsDayCounts(ctx, tx, filter, args, loc)
+	if err != nil {
 		return 0, 0, err
 	}
+
 	longest := 0
 	const day = 86400
 	for start := range days {
-		if days[start-day] {
+		if days[start-day] != 0 {
 			continue
 		}
 		streak := 1
-		for at := start + day; days[at]; at += day {
+		for at := start + day; days[at] != 0; at += day {
 			streak++
 		}
 		longest = max(longest, streak)

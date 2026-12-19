@@ -157,6 +157,8 @@ func (s *Sqlite) DeleteListenByID(ctx context.Context, owner int32, eventID int6
 // both the count query and the artistsForTrack call would deadlock if
 // executed while the outer *sql.Rows is still holding the only connection.
 type listenRow struct {
+	source     string
+	nanos      int64
 	eventID    int64
 	listenedAt int64
 	trackID    int32
@@ -258,16 +260,33 @@ func (s *Sqlite) GetListensPaginated(ctx context.Context, opts db.GetItemsOpts) 
 		return nil, err
 	}
 
+	listens, err := s.hydrateListenRows(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+
+	return &db.PaginatedResponse[*models.Listen]{
+		Items:        listens,
+		TotalCount:   count,
+		ItemsPerPage: int32(opts.Limit),
+		HasNextPage:  int64(offset+len(listens)) < count,
+		CurrentPage:  int32(opts.Page),
+	}, nil
+}
+
+func (s *Sqlite) hydrateListenRows(ctx context.Context, raw []listenRow) ([]*models.Listen, error) {
 	listens := make([]*models.Listen, 0, len(raw))
 	for _, r := range raw {
 		l := &models.Listen{
 			EventID: r.eventID,
-			Time:    time.Unix(r.listenedAt, 0).UTC(),
+			Source:  r.source,
+			Time:    time.Unix(r.listenedAt, r.nanos).UTC(),
 			Track: models.SimpleTrack{
 				ID:    r.trackID,
 				Title: r.title,
 			},
 		}
+		var err error
 		l.Track.Artists, err = s.artistsForTrack(ctx, r.trackID)
 		if err != nil {
 			return nil, err
@@ -280,13 +299,7 @@ func (s *Sqlite) GetListensPaginated(ctx context.Context, opts db.GetItemsOpts) 
 		listens = append(listens, l)
 	}
 
-	return &db.PaginatedResponse[*models.Listen]{
-		Items:        listens,
-		TotalCount:   count,
-		ItemsPerPage: int32(opts.Limit),
-		HasNextPage:  int64(offset+len(listens)) < count,
-		CurrentPage:  int32(opts.Page),
-	}, nil
+	return listens, nil
 }
 
 func (s *Sqlite) imageForTrack(ctx context.Context, trackId int32) (*uuid.UUID, error) {

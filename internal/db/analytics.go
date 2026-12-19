@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"slices"
+
+	"github.com/gabehf/koito/internal/models"
 )
 
 var ErrAnalyticsScope = errors.New("invalid analytics scope")
@@ -49,7 +51,32 @@ type AnalyticsOverview struct {
 	Sources          []string `json:"sources"`
 }
 
+type AnalyticsHistoryOptions struct {
+	GetItemsOpts
+	OldestFirst bool
+}
+
+type AnalyticsHistory struct {
+	*PaginatedResponse[*models.Listen]
+	Sources []string `json:"sources"`
+}
+
+type AnalyticsDay struct {
+	Date    string `json:"date"`
+	Listens int64  `json:"listens"`
+}
+
+type AnalyticsActivity struct {
+	Activity []AnalyticsDay `json:"activity"`
+	Sources  []string       `json:"sources"`
+	EndDate  string         `json:"end_date"`
+	Total    int64          `json:"total"`
+	Streak   int            `json:"streak"`
+}
+
 type AnalyticsStore interface {
+	GetAnalyticsHistory(context.Context, AnalyticsScope, AnalyticsHistoryOptions) (AnalyticsHistory, error)
+	GetAnalyticsActivity(context.Context, AnalyticsScope, Timeframe) (AnalyticsActivity, error)
 	GetAnalyticsPreferenceKey(context.Context, int32) (string, error)
 	GetAnalyticsOverview(context.Context, AnalyticsScope, Timeframe) (AnalyticsOverview, error)
 }

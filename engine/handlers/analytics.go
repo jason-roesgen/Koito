@@ -15,6 +15,25 @@ import (
 )
 
 func AnalyticsOverviewHandler(store db.AnalyticsStore) http.HandlerFunc {
+	return analyticsHandler(func(ctx context.Context, scope db.AnalyticsScope, tf db.Timeframe, _ db.AnalyticsHistoryOptions) (db.AnalyticsOverview, error) {
+		return store.GetAnalyticsOverview(ctx, scope, tf)
+	}, false)
+}
+
+func AnalyticsActivityHandler(store db.AnalyticsStore) http.HandlerFunc {
+	return analyticsHandler(func(ctx context.Context, scope db.AnalyticsScope, tf db.Timeframe, _ db.AnalyticsHistoryOptions) (db.AnalyticsActivity, error) {
+		return store.GetAnalyticsActivity(ctx, scope, tf)
+	}, false)
+}
+
+func AnalyticsHistoryHandler(store db.AnalyticsStore) http.HandlerFunc {
+	return analyticsHandler(func(ctx context.Context, scope db.AnalyticsScope, tf db.Timeframe, opts db.AnalyticsHistoryOptions) (db.AnalyticsHistory, error) {
+		opts.Timeframe = tf
+		return store.GetAnalyticsHistory(ctx, scope, opts)
+	}, true)
+}
+
+func analyticsHandler[T any](load func(context.Context, db.AnalyticsScope, db.Timeframe, db.AnalyticsHistoryOptions) (T, error), history bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		user := middleware.GetUserFromContext(r.Context())
@@ -32,26 +51,55 @@ func AnalyticsOverviewHandler(store db.AnalyticsStore) http.HandlerFunc {
 			utils.WriteError(w, "invalid analytics source", http.StatusBadRequest)
 			return
 		}
+		var opts db.AnalyticsHistoryOptions
+		valid := true
+		if history {
+			opts, valid = analyticsHistoryOptions(q)
+		}
 		tf, ok := analyticsTimeframe(q, parseTZ(r))
-		if !ok {
+		if !valid || !ok {
 			utils.WriteError(w, "invalid analytics filters", http.StatusBadRequest)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
-		overview, err := store.GetAnalyticsOverview(ctx, scope, tf)
+		result, err := load(ctx, scope, tf, opts)
 		if err != nil {
 			switch {
 			case errors.Is(ctx.Err(), context.DeadlineExceeded):
 				utils.WriteError(w, "analytics timed out", http.StatusServiceUnavailable)
 			case ctx.Err() == nil:
-				logger.FromContext(ctx).Err(err).Msg("could not load analytics overview")
-				utils.WriteError(w, "could not load analytics overview", http.StatusInternalServerError)
+				logger.FromContext(ctx).Err(err).Msg("could not load analytics")
+				utils.WriteError(w, "could not load analytics", http.StatusInternalServerError)
 			}
 			return
 		}
-		utils.WriteJSON(w, http.StatusOK, overview)
+		utils.WriteJSON(w, http.StatusOK, result)
 	}
+}
+
+// Remove history-only controls before checking the shared timeframe.
+func analyticsHistoryOptions(q url.Values) (db.AnalyticsHistoryOptions, bool) {
+	opts := db.AnalyticsHistoryOptions{GetItemsOpts: db.GetItemsOpts{Page: 1, Limit: 100}}
+	for key, target := range map[string]*int{"page": &opts.Page, "limit": &opts.Limit, "artist_id": &opts.ArtistID, "album_id": &opts.AlbumID, "track_id": &opts.TrackID} {
+		if !q.Has(key) {
+			continue
+		}
+		value, err := strconv.ParseInt(q.Get(key), 10, 32)
+		if len(q[key]) != 1 || err != nil || value < 1 {
+			return opts, false
+		}
+		*target = int(value)
+		q.Del(key)
+	}
+	if q.Has("order") {
+		if len(q["order"]) != 1 || (q.Get("order") != "asc" && q.Get("order") != "desc") {
+			return opts, false
+		}
+		opts.OldestFirst = q.Get("order") == "asc"
+		q.Del("order")
+	}
+	return opts, opts.Limit <= 500
 }
 
 func AnalyticsPreferenceKeyHandler(store db.AnalyticsStore) http.HandlerFunc {
@@ -78,7 +126,7 @@ func analyticsTimeframe(q url.Values, loc *time.Location) (db.Timeframe, bool) {
 		switch key {
 		case "source":
 			continue
-		case "period", "from", "to", "tz":
+		case "period", "from", "to", "tz", "year", "month", "week":
 			if len(values) != 1 {
 				return tf, false
 			}
@@ -93,6 +141,20 @@ func analyticsTimeframe(q url.Values, loc *time.Location) (db.Timeframe, bool) {
 		default:
 			return tf, false
 		}
+	}
+	for key, field := range map[string]*int{"year": &tf.Year, "month": &tf.Month, "week": &tf.Week} {
+		if q.Has(key) {
+			value, err := strconv.Atoi(q.Get(key))
+			if err != nil || value < 1 {
+				return tf, false
+			}
+			*field = value
+		}
+	}
+	calendar := tf.Year != 0 || tf.Week != 0 || tf.Month != 0
+	if calendar && (tf.Year == 0 || tf.Year > 9998 || tf.Week > 53 || tf.Month > 12 ||
+		(tf.Week != 0 && tf.Month != 0) || q.Has("period") || q.Has("from") || q.Has("to")) {
+		return tf, false
 	}
 	if q.Has("from") || q.Has("to") {
 		from, errFrom := strconv.ParseInt(q.Get("from"), 10, 64)

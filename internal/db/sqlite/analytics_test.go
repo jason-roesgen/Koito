@@ -173,4 +173,24 @@ func BenchmarkAnalyticsOverview(b *testing.B) {
 			}
 		})
 	}
+	scope, err := db.NewAnalyticsScope(1, []string{db.SourceSpotify})
+	require.NoError(b, err)
+	for _, page := range []int{1, 1000} {
+		b.Run(fmt.Sprintf("history/page=%d", page), func(b *testing.B) {
+			opts := db.AnalyticsHistoryOptions{GetItemsOpts: db.GetItemsOpts{Timeframe: tf, Page: page, Limit: 30}}
+			b.ReportAllocs()
+			for b.Loop() {
+				_, err := s.GetAnalyticsHistory(b.Context(), scope, opts)
+				require.NoError(b, err)
+			}
+		})
+	}
+	b.Run("activity", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_, err := s.GetAnalyticsActivity(b.Context(), scope, tf)
+			require.NoError(b, err)
+		}
+	})
+
 }

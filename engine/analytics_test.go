@@ -92,4 +92,27 @@ func TestAnalyticsOverviewRequiresAnOwnerSession(t *testing.T) {
 	require.Equal(t, []string{"navidrome", "spotify"}, got.Sources)
 	require.Zero(t, request(session2, endpoint+"?source=spotify", http.StatusOK).Plays)
 	require.EqualValues(t, 1, request(session2, endpoint, http.StatusOK).Plays)
+	for _, route := range []string{"history", "activity"} {
+		url := "/apis/web/v1/analytics/" + route
+		request("", url+"?source=spotify", http.StatusUnauthorized)
+		request(session1, url+"?source=spotify&owner_id=2", http.StatusBadRequest)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, host()+url+"?source=spotify&from=1000&to=1000", nil)
+		require.NoError(t, err)
+		req.AddCookie(&http.Cookie{Name: "koito_session", Value: session2})
+		res, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		require.Equal(t, http.StatusOK, res.StatusCode)
+		require.Equal(t, "private, no-store", res.Header.Get("Cache-Control"))
+		var got struct {
+			Total        int64    `json:"total"`
+			HistoryTotal int64    `json:"total_record_count"`
+			Sources      []string `json:"sources"`
+		}
+		require.NoError(t, json.NewDecoder(res.Body).Decode(&got))
+		require.Zero(t, got.Total)
+		require.Zero(t, got.HistoryTotal)
+		require.Equal(t, []string{"spotify"}, got.Sources)
+	}
+
 }
