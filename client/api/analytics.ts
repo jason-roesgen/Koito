@@ -48,6 +48,16 @@ export type DurationBreakdown = {
   selected_ms: string | null;
 };
 
+export function selectedDurationMS(duration: DurationBreakdown, mode: DurationMode): string | null {
+  return duration[`${mode}_ms`];
+}
+
+export type AnalyticsHourly = {
+  sources: AnalyticsSource[];
+  timezone: string;
+  hours: { hour: number; plays: number; duration: DurationBreakdown }[];
+};
+
 export type AnalyticsOverview = Stats & {
   duration: DurationBreakdown;
   sources: AnalyticsSource[];
@@ -66,7 +76,7 @@ export type AnalyticsActivity = {
 export type AnalyticsHistory = PaginatedResponse<Listen> & { sources: AnalyticsSource[] };
 
 export async function fetchAnalytics<T extends { sources: AnalyticsSource[] }>(
-  report: "overview" | "activity" | "history", choice: AnalyticsChoice, filters: URLSearchParams, signal: AbortSignal,
+  report: "overview" | "activity" | "history" | "hourly", choice: AnalyticsChoice, filters: URLSearchParams, signal: AbortSignal,
 ): Promise<T> {
   const params = new URLSearchParams(filters);
   params.delete("source");

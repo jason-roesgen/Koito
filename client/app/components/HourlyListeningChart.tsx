@@ -3,7 +3,7 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 export const hourLabel = (hour: number) => `${String(hour).padStart(2, "0")}:00`;
 
 export default function HourlyListeningChart({ hours, unit }: {
-  hours: { hour: number; value: number }[];
+  hours: { hour: number; value: number | null }[];
   unit: "minutes" | "plays";
 }) {
   return (

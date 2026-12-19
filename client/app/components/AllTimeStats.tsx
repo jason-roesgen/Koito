@@ -1,6 +1,7 @@
+import { formatListeningDuration } from "~/utils/formatListeningDuration";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch, type Stats } from "api/api";
-import { analyticsPeriods, durationLabels, getAnalyticsOverview, type DurationBreakdown, type AnalyticsOverview } from "api/analytics";
+import { analyticsPeriods, durationLabels, selectedDurationMS, getAnalyticsOverview, type DurationMode, type DurationBreakdown, type AnalyticsOverview } from "api/analytics";
 import { useAppContext } from "~/providers/AppProvider";
 import CardHeader from "./primitives/CardHeader";
 
@@ -15,8 +16,8 @@ export default function AllTimeStats({ period, setPeriod, showStats = true }: {
   const personal = period !== undefined && current.id !== "legacy";
   const { isPending, isError, data, error } = useQuery<Stats | AnalyticsOverview>({
     // Keep private data out of other scopes' and accounts' query entries.
-    queryKey: personal ? ["analytics", "overview", analytics.key, current.id, period, analytics.duration] : ["stats", "all_time"],
-    queryFn: ({ signal }) => personal ? getAnalyticsOverview(current, period, analytics.duration, signal) : getStats("all_time"),
+    queryKey: personal ? ["analytics", "overview", analytics.key, current.id, period] : ["stats", "all_time"],
+    queryFn: ({ signal }) => personal ? getAnalyticsOverview(current, period, "estimated", signal) : getStats("all_time"),
     enabled: analytics.ready && showStats,
   });
 
@@ -56,7 +57,7 @@ export default function AllTimeStats({ period, setPeriod, showStats = true }: {
         <div>
           <div className="mt-6">
             {"duration" in data && personal
-              ? <OverviewDuration duration={data.duration} />
+              ? <OverviewDuration duration={data.duration} mode={analytics.duration} />
               : <><span className={numberClasses} title={Math.floor(data.minutes_listened / 60) + " hours"}>{data.minutes_listened}</span> Minutes</>}
           </div>
           <div>
@@ -105,21 +106,12 @@ export default function AllTimeStats({ period, setPeriod, showStats = true }: {
   );
 }
 
-function displayDuration(value: string | null): string {
-  if (value === null) return "Unavailable";
-  const ms = BigInt(value);
-  const minutes = ms / 60_000n;
-  const seconds = Number(ms % 60_000n) / 1000;
-  if (minutes === 0n) return `${seconds.toLocaleString(undefined, { maximumFractionDigits: 3 })} s`;
-  return `${minutes.toLocaleString()} min ${seconds.toLocaleString(undefined, { maximumFractionDigits: 3 })} s`;
-}
-
-function OverviewDuration({ duration }: { duration: DurationBreakdown }) {
-  const { mode, measured_coverage_percent: percent, events, measured_events: measured, fallback_events: fallback, estimated_events: estimated } = duration;
+function OverviewDuration({ duration, mode }: { duration: DurationBreakdown; mode: DurationMode }) {
+  const { measured_coverage_percent: percent, events, measured_events: measured, fallback_events: fallback, estimated_events: estimated } = duration;
   return (
     <div className="mb-3 max-w-xs">
       <div>{durationLabels[mode]} listening time</div>
-      <strong className="header-font text-xl">{displayDuration(duration.selected_ms)}</strong>
+      <strong className="header-font text-xl">{formatListeningDuration(selectedDurationMS(duration, mode))}</strong>
       {percent !== null && (
         <p className="text-sm text-(--color-fg-secondary)">
           {measured.toLocaleString()} of {events.toLocaleString()} plays measured ({percent.toLocaleString(undefined, { maximumFractionDigits: 1 })}%).
@@ -129,7 +121,7 @@ function OverviewDuration({ duration }: { duration: DurationBreakdown }) {
       {mode === "estimated" && estimated < events && <p className="text-sm">{(events - estimated).toLocaleString()} plays have no catalog estimate.</p>}
       {mode === "hybrid" && events > 0 && (
         <div className="text-sm">
-          <p>Measured: {displayDuration(duration.measured_ms)} · Catalog fallback: {duration.fallback_ms === null ? "None" : displayDuration(duration.fallback_ms)}</p>
+          <p>Measured: {formatListeningDuration(duration.measured_ms)} · Catalog fallback: {duration.fallback_ms === null ? "None" : formatListeningDuration(duration.fallback_ms)}</p>
           {measured + fallback < events && <p>{(events - measured - fallback).toLocaleString()} plays have neither duration.</p>}
         </div>
       )}

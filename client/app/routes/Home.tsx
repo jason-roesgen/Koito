@@ -23,6 +23,8 @@ export default function Home() {
   const { visible, ready, rankBy } = dashboard;
 
   const showRankings = visible.artists || visible.albums || visible.tracks;
+  const personal = analytics.current.id !== "legacy";
+  const showOverviewControls = visible.stats || (personal && (visible.activity || visible.recent || visible.hourly));
   const showAny = sectionKeys.some(key => visible[key]);
 
   return (
@@ -35,18 +37,23 @@ export default function Home() {
                 All sections are hidden. Open Settings → Dashboard in the sidebar to show a section or reset to defaults.
               </p>
             )}
-            {analytics.current.id !== "legacy" && (
-              <p className="text-sm text-(--color-fg-secondary)">Rankings, milestones and listening by hour use instance-wide history.</p>
+            {personal && (
+              <p className="text-sm text-(--color-fg-secondary)">Rankings and milestones use instance-wide history.</p>
             )}
-            {(visible.stats || visible.activity || (analytics.current.id !== "legacy" && visible.recent)) && (
+            {(showOverviewControls || visible.activity) && (
               <div className="flex flex-col lg:flex-row gap-10 md:gap-20">
-                {(visible.stats || (analytics.current.id !== "legacy" && (visible.activity || visible.recent))) && <AllTimeStats period={overviewPeriod} setPeriod={setOverviewPeriod} showStats={visible.stats} />}
+                {showOverviewControls && <AllTimeStats period={overviewPeriod} setPeriod={setOverviewPeriod} showStats={visible.stats} />}
                 {visible.activity && <ActivityGrid configurable analyticsPeriod={overviewPeriod} />}
               </div>
             )}
             {visible.milestones && <ListeningMilestones />}
-            {(showRankings || visible.hourly) && <PeriodSelector setter={setPeriod} current={period} />}
-            {visible.hourly && <ListeningByHour period={period} metric={rankBy} />}
+            {(showRankings || (visible.hourly && !personal)) && (
+              <div>
+                {personal && <p className="mb-2 text-sm text-(--color-fg-secondary)">Instance-wide ranking period</p>}
+                <PeriodSelector setter={setPeriod} current={period} />
+              </div>
+            )}
+            {visible.hourly && <ListeningByHour period={period} analyticsPeriod={overviewPeriod} metric={rankBy} />}
             {(showRankings || visible.recent) && (
               <div className="container justify-center flex flex-wrap gap-10">
                 {visible.artists && <TopArtistsCard rankBy={rankBy} period={period} />}

@@ -1,4 +1,4 @@
-import { readDurationMode } from "./api/analytics";
+import { readDurationMode, type DurationMode } from "./api/analytics";
 import { analyticsPeriods, analyticsSources, type AnalyticsSource } from "./api/analytics";
 import { syntheticPortableRestore } from "./portableRestoreDemo";
 import { buildDemoProfile } from "./musicalProfileDemo";
@@ -438,10 +438,42 @@ export function demoDataPlugin(): Plugin {
     return [listen, source] as const;
   }));
   const eventByListen = new Map(history.map((listen, index) => [listen, String(history.length - index)]));
+  function durationSummary(rows: Listen[], mode: DurationMode) {
+    let estimated = 0, measured = 0, fallback = 0, measuredEvents = 0, estimatedEvents = 0, fallbackEvents = 0;
+    for (const listen of rows) {
+      const estimate = duration(listen.track) * 1000;
+      const pattern = Number(eventByListen.get(listen)) % 5;
+      const playback = sourceByListen.get(listen) === "spotify"
+        ? [0, duration(listen.track) * 500 + 375, duration(listen.track) * 1000 + 34_120,
+           duration(listen.track) * 1000 - 750, duration(listen.track) * 1250 + 41][pattern]
+        : null;
+      estimated += estimate;
+      if (estimate > 0) estimatedEvents++;
+      if (playback !== null) {
+        measuredEvents++;
+        measured += playback;
+      } else if (estimate > 0) {
+        fallbackEvents++;
+        fallback += estimate;
+      }
+    }
+    const totals = {
+      estimated: estimatedEvents ? String(estimated) : null,
+      measured: measuredEvents ? String(measured) : null,
+      hybrid: measuredEvents || fallbackEvents ? String(measured + fallback) : null,
+    };
+    return {
+        mode: mode, events: rows.length, measured_events: measuredEvents,
+        unmeasured_events: rows.length - measuredEvents, estimated_events: estimatedEvents, fallback_events: fallbackEvents,
+        measured_coverage_percent: rows.length ? 100 * measuredEvents / rows.length : null,
+        measured_ms: totals.measured, estimated_ms: totals.estimated, fallback_ms: fallbackEvents ? String(fallback) : null,
+        hybrid_ms: totals.hybrid, selected_ms: totals[mode],
+    };
+  }
   function analyticsReport(report: string, p: URLSearchParams, cookie: string | undefined) {
     const sources = [...new Set(p.getAll("source"))].sort();
     const allowed = new Set(["source", "period", "from", "to", "tz", "year", "month", "week"]);
-    if (report === "overview") allowed.add("duration_mode");
+    if (report === "overview" || report === "hourly") allowed.add("duration_mode");
     const mode = readDurationMode(p.get("duration_mode"));
     if (p.has("duration_mode") && !mode) return null;
     const historyFields = ["artist_id", "album_id", "track_id", "page", "limit"];
@@ -522,6 +554,17 @@ export function demoDataPlugin(): Plugin {
         has_next_page: offset + limit < filtered.length,
         items: filtered.slice(offset, offset + limit).map(l => ({ ...l, source: sourceByListen.get(l), event_id: eventByListen.get(l) })) };
     }
+    if (report === "hourly") {
+      const timezone = format.resolvedOptions().timeZone;
+      const hourFormat = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", hourCycle: "h23" });
+      const groups: Listen[][] = Array.from({ length: 24 }, () => []);
+      for (const listen of rows) groups[Number(hourFormat.format(new Date(listen.time)))].push(listen);
+      return {
+        sources, timezone, hours: groups.map((group, hour) => ({
+          hour, plays: group.length, duration: durationSummary(group, mode ?? "estimated"),
+        })),
+      };
+    }
     const counts = new Map<number, number>();
     for (const listen of rows) {
       const date = dateFor(listen.time);
@@ -550,40 +593,12 @@ export function demoDataPlugin(): Plugin {
     const tracks = new Set(rows.map(l => l.track.id)).size;
     const albums = new Set(rows.map(l => l.track.album_id)).size;
     const artists = new Set(rows.flatMap(l => l.track.artists.map(artist => artist.id))).size;
-    let estimated = 0, measured = 0, fallback = 0, measuredEvents = 0, estimatedEvents = 0, fallbackEvents = 0;
-    for (const listen of rows) {
-      const estimate = duration(listen.track) * 1000;
-      const pattern = Number(eventByListen.get(listen)) % 5;
-      const playback = sourceByListen.get(listen) === "spotify"
-        ? [0, duration(listen.track) * 500 + 375, duration(listen.track) * 1000 + 34_120,
-           duration(listen.track) * 1000 - 750, duration(listen.track) * 1250 + 41][pattern]
-        : null;
-      estimated += estimate;
-      if (estimate > 0) estimatedEvents++;
-      if (playback !== null) {
-        measuredEvents++;
-        measured += playback;
-      } else if (estimate > 0) {
-        fallbackEvents++;
-        fallback += estimate;
-      }
-    }
-    const totals = {
-      estimated: estimatedEvents ? String(estimated) : null,
-      measured: measuredEvents ? String(measured) : null,
-      hybrid: measuredEvents || fallbackEvents ? String(measured + fallback) : null,
-    };
+    const playback = durationSummary(rows, mode ?? "estimated");
     return {
       sources, listen_count: rows.length, track_count: tracks, album_count: albums, artist_count: artists,
-      estimated_seconds: estimated / 1000, minutes_listened: Math.floor(estimated / 60_000),
-      measured_events: measuredEvents,
-      duration: {
-        mode: mode ?? "estimated", events: rows.length, measured_events: measuredEvents,
-        unmeasured_events: rows.length - measuredEvents, estimated_events: estimatedEvents, fallback_events: fallbackEvents,
-        measured_coverage_percent: rows.length ? 100 * measuredEvents / rows.length : null,
-        measured_ms: totals.measured, estimated_ms: totals.estimated, fallback_ms: fallbackEvents ? String(fallback) : null,
-        hybrid_ms: totals.hybrid, selected_ms: totals[mode ?? "estimated"],
-      },
+      estimated_seconds: Number(playback.estimated_ms ?? 0) / 1000, minutes_listened: Math.floor(Number(playback.estimated_ms ?? 0) / 60_000),
+      measured_events: playback.measured_events,
+      duration: playback,
       days_active: days.size, longest_streak: longest, avg_daily_plays: days.size ? rows.length / days.size : 0,
       tracks_per_artist: artists ? tracks / artists : 0, albums_per_artist: artists ? albums / artists : 0,
     };
@@ -699,7 +714,7 @@ export function demoDataPlugin(): Plugin {
           return;
         }
         if (req.method !== "GET") return send({ error: "Synthetic demo is read-only. Disable demo mode to edit local data." }, 403);
-        if (/^analytics\/(overview|activity|history)$/.test(path)) {
+        if (/^analytics\/(overview|activity|history|hourly)$/.test(path)) {
           const result = analyticsReport(path.split("/")[1], p, req.headers.cookie);
           res.setHeader("Cache-Control", "private, no-store");
           return result ? send(result) : send({ error: "invalid analytics filters" }, 400);
