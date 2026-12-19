@@ -1,10 +1,12 @@
 import { getCfg, type User } from "api/api";
 import { createContext, useContext, useEffect, useState } from "react";
+import { useAnalyticsScope } from "~/hooks/useAnalyticsScope";
 import { useDashboardPreferences } from "~/hooks/useDashboardPreferences";
 import { checkKoitoUpdate, type KoitoUpdate } from "~/utils/koitoUpdates";
 
 interface AppContextType {
   dashboard: ReturnType<typeof useDashboardPreferences>;
+  analytics: ReturnType<typeof useAnalyticsScope>;
   user: User | null | undefined;
   configurableHomeActivity: boolean;
   homeItems: number;
@@ -31,6 +33,7 @@ export const useAppContext = () => {
 export const AppProvider = ({ children }: { children: React.ReactNode }) => {
   const dashboard = useDashboardPreferences();
   const [user, setUser] = useState<User | null | undefined>(undefined);
+  const analytics = useAnalyticsScope(user);
   const [defaultTheme, setDefaultTheme] = useState<string | undefined>(
     undefined,
   );
@@ -100,6 +103,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
 
   const contextValue: AppContextType = {
     dashboard,
+    analytics,
     user,
     configurableHomeActivity,
     homeItems,

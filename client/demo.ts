@@ -1,3 +1,4 @@
+import { analyticsEndpoint, analyticsPeriods, analyticsSources, type AnalyticsSource } from "./api/analytics";
 import { syntheticPortableRestore } from "./portableRestoreDemo";
 import { buildDemoProfile } from "./musicalProfileDemo";
 import { demoIdentity } from "./wrappedDemoIdentity";
@@ -429,6 +430,64 @@ export function demoDataPlugin(): Plugin {
     const a = ranked("artists", rows).length, b = ranked("albums", rows).length, t = ranked("tracks", rows).length;
     return { listen_count: rows.length, track_count: t, album_count: b, artist_count: a, minutes_listened: Math.floor(rows.reduce((sum, l) => sum + duration(l.track), 0) / 60), days_active: dates.size, avg_daily_plays: rows.length / (dates.size || 1), tracks_per_artist: t / (a || 1), albums_per_artist: b / (a || 1), longest_streak: longest };
   }
+  // Partition the existing history so combined scopes count each event once.
+  const sourceByListen = new Map(history.map((listen, index) => {
+    const group = (listen.track.id + index % 5) % 12;
+    const source: AnalyticsSource = group < 7 ? "navidrome" : group < 11 ? "spotify" : "unknown";
+    return [listen, source] as const;
+  }));
+  function analyticsOverview(p: URLSearchParams, cookie: string | undefined) {
+    const sources = [...new Set(p.getAll("source"))].sort();
+    const allowed = new Set(["source", "period", "from", "to", "tz"]);
+    if (p.getAll("source").length > 8 || sources.some(source => !analyticsSources.some(id => id === source)) ||
+        [...p.keys()].some(key => !allowed.has(key) || (key !== "source" && p.getAll(key).length !== 1)) ||
+        (p.has("period") && !analyticsPeriods.some(period => period === p.get("period")))) return null;
+
+    let start = new Date(now), end = now.getTime();
+    if (p.has("from") || p.has("to")) {
+      const from = p.get("from"), to = p.get("to");
+      if (!from || !to || !/^[+-]?\d+$/.test(from) || !/^[+-]?\d+$/.test(to) ||
+          Number(from) > Number(to) || Number(from) < -62135596800 || Number(to) > 253402300799 ||
+          p.has("period")) return null;
+      start = new Date(Number(from) * 1000);
+      end = Number(to) * 1000 + 999;
+    } else {
+      switch (p.get("period")) {
+        case "day": start.setDate(start.getDate() - 1); break;
+        case "week": start.setDate(start.getDate() - 7); break;
+        case "month": start.setMonth(start.getMonth() - 1); break;
+        case "year": start.setFullYear(start.getFullYear() - 1); break;
+        default: start = new Date(-62135596800000);
+      }
+    }
+    const rows = history.filter(l => Date.parse(l.time) >= start.getTime() && Date.parse(l.time) <= end &&
+      (!sources.length || sources.includes(sourceByListen.get(l)!)));
+    let format: Intl.DateTimeFormat;
+    try {
+      format = new Intl.DateTimeFormat("sv-SE", { timeZone: p.get("tz") ?? /(?:^|;\s*)tz=([^;]+)/.exec(cookie ?? "")?.[1] ?? "UTC", dateStyle: "short" });
+    } catch {
+      format = new Intl.DateTimeFormat("sv-SE", { timeZone: "UTC", dateStyle: "short" });
+    }
+    const days = new Set(rows.map(l => Date.parse(format.format(new Date(l.time)))));
+    let longest = 0;
+    for (const date of days) {
+      if (days.has(date - day)) continue;
+      let count = 1;
+      while (days.has(date + count * day)) count++;
+      longest = Math.max(longest, count);
+    }
+    const tracks = new Set(rows.map(l => l.track.id)).size;
+    const albums = new Set(rows.map(l => l.track.album_id)).size;
+    const artists = new Set(rows.flatMap(l => l.track.artists.map(artist => artist.id))).size;
+    const estimated = rows.reduce((sum, listen) => sum + duration(listen.track), 0);
+    return {
+      sources, listen_count: rows.length, track_count: tracks, album_count: albums, artist_count: artists,
+      estimated_seconds: estimated, minutes_listened: Math.floor(estimated / 60),
+      measured_events: rows.filter(l => sourceByListen.get(l) === "spotify").length,
+      days_active: days.size, longest_streak: longest, avg_daily_plays: days.size ? rows.length / days.size : 0,
+      tracks_per_artist: artists ? tracks / artists : 0, albums_per_artist: artists ? albums / artists : 0,
+    };
+  }
   function awardAt(plays: number, time = ""): Certification {
     const threshold = Math.floor(plays / 200) * 200;
     const tier = threshold % 1000 === 0 ? "diamond" : threshold % 400 === 0 ? "platinum" : "gold";
@@ -540,6 +599,11 @@ export function demoDataPlugin(): Plugin {
           return;
         }
         if (req.method !== "GET") return send({ error: "Synthetic demo is read-only. Disable demo mode to edit local data." }, 403);
+        if (url.pathname === analyticsEndpoint) {
+          const result = analyticsOverview(p, req.headers.cookie);
+          res.setHeader("Cache-Control", "private, no-store");
+          return result ? send(result) : send({ error: "invalid analytics filters" }, 400);
+        }
         if (path === "wrapped/soundtrack") { res.statusCode = 204; return res.end(); }
         const soundtrackID = /^wrapped\/soundtrack\/([0-9]+)$/.exec(path);
         if (soundtrackID) {

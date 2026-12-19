@@ -15,6 +15,10 @@ The middleware only runs during Vite development; production builds do not
 serve these fixtures. This is a read-only UI fixture, not a backend analytics
 correctness test. Date grouping follows the development server's timezone.
 
+## Dashboard analytics demo
+
+Use **Analytics source** above the dashboard. The personal overview partitions the fictional listens into Navidrome, Spotify and unclassified events. Try a combination, change the overview period, and navigate away or refresh to check that the choice persists. Use **Save as default** to change the preference for future tabs. Demo preferences have their own browser namespace. Other dashboard cards and pages continue to use instance-wide data. The separate Settings manager uses its own synthetic classification fixtures.
+
 ## Listening Sources demo
 
 Open **Settings → Listening Sources**. Review Navidrome, Spotify and Unknown totals. The fixture includes an empty client label, a long label and one client shared by multiple sources. Try a client-group preview, cancel it, confirm a new preview, then correct the group back to Unknown. Try **All unclassified** and the fictional ListenBrainz connection. Restart Vite to reset these simulations.

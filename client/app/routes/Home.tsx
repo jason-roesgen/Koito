@@ -18,7 +18,7 @@ export function meta({}: Route.MetaArgs) {
 
 export default function Home() {
   const [period, setPeriod] = useState("week");
-  const { dashboard } = useAppContext();
+  const { dashboard, analytics } = useAppContext();
   const { visible, ready, rankBy } = dashboard;
 
   const showRankings = visible.artists || visible.albums || visible.tracks;
@@ -33,6 +33,9 @@ export default function Home() {
               <p role="status" className="text-(--color-fg-secondary) text-center">
                 All sections are hidden. Open Settings → Dashboard in the sidebar to show a section or reset to defaults.
               </p>
+            )}
+            {analytics.current.id !== "legacy" && (
+              <p className="text-sm text-(--color-fg-secondary)">Other dashboard sections use instance-wide history.</p>
             )}
             {(visible.stats || visible.activity) && (
               <div className="flex flex-col lg:flex-row gap-10 md:gap-20">

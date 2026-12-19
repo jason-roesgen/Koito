@@ -1,0 +1,42 @@
+import { useState } from "react";
+import { useLocation } from "react-router";
+import { analyticsChoices } from "api/analytics";
+import { useAppContext } from "~/providers/AppProvider";
+
+export default function AnalyticsScopeSelector() {
+  const { analytics } = useAppContext();
+  const { pathname } = useLocation();
+  const [saved, setSaved] = useState<boolean | undefined>();
+  if (analytics.unavailable) return <p role="status" className="p-2 text-sm">Source selection is unavailable. Showing instance-wide history.</p>;
+  if (!analytics.key || !analytics.ready) return null;
+  const nonDefault = analytics.current.id !== analytics.preferred.id;
+
+  return (
+    <div className="w-full border-b border-(--color-border) bg-secondary px-4 py-2 text-sm sm:px-8">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <label className="flex max-w-full flex-wrap items-center gap-2">
+          <span>Analytics source</span>
+          <select
+            className="max-w-full rounded-(--border-radius) border border-(--color-border) bg-primary px-2 py-1.5"
+            value={analytics.current.id}
+            onChange={event => { analytics.select(event.target.value); setSaved(undefined); }}
+          >
+            {analyticsChoices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+          </select>
+        </label>
+        {nonDefault && (
+          <div className="flex flex-wrap gap-3">
+            <button type="button" className="underline" onClick={() => setSaved(analytics.saveDefault())}>Save as default</button>
+            <button type="button" className="underline" onClick={() => { analytics.select(analytics.preferred.id); setSaved(undefined); }}>Use default</button>
+          </div>
+        )}
+        <p className="text-(--color-fg-secondary)">
+          {pathname === "/" ? "Applies to the overview card." : "This page uses instance-wide analytics."}
+        </p>
+      </div>
+      {saved !== undefined && (
+        <p role="status">{saved ? "Default saved for this browser." : "This browser could not save the default."}</p>
+      )}
+    </div>
+  );
+}

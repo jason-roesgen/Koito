@@ -1,36 +1,56 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch, type Stats } from "api/api";
+import { useState } from "react";
+import { analyticsPeriods, getAnalyticsOverview } from "api/analytics";
+import { useAppContext } from "~/providers/AppProvider";
 import CardHeader from "./primitives/CardHeader";
 
 const getStats = (period: string) =>
   apiFetch<Stats>("/apis/web/v1/stats", { period });
 
 export default function AllTimeStats() {
+  const { analytics } = useAppContext();
+  const { current } = analytics;
+  const [period, setPeriod] = useState("all_time");
+  const personal = current.id !== "legacy";
   const { isPending, isError, data, error } = useQuery({
-    queryKey: ["stats", "all_time"],
-    queryFn: () => getStats("all_time"),
+    // Keep private data out of other scopes' and accounts' query entries.
+    queryKey: personal ? ["analytics-overview", analytics.key, current.id, period] : ["stats", "all_time"],
+    queryFn: ({ signal }) => personal ? getAnalyticsOverview(current, period, signal) : getStats("all_time"),
+    enabled: analytics.ready,
   });
 
-  const header = "All time stats";
-
-  if (isPending) {
-    return <AllTimeStatsSkeleton />;
-  } else if (isError) {
-    return (
-      <>
-        <div>
-          <h3>{header}</h3>
-          <p className="error">Error: {error.message}</p>
+  const periodLabels: Record<string, string> = {
+    all_time: "All time", day: "Past day", week: "Past week", month: "Past month", year: "Past year",
+  };
+  if (!analytics.ready) return <AllTimeStatsSkeleton />;
+  const heading = (
+    <>
+      <CardHeader>{personal ? "Listening overview" : "All time stats"}</CardHeader>
+      {personal && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span>{current.label}</span>
+          <label className="flex items-center gap-2">
+            <span>Overview period</span>
+            <select className="rounded-(--border-radius) border border-(--color-border) bg-primary px-2 py-1"
+              value={period} onChange={event => setPeriod(event.target.value)}>
+              {analyticsPeriods.map(value => <option key={value} value={value}>{periodLabels[value]}</option>)}
+            </select>
+          </label>
         </div>
-      </>
-    );
-  }
+      )}
+    </>
+  );
+
+  if (isPending) return <section>{heading}<p role="status" className="mt-4">Loading listening statistics…</p></section>;
+  if (isError) return <section>{heading}<p role="alert" className="error">{error.message}</p></section>;
 
   const numberClasses = "header-font font-bold text-xl";
 
   return (
-    <div>
-      <CardHeader>{header}</CardHeader>
+    <section>
+      {heading}
+      {personal && data.listen_count === 0 && <p className="mt-3">No listens in this source and period.</p>}
       <div className="flex gap-6">
         <div>
           <div className="mt-6">
@@ -40,7 +60,7 @@ export default function AllTimeStats() {
             >
               {data.minutes_listened}
             </span>{" "}
-            Minutes
+            {personal ? "Estimated minutes" : "Minutes"}
           </div>
           <div>
             <span className={numberClasses}>{data.listen_count}</span> Plays
@@ -84,7 +104,7 @@ export default function AllTimeStats() {
           </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 }
 
