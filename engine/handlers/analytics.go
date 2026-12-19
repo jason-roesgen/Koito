@@ -14,26 +14,33 @@ import (
 	"github.com/gabehf/koito/internal/utils"
 )
 
+type analyticsReportOptions struct {
+	history  db.AnalyticsHistoryOptions
+	duration db.DurationMode
+}
+
 func AnalyticsOverviewHandler(store db.AnalyticsStore) http.HandlerFunc {
-	return analyticsHandler(func(ctx context.Context, scope db.AnalyticsScope, tf db.Timeframe, _ db.AnalyticsHistoryOptions) (db.AnalyticsOverview, error) {
-		return store.GetAnalyticsOverview(ctx, scope, tf)
-	}, false)
+	return analyticsHandler(func(ctx context.Context, scope db.AnalyticsScope, tf db.Timeframe, opts analyticsReportOptions) (db.AnalyticsOverview, error) {
+		result, err := store.GetAnalyticsOverview(ctx, scope, tf)
+		result.Duration.Select(opts.duration)
+		return result, err
+	}, "overview")
 }
 
 func AnalyticsActivityHandler(store db.AnalyticsStore) http.HandlerFunc {
-	return analyticsHandler(func(ctx context.Context, scope db.AnalyticsScope, tf db.Timeframe, _ db.AnalyticsHistoryOptions) (db.AnalyticsActivity, error) {
+	return analyticsHandler(func(ctx context.Context, scope db.AnalyticsScope, tf db.Timeframe, _ analyticsReportOptions) (db.AnalyticsActivity, error) {
 		return store.GetAnalyticsActivity(ctx, scope, tf)
-	}, false)
+	}, "activity")
 }
 
 func AnalyticsHistoryHandler(store db.AnalyticsStore) http.HandlerFunc {
-	return analyticsHandler(func(ctx context.Context, scope db.AnalyticsScope, tf db.Timeframe, opts db.AnalyticsHistoryOptions) (db.AnalyticsHistory, error) {
-		opts.Timeframe = tf
-		return store.GetAnalyticsHistory(ctx, scope, opts)
-	}, true)
+	return analyticsHandler(func(ctx context.Context, scope db.AnalyticsScope, tf db.Timeframe, opts analyticsReportOptions) (db.AnalyticsHistory, error) {
+		opts.history.Timeframe = tf
+		return store.GetAnalyticsHistory(ctx, scope, opts.history)
+	}, "history")
 }
 
-func analyticsHandler[T any](load func(context.Context, db.AnalyticsScope, db.Timeframe, db.AnalyticsHistoryOptions) (T, error), history bool) http.HandlerFunc {
+func analyticsHandler[T any](load func(context.Context, db.AnalyticsScope, db.Timeframe, analyticsReportOptions) (T, error), report string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		user := middleware.GetUserFromContext(r.Context())
@@ -51,10 +58,15 @@ func analyticsHandler[T any](load func(context.Context, db.AnalyticsScope, db.Ti
 			utils.WriteError(w, "invalid analytics source", http.StatusBadRequest)
 			return
 		}
-		var opts db.AnalyticsHistoryOptions
+		opts := analyticsReportOptions{duration: db.DurationEstimated}
 		valid := true
-		if history {
-			opts, valid = analyticsHistoryOptions(q)
+		if report == "history" {
+			opts.history, valid = analyticsHistoryOptions(q)
+		}
+		if report == "overview" && q.Has("duration_mode") {
+			opts.duration = db.DurationMode(q.Get("duration_mode"))
+			valid = len(q["duration_mode"]) == 1 && opts.duration.Valid()
+			q.Del("duration_mode")
 		}
 		tf, ok := analyticsTimeframe(q, parseTZ(r))
 		if !valid || !ok {

@@ -92,6 +92,23 @@ func TestAnalyticsOverviewRequiresAnOwnerSession(t *testing.T) {
 	require.Equal(t, []string{"navidrome", "spotify"}, got.Sources)
 	require.Zero(t, request(session2, endpoint+"?source=spotify", http.StatusOK).Plays)
 	require.EqualValues(t, 1, request(session2, endpoint, http.StatusOK).Plays)
+	request(session1, endpoint+"?duration_mode=invalid", http.StatusBadRequest)
+	request(session1, endpoint+"?duration_mode=measured&duration_mode=hybrid", http.StatusBadRequest)
+	request(session1, endpoint+"?duration_mode=", http.StatusBadRequest)
+	for _, test := range []struct {
+		mode db.DurationMode
+		want string
+	}{
+		{db.DurationEstimated, "240000"}, {db.DurationMeasured, "0"}, {db.DurationHybrid, "120000"},
+	} {
+		result := request(session1, endpoint+"?from=1000&to=1000&duration_mode="+string(test.mode), http.StatusOK)
+		require.EqualValues(t, 2, result.Plays)
+		require.EqualValues(t, 240, result.EstimatedSeconds)
+		require.EqualValues(t, 4, result.MinutesListened)
+		require.Equal(t, test.mode, result.Duration.Mode)
+		require.Equal(t, test.want, *result.Duration.SelectedMS)
+	}
+
 	for _, route := range []string{"history", "activity"} {
 		url := "/apis/web/v1/analytics/" + route
 		request("", url+"?source=spotify", http.StatusUnauthorized)

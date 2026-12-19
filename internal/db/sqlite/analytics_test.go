@@ -193,4 +193,18 @@ func BenchmarkAnalyticsOverview(b *testing.B) {
 		}
 	})
 
+	combined, err := db.NewAnalyticsScope(1, []string{db.SourceSpotify, db.SourceNavidrome})
+	require.NoError(b, err)
+	for _, mode := range []db.DurationMode{db.DurationEstimated, db.DurationMeasured, db.DurationHybrid} {
+		b.Run("duration="+string(mode), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				result, err := s.GetAnalyticsOverview(b.Context(), combined, tf)
+				require.NoError(b, err)
+				result.Duration.Select(mode)
+				require.NotNil(b, result.Duration.SelectedMS)
+			}
+		})
+	}
+
 }

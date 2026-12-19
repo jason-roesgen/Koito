@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
@@ -45,20 +46,36 @@ func (s *Sqlite) GetAnalyticsOverview(ctx context.Context, scope db.AnalyticsSco
 
 	// Aggregate events per track before expanding artist credits, so
 	// collaborations do not multiply plays, seconds or coverage.
+	// Sum measured values in base-1e9 limbs. SQLite can accumulate
+	// billions of events per limb without a floating-point conversion.
+	var measuredLo, measuredMid, measuredHi, estimatedEvents, fallbackEvents, fallbackSeconds int64
 	err = tx.QueryRowContext(ctx, `
 		WITH selected_tracks AS MATERIALIZED (
-			SELECT l.track_id, COUNT(*) AS plays, COUNT(l.measured_ms) AS measured
+			SELECT l.track_id, COUNT(*) AS plays, COUNT(l.measured_ms) AS measured,
+				SUM(l.measured_ms % 1000000000) AS measured_lo,
+				SUM(l.measured_ms / 1000000000 % 1000000000) AS measured_mid,
+				SUM(l.measured_ms / 1000000000 / 1000000000) AS measured_hi
 			FROM listens l WHERE `+filter+` GROUP BY l.track_id
 		)
 		SELECT COALESCE(SUM(st.plays),0), COUNT(*), COUNT(DISTINCT t.release_id),
 			(SELECT COUNT(DISTINCT a.artist_id) FROM selected_tracks st JOIN artist_tracks a ON a.track_id=st.track_id),
 			COALESCE(SUM(st.plays * CASE WHEN t.duration>0 THEN t.duration ELSE 0 END),0),
-			COALESCE(SUM(st.measured),0)
+			COALESCE(SUM(st.measured),0),
+			COALESCE(SUM(st.measured_lo),0), COALESCE(SUM(st.measured_mid),0), COALESCE(SUM(st.measured_hi),0),
+			COALESCE(SUM(CASE WHEN t.duration>0 THEN st.plays ELSE 0 END),0),
+			COALESCE(SUM(CASE WHEN t.duration>0 THEN st.plays-st.measured ELSE 0 END),0),
+			COALESCE(SUM(CASE WHEN t.duration>0 THEN (st.plays-st.measured)*t.duration ELSE 0 END),0)
 		FROM selected_tracks st JOIN tracks t ON t.id=st.track_id`, args...).Scan(
-		&result.Plays, &result.Tracks, &result.Albums, &result.Artists, &result.EstimatedSeconds, &result.MeasuredEvents)
+		&result.Plays, &result.Tracks, &result.Albums, &result.Artists, &result.EstimatedSeconds, &result.MeasuredEvents,
+		&measuredLo, &measuredMid, &measuredHi, &estimatedEvents, &fallbackEvents, &fallbackSeconds)
 	if err != nil {
 		return result, err
 	}
+	base := big.NewInt(1000000000)
+	measured := big.NewInt(measuredHi)
+	measured.Mul(measured, base).Add(measured, big.NewInt(measuredMid))
+	measured.Mul(measured, base).Add(measured, big.NewInt(measuredLo))
+	result.Duration = db.NewDurationBreakdown(result.Plays, result.MeasuredEvents, estimatedEvents, fallbackEvents, result.EstimatedSeconds, fallbackSeconds, measured)
 	if result.Plays > 0 {
 		result.ActiveDays, result.LongestStreak, err = analyticsActiveDays(ctx, tx, filter, args, tf.Timezone)
 		if err != nil {
