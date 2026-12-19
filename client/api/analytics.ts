@@ -23,7 +23,33 @@ export function analyticsChoice(id: string | null | undefined): AnalyticsChoice 
 
 export const analyticsPeriods = ["all_time", "day", "week", "month", "year"] as const;
 
+export const durationModes = ["estimated", "measured", "hybrid"] as const;
+export type DurationMode = (typeof durationModes)[number];
+export function readDurationMode(value: string | null): DurationMode | undefined {
+  return durationModes.find(mode => value === mode);
+}
+
+export const durationLabels: Record<DurationMode, string> = {
+  estimated: "Estimated", measured: "Measured", hybrid: "Hybrid",
+};
+
+export type DurationBreakdown = {
+  mode: DurationMode;
+  events: number;
+  measured_events: number;
+  unmeasured_events: number;
+  estimated_events: number;
+  fallback_events: number;
+  measured_coverage_percent: number | null;
+  measured_ms: string | null;
+  estimated_ms: string | null;
+  fallback_ms: string | null;
+  hybrid_ms: string | null;
+  selected_ms: string | null;
+};
+
 export type AnalyticsOverview = Stats & {
+  duration: DurationBreakdown;
   sources: AnalyticsSource[];
   estimated_seconds: number;
   measured_events: number;
@@ -57,6 +83,9 @@ export async function fetchAnalytics<T extends { sources: AnalyticsSource[] }>(
   return result;
 }
 
-export function getAnalyticsOverview(choice: AnalyticsChoice, period: string, signal: AbortSignal) {
-  return fetchAnalytics<AnalyticsOverview>("overview", choice, new URLSearchParams({ period }), signal);
+export async function getAnalyticsOverview(choice: AnalyticsChoice, period: string, mode: DurationMode, signal: AbortSignal) {
+  const overview = await fetchAnalytics<AnalyticsOverview>("overview", choice,
+    new URLSearchParams({ period, duration_mode: mode }), signal);
+  if (overview.duration?.mode !== mode) throw new Error("The returned duration mode did not match the selection");
+  return overview;
 }

@@ -19,6 +19,8 @@ correctness test. Date grouping follows the development server's timezone.
 
 Use **Analytics source** above the dashboard. The personal overview partitions the fictional listens into Navidrome, Spotify and unclassified events. Try a combination, change the overview period, and navigate away or refresh to check that the choice persists. Use **Save as default** to change the preference for future tabs. Demo preferences have their own browser namespace. Other dashboard cards and pages continue to use instance-wide data. The separate Settings manager uses its own synthetic classification fixtures.
 
+In the personal dashboard overview, switch **Listening duration** between Estimated, Measured and Hybrid. Spotify's fictional events include zero, shorter and over-catalog playback, and Navidrome and unclassified events have no measured values. Try Navidrome in Measured mode for unavailable evidence, and combine sources in Hybrid for the measured and catalog fallback contributions. Each mode uses the same recorded events. Save a duration default independently of the source default.
+
 ## Listening Sources demo
 
 Open **Settings → Listening Sources**. Review Navidrome, Spotify and Unknown totals. The fixture includes an empty client label, a long label and one client shared by multiple sources. Try a client-group preview, cancel it, confirm a new preview, then correct the group back to Unknown. Try **All unclassified** and the fictional ListenBrainz connection. Restart Vite to reset these simulations.

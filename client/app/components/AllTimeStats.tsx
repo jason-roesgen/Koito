@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch, type Stats } from "api/api";
-import { analyticsPeriods, getAnalyticsOverview } from "api/analytics";
+import { analyticsPeriods, durationLabels, getAnalyticsOverview, type DurationBreakdown, type AnalyticsOverview } from "api/analytics";
 import { useAppContext } from "~/providers/AppProvider";
 import CardHeader from "./primitives/CardHeader";
 
@@ -13,10 +13,10 @@ export default function AllTimeStats({ period, setPeriod, showStats = true }: {
   const { analytics } = useAppContext();
   const { current } = analytics;
   const personal = period !== undefined && current.id !== "legacy";
-  const { isPending, isError, data, error } = useQuery({
+  const { isPending, isError, data, error } = useQuery<Stats | AnalyticsOverview>({
     // Keep private data out of other scopes' and accounts' query entries.
-    queryKey: personal ? ["analytics", "overview", analytics.key, current.id, period] : ["stats", "all_time"],
-    queryFn: ({ signal }) => personal ? getAnalyticsOverview(current, period, signal) : getStats("all_time"),
+    queryKey: personal ? ["analytics", "overview", analytics.key, current.id, period, analytics.duration] : ["stats", "all_time"],
+    queryFn: ({ signal }) => personal ? getAnalyticsOverview(current, period, analytics.duration, signal) : getStats("all_time"),
     enabled: analytics.ready && showStats,
   });
 
@@ -52,16 +52,12 @@ export default function AllTimeStats({ period, setPeriod, showStats = true }: {
     <section>
       {heading}
       {personal && data.listen_count === 0 && <p className="mt-3">No listens in this source and period.</p>}
-      <div className="flex gap-6">
+      <div className="flex flex-wrap gap-x-6 gap-y-1">
         <div>
           <div className="mt-6">
-            <span
-              className={numberClasses}
-              title={Math.floor(data.minutes_listened / 60) + " hours"}
-            >
-              {data.minutes_listened}
-            </span>{" "}
-            {personal ? "Estimated minutes" : "Minutes"}
+            {"duration" in data && personal
+              ? <OverviewDuration duration={data.duration} />
+              : <><span className={numberClasses} title={Math.floor(data.minutes_listened / 60) + " hours"}>{data.minutes_listened}</span> Minutes</>}
           </div>
           <div>
             <span className={numberClasses}>{data.listen_count}</span> Plays
@@ -109,12 +105,44 @@ export default function AllTimeStats({ period, setPeriod, showStats = true }: {
   );
 }
 
+function displayDuration(value: string | null): string {
+  if (value === null) return "Unavailable";
+  const ms = BigInt(value);
+  const minutes = ms / 60_000n;
+  const seconds = Number(ms % 60_000n) / 1000;
+  if (minutes === 0n) return `${seconds.toLocaleString(undefined, { maximumFractionDigits: 3 })} s`;
+  return `${minutes.toLocaleString()} min ${seconds.toLocaleString(undefined, { maximumFractionDigits: 3 })} s`;
+}
+
+function OverviewDuration({ duration }: { duration: DurationBreakdown }) {
+  const { mode, measured_coverage_percent: percent, events, measured_events: measured, fallback_events: fallback, estimated_events: estimated } = duration;
+  return (
+    <div className="mb-3 max-w-xs">
+      <div>{durationLabels[mode]} listening time</div>
+      <strong className="header-font text-xl">{displayDuration(duration.selected_ms)}</strong>
+      {percent !== null && (
+        <p className="text-sm text-(--color-fg-secondary)">
+          {measured.toLocaleString()} of {events.toLocaleString()} plays measured ({percent.toLocaleString(undefined, { maximumFractionDigits: 1 })}%).
+        </p>
+      )}
+      {mode === "measured" && measured < events && <p className="text-sm">Includes only recorded playback measurements.</p>}
+      {mode === "estimated" && estimated < events && <p className="text-sm">{(events - estimated).toLocaleString()} plays have no catalog estimate.</p>}
+      {mode === "hybrid" && events > 0 && (
+        <div className="text-sm">
+          <p>Measured: {displayDuration(duration.measured_ms)} · Catalog fallback: {duration.fallback_ms === null ? "None" : displayDuration(duration.fallback_ms)}</p>
+          {measured + fallback < events && <p>{(events - measured - fallback).toLocaleString()} plays have neither duration.</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AllTimeStatsSkeleton() {
   const barWidths = [80, 60, 70, 50, 60];
   return (
     <div>
       <CardHeader>All time stats</CardHeader>
-      <div className="flex gap-6">
+      <div className="flex flex-wrap gap-x-6 gap-y-1">
         <div className="mt-6 flex flex-col gap-2">
           {barWidths.map((w, i) => (
             <div key={i} className="flex items-center gap-2">
