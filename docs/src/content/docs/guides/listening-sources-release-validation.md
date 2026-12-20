@@ -44,6 +44,13 @@ The Go workflow installs Go 1.27.x and libvips on the AMD64 runner. The frontend
 
 PR workflows have read-only repository permissions and the native smoke uses standalone disposable Docker resources and isolated credentials. It has no registry write step. The existing publish workflow has its own manual trigger, fork-and-main gate, and scoped package permission. Phase 6.2 authorization covers the fork push and PR checks only. Merge, RC tag, publish and hardware deployment each remain separately approved.
 
+### Phase 6.2 · Remote preflight, 20 December 2026
+
+The approved candidate is `e4e56bfda74597028af6330923d52290a805cf12`. The branch was clean at preflight. The fork's live `main` was `b6d536d050b290b31139664a955a7645d5af9ff4` and its feature branch was `03453bb7c5b5c5c789372603db36013853094ea9`, an ancestor of the candidate. A matching open PR was absent. The feature push and PR checks have no publishing or Pages deployment trigger. The production assets excluded the development preview and disposable smoke fixture names, and eight offline packaging checks passed.
+
+The authorized push failed before sending commits. SSH returned `Permission denied (publickey)` and HTTPS had no usable credentials. GitHub did not have the approved commit object. Pending an authenticated push and a matching PR, neither native ARM64 nor AMD64 CI has run for this candidate. This documentation records the blocker locally. Push the exact approved SHA above after authentication, rather than a later documentation commit.
+
+
 ## Exact-image contract for later TEST and STAGING
 
 1. After approved merge, verify the intended merged `main` source and its required checks. Agree on an unused SemVer prerelease tag, such as `v0.6.0-rc.1` if available. Keep the existing prerelease immutable. The manual ARM64 workflow requires the new Git tag to resolve to the selected `main` source and derives the image tag as `jr-<git-tag>`. The workflow builds and smoke-tests that exact local image ID before pushing.
@@ -52,6 +59,12 @@ PR workflows have read-only repository permissions and the native smoke uses sta
 4. Record the actual digest in both environments and retain the tested evidence. A new image digest requires a new validation decision. Publication is not deployment, and TEST acceptance does not authorize STAGING or production.
 
 [ARM64 PR workflow](https://github.com/jason-roesgen/Koito/blob/main/.github/workflows/arm64-docker-smoke.yml) · [Release versioning and recovery policy](https://github.com/jason-roesgen/Koito/blob/main/VERSIONING.md)
+
+### Proposed publication operations, pending separate approval
+
+After verified candidate CI and separately approved merge, record and revalidate the exact resulting `main` SHA and all checks covering it. Agree on an unused prerelease tag, tentatively `v0.6.0-rc.1`, and verify that both the Git tag and corresponding GHCR tag are absent. Create the annotated Git tag at that exact SHA and push only `refs/tags/<approved-rc>`. Confirm the peeled remote tag points to the same SHA. This tag may trigger the repository's existing tag-based workflows, including its documentation workflow. Then dispatch **Publish ARM64 release to GHCR (manual)** with `main` and `version=<approved-rc>`. The workflow refuses a tag that points at a different source.
+
+Verify successful native smoke and publication, record the run, compare the released image config ID and source revision with the smoke evidence, and resolve the immutable `linux/arm64` deployment digest from the registry manifest before TEST. A successful PR image is ephemeral. CI acceptance or RC publication does not authorize hardware access or deployment.
 
 ## Isolated Raspberry Pi 4 #2 TEST
 
