@@ -253,6 +253,93 @@ func TestAnalyticsCrossPageAcceptance(t *testing.T) {
 	require.Len(t, legacyRepeat.Items, 3)
 	require.EqualValues(t, 46, legacyRepeat.Items[0].PlayCount)
 
+	// Milestones and edition scores are all-time. Use the same fixture's
+	// known adjacent-day events, while constraining Profile to the leap day.
+	milestones := acceptanceReport[db.MilestoneHistory](t, "milestones?"+bothSources[1:], ownerSession)
+	require.EqualValues(t, 54, milestones.Plays)
+	require.EqualValues(t, 109, milestones.Minutes)
+	require.Equal(t, start-1, milestones.PlayMilestones[0].ReachedAt.Unix())
+	require.Equal(t, start+3360, milestones.MinuteMilestones[0].ReachedAt.Unix())
+	require.EqualValues(t, 55, acceptanceReport[db.MilestoneHistory](t, "milestones", ownerSession).Plays)
+	require.EqualValues(t, 3, acceptanceReport[db.MilestoneHistory](t, "milestones", otherSession).Plays)
+	profilePath := "musical-profile" + date + "&range=custom&section=genres"
+	unknownProfile := acceptanceReport[db.MusicalProfile](t, profilePath+"&source=unknown", ownerSession)
+	require.EqualValues(t, 1, unknownProfile.Totals.Plays)
+	require.Zero(t, unknownProfile.Totals.Seconds)
+	require.Nil(t, unknownProfile.Tempo.Time)
+	combinedProfile := acceptanceReport[db.MusicalProfile](t, profilePath+bothSources, ownerSession)
+	require.EqualValues(t, 52, combinedProfile.Totals.Plays)
+	require.EqualValues(t, 6180, combinedProfile.Totals.Seconds)
+	require.EqualValues(t, 52, combinedProfile.Dimensions["genres"].Coverage.Unknown.Plays)
+	require.EqualValues(t, 53, acceptanceReport[db.MusicalProfile](t, profilePath, ownerSession).Totals.Plays)
+	require.EqualValues(t, 3, acceptanceReport[db.MusicalProfile](t, profilePath+bothSources, otherSession).Totals.Plays)
+
+	require.NoError(t, store.Exec(`
+		INSERT INTO navidrome_metadata_sync VALUES ('analytics-fixture',1,'{}');
+		INSERT INTO navidrome_album_metadata VALUES
+		  ('analytics-fixture','album','{"tracklist_verified":true,"declared_tracks":2,"tracks":[{"id":"one"},{"id":"two"}],"original_release_date":"1984"}',1);
+		INSERT INTO navidrome_track_metadata VALUES
+		  ('analytics-fixture',1,'one','album','matched','{"genres":["Jazz","Soul"],"bpm":100}',1),
+		  ('analytics-fixture',2,'two','album','matched','{"genres":["Soul"],"moods":["Other"]}',1)`))
+	t.Cleanup(func() {
+		require.NoError(t, store.Exec("DELETE FROM navidrome_metadata_sync WHERE source='analytics-fixture'"))
+	})
+	scope, err := db.NewAnalyticsScope(owner, []string{"spotify", "navidrome"})
+	require.NoError(t, err)
+	profile, err := store.GetScopedMusicalProfile(t.Context(), scope, db.ProfileOptions{
+		Period: db.ProfilePeriod{Start: time.Unix(start, 0), End: time.Unix(end+1, 0), Timezone: berlin},
+		Source: "analytics-fixture", Metric: "time", Credit: "fractional", Dimension: "genres", Category: "soul",
+	})
+	require.NoError(t, err)
+	genre := profile.Dimensions["genres"]
+	require.EqualValues(t, 51, genre.Coverage.Covered.Plays)
+	require.EqualValues(t, 6000, genre.Coverage.Covered.Seconds)
+	require.EqualValues(t, 1, genre.Coverage.Unknown.Plays)
+	require.EqualValues(t, 180, genre.Coverage.Unknown.Seconds)
+	require.EqualValues(t, 25, genre.Categories[0].Fraction.Plays) // Jazz wins the time tie by name.
+	require.EqualValues(t, 26, genre.Categories[1].Fraction.Plays)
+	require.EqualValues(t, 40, *profile.ReleaseAge.Time)
+	require.Len(t, profile.Tracks, 1) // The second track is covered by genre but has no estimated time.
+	require.EqualValues(t, 50, profile.Tracks[0].Plays)
+	score, err := store.GetScopedAlbumScore(t.Context(), scope, 1, "analytics-fixture", end)
+	require.NoError(t, err)
+	require.NotNil(t, score)
+	require.EqualValues(t, 51, score.Plays)
+	require.EqualValues(t, 88, score.Value) // 35 + 40 + 25 * 51² / (2 * (50²+1)), rounded.
+	require.Equal(t, 1, score.Revision)
+
+	const chartPath = "charts?at=2024-02-26&tz=Europe%2FBerlin"
+	chart := acceptanceReport[db.PersonalCharts](t, chartPath+bothSources, ownerSession)
+	require.Equal(t, "2024-03-04", chart.Frames[0].End)
+	require.EqualValues(t, 50, chart.Frames[0].Rows[0].Plays)
+	require.EqualValues(t, 3, chart.Frames[0].Rows[1].Plays)
+	require.EqualValues(t, 1, chart.Frames[0].Rows[2].Plays)
+	chartMeasuredPreference := acceptanceReport[db.PersonalCharts](t, chartPath+bothSources+"&duration_mode=measured", ownerSession)
+	require.Equal(t, chart.Duration, chartMeasuredPreference.Duration)
+	require.Equal(t, chart.Frames, chartMeasuredPreference.Frames)
+	require.EqualValues(t, 3, acceptanceReport[db.PersonalCharts](t, chartPath+bothSources, otherSession).Frames[0].Rows[0].Plays)
+
+	// Add older events outside the chart week. Only lifetime milestones and
+	// certifications in these checks should move; Profile's day is unchanged.
+	require.NoError(t, store.Exec(`WITH RECURSIVE series(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM series WHERE n<149)
+		INSERT INTO listens(user_id,track_id,listened_at,source,provenance)
+		SELECT ?,1,unixepoch('2024-01-01')+n,'navidrome','connection' FROM series`, owner))
+	trackAward := acceptanceReport[db.TrackCertifications](t, "certifications/track/1?metric=plays"+bothSources, ownerSession)
+	require.EqualValues(t, 200, trackAward.Plays)
+	require.Equal(t, start+5880, trackAward.Current.ReachedAt.Unix())
+	require.Equal(t, "gold", trackAward.Current.Tier)
+	hall := acceptanceReport[db.HallOfFame](t, "hall-of-fame?view=songs&metric=plays"+bothSources, ownerSession)
+	require.Len(t, hall.Songs, 1)
+	require.Equal(t, *trackAward.Current, hall.Songs[0].Current)
+	month := acceptanceReport[db.AchievementHistory](t, "hall-of-fame/history?month=2024-02&tz=Europe%2FBerlin&metric=plays"+bothSources, ownerSession)
+	require.Len(t, month.Timeline, 1)
+	require.Equal(t, *trackAward.Current, month.Timeline[0].Award)
+	require.Empty(t, acceptanceReport[db.HallOfFame](t, "hall-of-fame?view=songs&metric=time"+bothSources, ownerSession).Songs)
+	afterImport := acceptanceReport[db.PersonalCharts](t, chartPath+bothSources, ownerSession)
+	require.EqualValues(t, 50, afterImport.Frames[0].Rows[0].Plays)
+	require.Equal(t, "reentry", afterImport.Frames[0].Rows[0].Movement)
+	require.Equal(t, combinedProfile, acceptanceReport[db.MusicalProfile](t, profilePath+bothSources, ownerSession))
+
 	require.NoError(t, store.Exec(`CREATE TABLE acceptance_evidence AS SELECT event_id,listened_at,listened_at_nanos,measured_ms,portable_origin,portable_event,replay_namespace,external_key,spotify_timestamp_evidence FROM listens;
 		UPDATE listens SET source='navidrome',provenance='user_confirmed' WHERE event_id=200;
 		UPDATE tracks SET release_id=2,duration=150 WHERE id=1`))
@@ -269,6 +356,15 @@ func TestAnalyticsCrossPageAcceptance(t *testing.T) {
 	require.Equal(t, defaultDuration.MeasuredMS, corrected.Duration.MeasuredMS)
 	require.Equal(t, "7680000", *corrected.Duration.EstimatedMS)
 	require.EqualValues(t, 51, acceptanceReport[db.AnalyticsEntityReport](t, "entity?"+both+"&album_id=2", ownerSession).Duration.Events)
+	require.EqualValues(t, 7680, acceptanceReport[db.MusicalProfile](t, profilePath+bothSources, ownerSession).Totals.Seconds)
+	require.EqualValues(t, 150+54+1, acceptanceReport[db.MilestoneHistory](t, "milestones?"+bothSources[1:], ownerSession).Plays)
+	require.Len(t, acceptanceReport[db.HallOfFame](t, "hall-of-fame?view=songs&metric=time"+bothSources, ownerSession).Songs, 1)
+	var integrity string
+	require.NoError(t, store.QueryRow("PRAGMA integrity_check").Scan(&integrity))
+	require.Equal(t, "ok", integrity)
+	violations, err := store.Count("SELECT COUNT(*) FROM pragma_foreign_key_check")
+	require.NoError(t, err)
+	require.Zero(t, violations)
 }
 
 func TestAnalyticsRepeatSessionsSkippedCivilDate(t *testing.T) {

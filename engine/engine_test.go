@@ -5,6 +5,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strconv"
 	"testing"
@@ -18,7 +19,7 @@ import (
 
 var store *sqlite.Sqlite
 
-func getTestGetenv() func(string) string {
+func getTestGetenv(metadataFixtureURL string) func(string) string {
 	dir, err := utils.GenerateRandomString(8)
 	if err != nil {
 		panic(err)
@@ -34,6 +35,21 @@ func getTestGetenv() func(string) string {
 
 	return func(env string) string {
 		switch env {
+		case "KOITO_NAVIDROME_METADATA":
+			if metadataFixtureURL != "" {
+				return "true"
+			}
+			return ""
+		case cfg.SUBSONIC_URL_ENV:
+			if metadataFixtureURL != "" {
+				return metadataFixtureURL
+			}
+			return ""
+		case cfg.SUBSONIC_PARAMS_ENV:
+			if metadataFixtureURL != "" {
+				return "u=" + analyticsMetadataFixtureUser
+			}
+			return ""
 		case cfg.ENABLE_STRUCTURED_LOGGING_ENV:
 			return "true"
 		case cfg.LOG_LEVEL_ENV:
@@ -77,7 +93,20 @@ func TestMain(m *testing.M) {
 	// 	log.Fatalf("Could not start resource: %s", err)
 	// }
 
-	getenv := getTestGetenv()
+	var metadataFixture *httptest.Server
+	var metadataFixtureURL string
+	if os.Getenv("KOITO_TEST_ANALYTICS_METADATA") == "1" {
+		metadataFixture = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/rest/ping.view" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"subsonic-response":{"status":"ok"}}`)
+		}))
+		metadataFixtureURL = metadataFixture.URL
+	}
+	getenv := getTestGetenv(metadataFixtureURL)
 	err := cfg.Load(getenv, "test")
 	if err != nil {
 		log.Fatalf("Could not load cfg: %s", err)
@@ -118,6 +147,9 @@ func TestMain(m *testing.M) {
 	}
 
 	code := m.Run()
+	if metadataFixture != nil {
+		metadataFixture.Close()
+	}
 
 	// You can't defer this because os.Exit doesn't care for defer
 	// if err := pool.Purge(resource); err != nil {

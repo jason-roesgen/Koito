@@ -1,6 +1,8 @@
 package engine_test
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,20 +12,30 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gabehf/koito/internal/cfg"
 	"github.com/gabehf/koito/internal/db"
 	"github.com/gabehf/koito/internal/models"
 	"github.com/stretchr/testify/require"
 )
 
 func BenchmarkAnalyticsMixedHTTP(b *testing.B) {
-	benchmarkAnalyticsMixedHTTP(b, false)
+	benchmarkAnalyticsMixedHTTP(b, false, false)
 }
 
 func BenchmarkAnalyticsMixedWithChartsHTTP(b *testing.B) {
-	benchmarkAnalyticsMixedHTTP(b, true)
+	benchmarkAnalyticsMixedHTTP(b, true, false)
 }
 
-func benchmarkAnalyticsMixedHTTP(b *testing.B, includeCharts bool) {
+const analyticsMetadataFixtureUser = "analytics-fixture"
+
+func BenchmarkAnalyticsFinalMixedHTTP(b *testing.B) {
+	if enabled, _, _, _ := cfg.NavidromeMetadataConfig(); !enabled {
+		b.Skip("run with KOITO_TEST_ANALYTICS_METADATA=1")
+	}
+	benchmarkAnalyticsMixedHTTP(b, true, true)
+}
+
+func benchmarkAnalyticsMixedHTTP(b *testing.B, includeCharts, final bool) {
 	ctx := b.Context()
 	session, err := store.SaveSession(ctx, 1, time.Now().Add(time.Hour), false)
 	require.NoError(b, err)
@@ -47,11 +59,25 @@ func benchmarkAnalyticsMixedHTTP(b *testing.B, includeCharts bool) {
 				CASE WHEN i%10 BETWEEN 2 AND 3 THEN 'unclassified' ELSE 'user_confirmed' END,
 				CASE WHEN i%10<2 THEN i%300000 END FROM n;
 		ANALYZE`, other.ID))
+	if final {
+		_, baseURL, _, _ := cfg.NavidromeMetadataConfig()
+		metadata := fmt.Sprintf("%x", sha256.Sum256([]byte(baseURL+"\x00"+analyticsMetadataFixtureUser+"\x00")))
+		require.NoError(b, store.Exec(`
+			INSERT INTO navidrome_metadata_sync VALUES (?,1,'{}');
+			INSERT INTO navidrome_track_metadata
+			SELECT ?,id,'song-'||id,NULL,'matched',
+				printf('{"genres":["Genre %d","Shared"],"moods":["Mood %d"],"bpm":%d}',id%40,id%12,70+id%105),1 FROM tracks;
+			INSERT INTO track_aliases VALUES(1,'Synthetic chart leader','fixture',1);
+			UPDATE listens SET track_id=1 WHERE event_id BETWEEN 1 AND 4000
+			  AND user_id=1 AND source IN ('navidrome','spotify');
+			ANALYZE`, metadata, metadata))
+	}
 	const source = "&source=navidrome&source=spotify"
-	work := []struct {
+	type pageFlow struct {
 		name  string
 		paths []string
-	}{
+	}
+	work := []pageFlow{
 		{"dashboard", []string{"overview?period=all_time", "activity?period=all_time", "hourly?period=all_time", "history?period=all_time&limit=28", "rankings?period=all_time&limit=10"}},
 		{"entity", []string{"entity?artist_id=1&period=all_time", "history?artist_id=1&period=all_time&limit=11", "rankings?artist_id=1&kind=tracks%2Calbums&limit=99"}},
 		{"full-ranking", []string{"rankings?kind=tracks&page=10&limit=20&rank_by=time&duration_mode=hybrid"}},
@@ -59,14 +85,18 @@ func benchmarkAnalyticsMixedHTTP(b *testing.B, includeCharts bool) {
 	}
 
 	if includeCharts {
-		work = append(work, struct {
-			name  string
-			paths []string
-		}{"charts", []string{
+		work = append(work, pageFlow{"charts", []string{
 			"charts?kind=songs&period=weekly&at=2021-10-11",
 			"charts?kind=artists&period=monthly&rank_by=time&duration_mode=hybrid&at=2021-10-01",
 			"charts?kind=songs&period=weekly&view=race&from=2021-01-04&to=2021-10-25",
 		}})
+	}
+
+	if final {
+		work = append(work,
+			pageFlow{"certifications", []string{"hall-of-fame?view=songs&metric=time", "hall-of-fame/history?month=2020-09&tz=UTC&metric=plays"}},
+			pageFlow{"profile", []string{"musical-profile?section=genres&rank_by=time&category=shared", "musical-profile?range=month&month=2021-10&section=moods&tz=UTC"}},
+		)
 	}
 
 	client := &http.Client{Timeout: 20 * time.Second}
@@ -90,6 +120,31 @@ func benchmarkAnalyticsMixedHTTP(b *testing.B, includeCharts bool) {
 		_, err = io.Copy(io.Discard, res.Body)
 		return res.StatusCode, time.Since(start), err
 	}
+	if final {
+		for _, probe := range []struct{ path, key string }{
+			{"hall-of-fame?view=songs&metric=time", "songs"},
+			{"hall-of-fame/history?month=2020-09&tz=UTC&metric=plays", "timeline"},
+			{"musical-profile?section=genres&rank_by=time&category=shared", "source_available"},
+		} {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, host()+acceptanceAPI+probe.path+source, nil)
+			require.NoError(b, err)
+			req.AddCookie(&http.Cookie{Name: "koito_session", Value: session.ID.String()})
+			resp, err := client.Do(req)
+			require.NoError(b, err)
+			var result map[string]json.RawMessage
+			err = json.NewDecoder(resp.Body).Decode(&result)
+			require.NoError(b, resp.Body.Close())
+			require.Equal(b, http.StatusOK, resp.StatusCode)
+			require.NoError(b, err)
+			if probe.key == "source_available" {
+				require.Equal(b, "true", string(result[probe.key]))
+			} else {
+				var rows []json.RawMessage
+				require.NoError(b, json.Unmarshal(result[probe.key], &rows))
+				require.NotEmpty(b, rows)
+			}
+		}
+	}
 	const submissions = 40
 	const rounds = 3
 	// Each invocation measures complete sequential page flows concurrently
@@ -98,19 +153,22 @@ func benchmarkAnalyticsMixedHTTP(b *testing.B, includeCharts bool) {
 		start := make(chan struct{})
 		errs := make(chan error, len(work)+1)
 		pageTimes := make([][]time.Duration, len(work))
+		readTimes := make([][][]time.Duration, len(work))
 		var submissionTimes []time.Duration
 		var readers sync.WaitGroup
 		for i, feature := range work {
 			readers.Go(func() {
 				<-start
+				readTimes[i] = make([][]time.Duration, len(feature.paths))
 				for range rounds {
 					wall := time.Now()
-					for _, path := range feature.paths {
-						code, _, err := request(http.MethodGet, acceptanceAPI+path+source, "")
+					for j, path := range feature.paths {
+						code, elapsed, err := request(http.MethodGet, acceptanceAPI+path+source, "")
 						if err != nil || code != http.StatusOK {
 							errs <- fmt.Errorf("%s: HTTP %d (%v)", path, code, err)
 							return
 						}
+						readTimes[i][j] = append(readTimes[i][j], elapsed)
 					}
 					pageTimes[i] = append(pageTimes[i], time.Since(wall))
 				}
@@ -160,6 +218,11 @@ func benchmarkAnalyticsMixedHTTP(b *testing.B, includeCharts bool) {
 		require.NoError(b, store.Exec("DELETE FROM listens WHERE ingestion='listenbrainz'"))
 		for i, times := range pageTimes {
 			b.Logf("mixed %s page flow: %v", work[i].name, times)
+			if final {
+				for j, path := range work[i].paths {
+					b.Logf("mixed read %s: %v", path, readTimes[i][j])
+				}
+			}
 		}
 		sort.Slice(submissionTimes, func(i, j int) bool { return submissionTimes[i] < submissionTimes[j] })
 		b.Logf("mixed writes: %d acknowledged and persisted exactly once; p50 %s; p95 %s; max %s; %d HTTP 503 responses",
