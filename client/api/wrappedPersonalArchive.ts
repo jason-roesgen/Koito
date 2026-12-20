@@ -19,7 +19,7 @@ export type PersonalWrappedPreview = {
   report: WrappedYear & {
     sources: AnalyticsSource[];
     duration: DurationBreakdown;
-    generation: { scope: "personal"; cutoff_exclusive: string };
+    generation: NonNullable<WrappedYear["generation"]>;
   };
 };
 
@@ -33,36 +33,45 @@ export type PersonalWrappedOptions = {
 export const personalEditionPath = "/apis/web/v1/wrapped/personal-editions";
 export const personalEditionURL = (id: string) => `${personalEditionPath}/${encodeURIComponent(id)}`;
 
+export const personalPreviewURL = (id: string) =>
+  `${personalEditionPath}/preview/${encodeURIComponent(id)}`;
+
+export class WrappedArchiveRequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const result = await fetch(url, { ...options, cache: "no-store" });
   if (!result.ok) {
     const body = await result.json().catch(() => null);
-    throw new Error(body?.error || "Wrapped archive request failed.");
+    throw new WrappedArchiveRequestError(body?.error || "Wrapped archive request failed.", result.status);
   }
   return result.status === 204 ? undefined as T : await result.json() as T;
 }
 
-function post<T>(url: string, payload: object) {
+function post<T>(url: string, payload: object, signal?: AbortSignal) {
   return request<T>(url, {
-    method: "POST",
+    method: "POST", signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
 }
 
-export function previewPersonalWrapped(options: PersonalWrappedOptions, timezone: string) {
-  return post<PersonalWrappedPreview>(`${personalEditionPath}/preview?${new URLSearchParams({ tz: timezone })}`, options);
+export function previewPersonalWrapped(options: PersonalWrappedOptions, timezone: string, signal?: AbortSignal) {
+  return post<PersonalWrappedPreview>(`${personalEditionPath}/preview?${new URLSearchParams({ tz: timezone })}`, options, signal);
 }
 
-export function savePersonalWrapped(reference: string, name: string) {
-  return post<PersonalWrappedEdition>(personalEditionPath, { reference, name });
+export function savePersonalWrapped(reference: string, name: string, signal?: AbortSignal) {
+  return post<PersonalWrappedEdition>(personalEditionPath, { reference, name }, signal);
 }
 
 export const listPersonalWrapped = (signal: AbortSignal) =>
   request<PersonalWrappedEdition[]>(personalEditionPath, { signal });
 
-export const deletePersonalWrapped = (id: string) =>
-  request<void>(personalEditionURL(id), { method: "DELETE" });
+export const deletePersonalWrapped = (id: string, signal?: AbortSignal) =>
+  request<void>(personalEditionURL(id), { method: "DELETE", signal });
 
-export const discardPersonalWrappedPreview = (id: string) =>
-  request<void>(`${personalEditionPath}/preview/${encodeURIComponent(id)}`, { method: "DELETE" });
+export const discardPersonalWrappedPreview = (id: string, signal?: AbortSignal) =>
+  request<void>(personalPreviewURL(id), { method: "DELETE", signal });

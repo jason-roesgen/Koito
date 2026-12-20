@@ -1,3 +1,4 @@
+import type { AnalyticsSource, DurationBreakdown, DurationMode } from "./analytics";
 import type { MusicalProfile } from "./musicalProfile";
 import type { WrappedAlbumScores } from "./albumScore";
 import type { AchievementSummary } from "./achievements";
@@ -27,10 +28,21 @@ export type WrappedRanking = {
   image: string;
   plays: number;
   estimated_seconds: number;
+  duration?: DurationBreakdown;
 };
 
 export type WrappedYear = {
   schema_version: 1;
+  sources?: AnalyticsSource[];
+  duration?: DurationBreakdown;
+  hourly_duration?: DurationBreakdown[];
+  generation?: {
+    scope: "personal";
+    cutoff_exclusive: string;
+    duration_mode: DurationMode;
+    chapter_time_basis: string;
+    methodologies: Record<string, number>;
+  };
   musical_identity: WrappedIdentity;
   musical_profile?: MusicalProfile;
   album_scores?: WrappedAlbumScores;

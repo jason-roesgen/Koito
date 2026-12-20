@@ -20,7 +20,7 @@ export default function AnalyticsScopeSelector() {
     : pathname === "/hall-of-fame" ? "Applies to certifications and monthly award history."
     : pathname === "/musical-profile" ? "Applies to the plays and estimated time used by Musical Profile."
     : pathname === "/wrapped/archive-preview" ? "The archive preview has its own source and duration controls."
-    : pathname.startsWith("/wrapped") ? "Live Wrapped uses instance-wide history. Saved editions retain their original scope."
+    : pathname.startsWith("/wrapped") ? "Wrapped Studio has its own report settings. Previews and saved editions retain their original scope."
     : pathname === "/charts" ? "Applies to standings, careers, Number Ones, records and races."
     : pathname === "/rewind" ? "Applies to personal Rewind totals, first-recorded counts and rankings."
     : pathname === "/listening-evolution" ? "Applies to Repeat Sessions and Daily Loops."

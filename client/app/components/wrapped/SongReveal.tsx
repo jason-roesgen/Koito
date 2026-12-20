@@ -1,3 +1,5 @@
+import { formatListeningDuration } from "~/utils/formatListeningDuration";
+import { wrappedDurationCoverage, wrappedDurationLabel } from "~/utils/wrappedMetric";
 import { useState } from "react";
 import { Link } from "react-router";
 import { Music } from "lucide-react";
@@ -24,7 +26,7 @@ export function SongReveal({ track, rank, story, report }: {
         {track.image ? <img alt="" src={track.image} /> : <Music aria-hidden="true" />}
       </div>
       <div className="wrapped-song-copy">
-        <p className="wrapped-song-placement">#{rank} by {report.rank_by === "time" ? "estimated listening time" : "plays"}</p>
+        <p className="wrapped-song-placement">#{rank} by {report.rank_by === "time" ? (track.duration ? wrappedDurationLabel(track.duration).toLowerCase() : "estimated listening time") : "plays"}</p>
         <h2 className="wrapped-song-title" id="wrapped-chapter-title"><Link to={`/track/${track.id}`}>{track.name}</Link></h2>
         <p className="wrapped-song-story">{story.headline}</p>
         <p className="wrapped-song-evidence">{story.evidence}</p>
@@ -50,7 +52,10 @@ function SongDetails({ track, detail, report }: { track: WrappedRanking; detail:
     <div className="wrapped-song-details-body">
       <dl className="wrapped-song-facts">
         <div><dt>Recorded plays</dt><dd>{track.plays.toLocaleString()}</dd></div>
-        <div><dt>Estimated listening</dt><dd>{track.estimated_seconds ? durationLabel(track.estimated_seconds) : "Unavailable"}</dd></div>
+        {track.duration ? <div><dt>{wrappedDurationLabel(track.duration)}</dt>
+          <dd>{formatListeningDuration(track.duration.selected_ms)}</dd>
+          <dd className="wrapped-caption">{wrappedDurationCoverage(track.duration)}</dd></div>
+          : <div><dt>Estimated listening</dt><dd>{track.estimated_seconds ? durationLabel(track.estimated_seconds) : "Unavailable"}</dd></div>}
         {detail.first_recorded_at && <div><dt>First recorded play</dt><dd>{dateLabel(detail.first_recorded_at, zone)}</dd></div>}
         {detail.longest_repeat && <div><dt>Longest repeat</dt><dd>{detail.longest_repeat.plays} plays · {dateLabel(detail.longest_repeat.started_at, zone)}</dd></div>}
         {detail.biggest_day && <div><dt>Biggest day</dt><dd>{detail.biggest_day.plays} plays · {civilLabel(detail.biggest_day.date)}</dd></div>}

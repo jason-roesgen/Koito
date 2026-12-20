@@ -1,6 +1,8 @@
+import { formatListeningDuration } from "~/utils/formatListeningDuration";
+import { wrappedDurationCoverage, wrappedDurationLabel, wrappedSourceLabel, wrappedWholeMinutes } from "~/utils/wrappedMetric";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowDownToLine, ArrowLeft, ArrowRight, Maximize, Minimize, Music } from "lucide-react";
-import { Form, Link, useLoaderData, useNavigation, useSearchParams, type LoaderFunctionArgs } from "react-router";
+import { Form, Link, isRouteErrorResponse, useLoaderData, useNavigation, useRouteError, useSearchParams, type LoaderFunctionArgs } from "react-router";
 import type { WrappedRanking, WrappedYear } from "api/wrapped";
 import { albumScoreLabel, type WrappedAlbumScores } from "api/albumScore";
 import { AlbumScoreBreakdown } from "../components/AlbumScore";
@@ -28,6 +30,17 @@ import { profileChapterSelection, profileStoryReady, profileWorldKeys, WrappedPr
 
 export async function clientLoader({ request }: LoaderFunctionArgs) {
   return loadWrappedView(request);
+}
+
+export function ErrorBoundary() {
+  const error = useRouteError();
+  const message = isRouteErrorResponse(error) && typeof error.data === "string"
+    ? error.data : "Couldn’t load Wrapped.";
+  return <main className="wrapped-page space-y-3">
+    <h1 className="wrapped-brand">Koito Wrapped</h1>
+    <p role="alert">{message}</p>
+    <Link className="wrapped-action" to="/wrapped/studio">Open Wrapped Studio</Link>
+  </main>;
 }
 
 const formatNumber = (value: number) => value.toLocaleString();
@@ -72,14 +85,17 @@ function RankingSlide({ items, kind, byTime }: {
 }) {
   const [first, ...rest] = items;
   const value = (item: WrappedRanking) =>
-    byTime ? durationLabel(item.estimated_seconds) : `${formatNumber(item.plays)} plays`;
+    byTime ? item.duration ? formatListeningDuration(item.duration.selected_ms) : durationLabel(item.estimated_seconds)
+      : `${formatNumber(item.plays)} plays`;
+  const method = byTime && first.duration ? wrappedDurationLabel(first.duration) : undefined;
   return (
     <div className="wrapped-rankings">
       <div className="wrapped-leader">
         <Art item={first} />
         <div className="wrapped-leader-copy">
           <Link to={`/${kind}/${first.id}`} className="wrapped-leader-name">{first.name}</Link>
-          <p>{value(first)}{byTime ? " estimated" : ""}</p>
+          <p>{value(first)}{byTime && !method ? " estimated" : ""}</p>
+          {method && <p className="wrapped-caption">{method} · {wrappedDurationCoverage(first.duration!)}</p>}
         </div>
       </div>
       {rest.length > 0 && (
@@ -87,7 +103,7 @@ function RankingSlide({ items, kind, byTime }: {
           {rest.map((item, index) => (
             <li key={item.id} style={{ "--reveal": `${140 + index * 110}ms` } as CSSProperties}>
               <Link to={`/${kind}/${item.id}`}>{item.name}</Link>
-              <span>{value(item)}</span>
+              <span>{value(item)}{byTime && item.duration && <small className="block">{wrappedDurationCoverage(item.duration)}</small>}</span>
             </li>
           ))}
         </ol>
@@ -146,8 +162,8 @@ export function createWrappedChapters(data: WrappedYear, stories: ReturnType<typ
     slides.push({ theme: "totals", name: "Totals", title: "Time well played", content: (
       <>
         <div className="wrapped-total-hero">
-          <strong>{totals.plays_with_known_duration ? <Count value={totals.estimated_seconds} format={listeningMinutesLabel} /> : "Unavailable"}</strong>
-          <p>Estimated listening time</p>
+          <strong>{data.duration ? wrappedWholeMinutes(data.duration.selected_ms) : totals.plays_with_known_duration ? <Count value={totals.estimated_seconds} format={listeningMinutesLabel} /> : "Unavailable"}</strong>
+          <p>{data.duration ? wrappedDurationLabel(data.duration) : "Estimated listening time"}</p>
         </div>
         <dl className="wrapped-totals">
           {([
@@ -155,7 +171,8 @@ export function createWrappedChapters(data: WrappedYear, stories: ReturnType<typ
             ["Unique songs", totals.unique_tracks], ["Unique artists", totals.unique_artists], ["Unique albums", totals.unique_albums],
           ] as const).map(([label, value]) => <div key={label}><dt>{label}</dt><dd><Count value={value} /></dd></div>)}
         </dl>
-        <p className="wrapped-caption">Estimated from catalog durations for {formatNumber(totals.plays_with_known_duration)} of {formatNumber(totals.plays)} plays.</p>
+        <p className="wrapped-caption">{data.duration ? wrappedDurationCoverage(data.duration)
+          : `Estimated from catalog durations for ${formatNumber(totals.plays_with_known_duration)} of ${formatNumber(totals.plays)} plays.`}</p>
       </>
     ) });
     if (data.bookends.first) {
@@ -181,8 +198,8 @@ export function createWrappedChapters(data: WrappedYear, stories: ReturnType<typ
       slides.push({ theme: "artist-collection", name: "Artist collection", title: "Your artist collection",
         content: <ArtistCollection report={data} onSelect={selectDetails} /> });
     }
-    if (byTime && !totals.plays_with_known_duration) {
-      slides.push({ theme: "track", name: "Rankings", title: "Listening time unavailable", content: <p className="wrapped-intro">Switch to Plays to see your rankings for this year.</p> });
+    if (byTime && (data.duration ? data.duration.selected_ms === null : !totals.plays_with_known_duration)) {
+      slides.push({ theme: "track", name: "Rankings", title: "Listening time unavailable", content: <p className="wrapped-intro">Choose Plays in Studio to see your rankings for this year.</p> });
     }
     slides.push(
       { theme: "chart-race", name: "Chart race", title: "The year in charts", content: <ChartRace report={data} onSelect={selectDetails} /> },
@@ -335,6 +352,7 @@ function Presentation({ data, initialChapter }: { data: WrappedYear; initialChap
             </button>
           </div>
         </div>
+        {data.generation && <p className="wrapped-caption">{wrappedSourceLabel(data.sources ?? [])} · {data.period.year}{data.duration && ` · ${wrappedDurationLabel(data.duration)}`}</p>}
         {soundtrackAvailable && <Soundtrack track={soundtrack} synthetic={data.dataset === "synthetic"} />}
         <section key={current.name} className="wrapped-slide" aria-labelledby="wrapped-chapter-title">
           {current.title && <h2 id="wrapped-chapter-title" className="wrapped-title">{current.title}</h2>}
@@ -414,7 +432,7 @@ function chapterSoundtrack(data: WrappedYear, theme: string, selection: ExportSe
 }
 
 export default function WrappedPage() {
-  const { report, saved } = useLoaderData<typeof clientLoader>();
+  const { report, saved, preview } = useLoaderData<typeof clientLoader>();
   const navigation = useNavigation();
   const [params] = useSearchParams();
   const { period } = report;
@@ -425,21 +443,26 @@ export default function WrappedPage() {
         <div>
           <h1 className="wrapped-brand">Koito Wrapped</h1>
           <p className="wrapped-caption">
-            {saved ? `Saved edition · ${saved.edition.name}` : period.calendar_year_complete ? "Live recap" : "Live preview"}
+            {saved ? `Saved edition · ${saved.edition.name}` : preview ? "Reviewed personal preview" : period.calendar_year_complete ? "Live recap" : "Live preview"}
             {" · "}{period.calendar_year_complete ? "Full calendar year" : "Year in progress"} · {period.timezone} · {report.dataset === "synthetic" ? "Synthetic history" : "Recorded history"}
           </p>
         </div>
-        {saved ? <Link className="wrapped-action" to={`/wrapped${wrappedViewQuery(report)}`}>Open live recap</Link> :
+        {report.generation ? <p className="wrapped-caption">Cutoff {new Intl.DateTimeFormat(undefined, {
+          dateStyle: "medium", timeStyle: "medium", timeZone: period.timezone,
+        }).format(new Date(report.generation.cutoff_exclusive))} (exclusive)</p> :
+        saved ? <Link className="wrapped-action" to={`/wrapped${wrappedViewQuery(report)}`}>Open live recap</Link> :
         <Form method="get" className="wrapped-controls" key={`${period.year}:${report.rank_by}`}>
           <label>Year <input name="year" type="number" min={1} max={period.current_year} required defaultValue={period.year} /></label>
           <label>Rank by <select name="rank_by" defaultValue={report.rank_by}><option value="plays">Plays</option><option value="time">Listening time</option></select></label>
           <button type="submit" className="wrapped-action" disabled={navigation.state !== "idle"}>Go</button>
         </Form>}
-        <Link className="wrapped-action" to={`/wrapped/studio${wrappedViewQuery(report, saved?.edition)}`}>Wrapped Studio</Link>
+        <Link className="wrapped-action" to={`/wrapped/studio${wrappedViewQuery(report, saved?.edition, undefined, preview)}`}>Wrapped Studio</Link>
       </header>
-      <Presentation key={`${saved?.edition.id ?? period.year}:${report.rank_by}:${chapter ?? ""}`} data={report} initialChapter={chapter} />
+      <Presentation key={`${saved?.edition.id ?? preview?.reference ?? period.year}:${report.rank_by}:${chapter ?? ""}`} data={report} initialChapter={chapter} />
       <div className="wrapped-footer">
-        <p className="wrapped-caption">Totals reflect the listens recorded in Koito. Historical coverage can be incomplete.</p>
+        <p className="wrapped-caption">{report.generation
+          ? "Historical charts and song timelines use catalog estimates for time. Certifications, Musical Profile and Album Score keep their own rules."
+          : "Totals reflect the listens recorded in Koito. Historical coverage can be incomplete."}</p>
         <button type="button" className="wrapped-action" onClick={() => downloadWrappedJSON(report, wrappedJSONName(report, saved?.edition))}><ArrowDownToLine size={17} /> Download annual JSON</button>
       </div>
     </main>

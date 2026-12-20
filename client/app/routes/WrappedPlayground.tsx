@@ -1,3 +1,4 @@
+import { wrappedDurationLabel, wrappedWholeMinutes } from "~/utils/wrappedMetric";
 import { useState, type CSSProperties } from "react";
 import { AudioLines, ChevronLeft, ChevronRight, Disc3, RotateCcw, Shield, Sparkles } from "lucide-react";
 import { Link, useLoaderData, type LoaderFunctionArgs } from "react-router";
@@ -8,6 +9,7 @@ import { loadWrappedView, wrappedViewQuery } from "api/wrappedArchive";
 import { Soundtrack, useSoundtrackAvailability } from "~/components/wrapped/Soundtrack";
 import "./wrapped.css";
 import "./wrapped-playground.css";
+export { ErrorBoundary } from "./WrappedPage";
 
 const directions = [
   { id: "cosmic", name: "Cosmic" },
@@ -59,7 +61,8 @@ function scenesFor(report: WrappedYear): Record<Chapter, Scene> {
     totals: { label: "Listening totals", title: "Time in rotation", number: number(totals.plays), note: "Recorded plays",
       figures: [{ label: "Active days", value: number(totals.active_days) },
         { label: "Songs", value: number(totals.unique_tracks) },
-        { label: "Estimated hours", value: number(Math.round(totals.estimated_seconds / 3600)) }] },
+        report.duration ? { label: wrappedDurationLabel(report.duration), value: wrappedWholeMinutes(report.duration.selected_ms) }
+          : { label: "Estimated hours", value: number(Math.round(totals.estimated_seconds / 3600)) }] },
     artists: { label: "Artist collectible", title: artist?.name ?? "No artist ranked", number: artist ? "#1" : undefined,
       art: artist?.image, note: artist ? `${number(artist.plays)} plays this year` : undefined,
       figures: artistCard ? [{ label: "Lifetime plays through cutoff", value: number(artistCard.lifetime_plays) }] : undefined,
@@ -93,7 +96,7 @@ function Rhythm({ report, chapter }: { report: WrappedYear; chapter: Chapter }) 
 }
 
 export default function WrappedPlayground() {
-  const { report, saved } = useLoaderData<typeof clientLoader>();
+  const { report, saved, preview } = useLoaderData<typeof clientLoader>();
   const [direction, setDirection] = useState<typeof directions[number]["id"]>("cosmic");
   const [chapterIndex, setChapter] = useState(0);
   const [revision, replay] = useState(0);
@@ -103,10 +106,10 @@ export default function WrappedPlayground() {
   const scene = scenesFor(report)[chapter.id];
   const track = report.top_tracks[0];
   const move = (offset: number) => setChapter(index => (index + offset + chapters.length) % chapters.length);
-  const studio = `/wrapped/studio${wrappedViewQuery(report, saved?.edition)}`;
+  const studio = `/wrapped/studio${wrappedViewQuery(report, saved?.edition, undefined, preview)}`;
   return <main className="playground">
     <header className="playground-header">
-      <div><h1>Wrapped playground</h1><p>{report.period.year} · {saved ? saved.edition.name : report.dataset === "synthetic" ? "Synthetic recap" : "Live recap"}</p></div>
+      <div><h1>Wrapped playground</h1><p>{report.period.year} · {saved ? saved.edition.name : preview ? "Reviewed personal preview" : report.dataset === "synthetic" ? "Synthetic recap" : "Live recap"}</p></div>
       <Link to={studio}>Back to Studio</Link>
     </header>
     <nav aria-label="Visual directions" className="playground-directions">

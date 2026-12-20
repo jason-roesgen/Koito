@@ -1,3 +1,4 @@
+import { wrappedSourceLabel } from "~/utils/wrappedMetric";
 import { useEffect, useRef, useState } from "react";
 import { ArrowDownToLine } from "lucide-react";
 import type { WrappedYear } from "api/wrapped";
@@ -32,6 +33,9 @@ export function WrappedExports({ report, chapters, current, stories, selection, 
     setProgress("Rendering…");
     const year = report.period.year;
     const prefix = `koito-wrapped-${year}-${shape}`;
+    const provenance = report.generation ? `${wrappedSourceLabel(report.sources ?? [])} · Through ${new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium", timeStyle: "short", timeZone: report.period.timezone,
+    }).format(new Date(report.generation.cutoff_exclusive))} (exclusive)` : undefined;
     const cache = zip ? createWrappedArtworkCache(job.signal) : undefined;
     try {
       let file: Blob, name: string;
@@ -41,7 +45,7 @@ export function WrappedExports({ report, chapters, current, stories, selection, 
         for (const [i, scene] of scenes.entries()) {
           job.signal.throwIfAborted();
           setProgress(`Rendering ${i + 1} of ${scenes.length} images…`);
-          const png = await renderWrappedPNG(scene, shape, year, job.signal, report.dataset === "synthetic", cache?.load);
+          const png = await renderWrappedPNG(scene, shape, year, job.signal, report.dataset === "synthetic", cache?.load, provenance);
           cache?.trim();
           await archive.add(`${String(i + 1).padStart(2, "0")}-${scene.name}.png`, png);
         }
@@ -51,7 +55,7 @@ export function WrappedExports({ report, chapters, current, stories, selection, 
         const chapter = subject === "rankings" ? rankings : subject === "awards" ? awards : subject === "identity" ? identity : current;
         const scene = preview && subject === "current" ? preview : wrappedScene(report, chapter, stories, twoFaces && subject === "other-face"
           ? { ...selection, back: !selection.back } : selection);
-        file = await renderWrappedPNG(scene, shape, year, job.signal, report.dataset === "synthetic");
+        file = await renderWrappedPNG(scene, shape, year, job.signal, report.dataset === "synthetic", undefined, provenance);
         name = `${prefix}-${scene.name}.png`;
       }
       job.signal.throwIfAborted();
