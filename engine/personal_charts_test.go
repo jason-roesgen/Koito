@@ -70,4 +70,13 @@ func TestPersonalChartsScopedHTTP(t *testing.T) {
 	legacy := acceptanceResponse(t, "/apis/web/v1/"+rangeQuery, first, "", http.StatusOK)
 	require.NotContains(t, string(legacy), `"sources"`)
 	require.Contains(t, string(legacy), `"plays":2`)
+	require.NoError(t, store.Exec(`INSERT INTO listens(user_id,track_id,listened_at,source,provenance)
+		VALUES (?,1,unixepoch('2021-01-01'),'spotify','import_format')`, owner))
+	week53 := acceptanceReport[db.PersonalCharts](t, "charts?at=2020-12-28&tz=UTC&source=spotify", first)
+	require.Equal(t, "2020-12-28", week53.Frames[0].Start)
+	require.Equal(t, "2021-01-04", week53.Frames[0].End)
+	require.EqualValues(t, 1, week53.Frames[0].Rows[0].Plays)
+	acceptanceResponse(t, acceptanceAPI+"overview?year=2020&week=53&tz=UTC&source=spotify", first, "", http.StatusOK)
+	acceptanceResponse(t, acceptanceAPI+"overview?year=2021&week=53&tz=UTC&source=spotify", first, "", http.StatusBadRequest)
+
 }

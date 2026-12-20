@@ -1,6 +1,6 @@
 # Source-aware analytics
 
-Last updated 20 December 2026 · Phase 4.5 source-aware Personal Music Charts.
+Last updated 20 December 2026 · Phase 4.6A chart acceptance and remaining personal analytics.
 
 Phase 4.1 adds a personal dashboard overview, activity calendar and listening history and preserves the existing instance-wide dashboard as the default. It requires no schema migration. The existing migration 019 and portable history v4 remain in use.
 
@@ -21,9 +21,9 @@ The global toolbar offers the instance-wide legacy view, all of the signed-in li
 
 The current choice lives in session storage and survives in-app navigation and refresh. **Save as default** explicitly updates local storage for that browser. **Use default** restores the saved selection without changing it. The namespace distinguishes accounts, database installations, browser origins and demo fixtures. A username change starts a fresh preference namespace. Browser preferences do not sync across devices or profiles. When browser storage is unavailable, the current selection works in memory.
 
-The personal dashboard period controls the overview, calendar, hourly listening, recent listens and top artists, albums and tracks. The full history page uses the global source and its own URL date filters. Changing source resets history to page one. Query keys identify account, source and filters, and requests consume cancellation signals. Event deletion continues through the existing authorized event-ID API. Successful deletion refreshes the affected statistics and listings. Milestones retain instance-wide results. The instance-wide option retains the legacy dashboard and full chart queries. The legacy now-playing indicator appears in instance-wide recent history. See Phases 4.3C and 4.3D below for other pages that share the personal scope.
+The personal dashboard period controls the overview, calendar, hourly listening, recent listens and top artists, albums and tracks. The full history page uses the global source and its own URL date filters. Changing source resets history to page one. Query keys identify account, source and filters, and requests consume cancellation signals. Event deletion continues through the existing authorized event-ID API. Successful deletion refreshes the affected statistics and listings. Milestones follow the source choice and stay all-time. The instance-wide option retains the legacy dashboard and full chart queries. The legacy now-playing indicator appears in instance-wide recent history. See Phases 4.3C and 4.3D below for other pages that share the personal scope.
 
-## Query inventory and next checkpoints
+## Initial query inventory and integration plan
 
 | Surface | Phase 4.1 boundary and integration |
 | --- | --- |
@@ -242,7 +242,7 @@ Two measured operations per case used the retained 260,000-event Hall of Fame fi
 
 Peak process RSS was 173.3 MiB including fixture creation, SQLite caches and all cases. Eligibility used the existing owner/time index and temporary grouping. Crossing lookups and the history probe used the existing track/time index. Catalog duration eligibility joins after grouping listens by track. No migration, extra index or persisted award cache was introduced. Native ARM64 and real mixed storage workloads remain open.
 
-The next checkpoint should audit Personal Music Charts against the accepted scope, calendar and ranking contracts before integrating the separate branch. Keep chart history definitions, sorting and publication gates independently reviewable.
+Phase 4.5 audited Personal Music Charts against the accepted scope, calendar and ranking contracts before integrating the separate branch. Chart history definitions and publication gates remain independently reviewable.
 
 ## Phase 4.5 · Source-aware Personal Music Charts
 
@@ -254,4 +254,36 @@ Personal charts use one session-derived owner and the shared repeated-source eve
 
 The existing one-calculation guard is shared across legacy and personal requests. Locally tested mixed HTTP activity included 48 analytics reads and 40 successful scrobbles persisted exactly once with no retryable 503 responses. The guard returned 429 for an overlapping chart request. No migration, index or persistent chart cache was added. The full methodology, query plans and desktop measurements are in [Personal Music Charts](client/PERSONAL_CHARTS.md).
 
-Phase 4.6 should independently verify chart careers, re-entries, No. 1 runs and overlapping mixed requests across scopes on native ARM64 and physical Pi storage. Include historical timezone boundaries, coverage at the Top 100 cutoff and deployed frontend behavior before production validation.
+Phase 4.6A completed targeted chart acceptance on disposable SQLite and Chromium. Native ARM64 and mixed Pi 4 workloads remain release gates.
+
+## Phase 4.6A · Chart acceptance and remaining personal analytics
+
+The original chart branch at `3c3179c` remains independent. The integrated backend and UI were compared with the original, including provisional-only career pagination, explicit offsets for server-local cutoffs and invalid-demo-filter handling. Focused regressions and browser checks covered weekly, monthly and yearly calendars, owner and source isolation, exact time ranks, known zero versus unavailable time, Top 100 depth and deterministic ties, movement and re-entries, career pagination, Number Ones, records and race. The weekly chart for 2020 ISO week 53 starts on 28 December and ends on 4 January. The shared calendar API rejects week 53 of 2021. Chart requests continue to use aligned calendar start dates. The legacy chart login gate and shared single-calculation guard passed, and Chromium verified that delayed results cannot replace a newer scoped report.
+
+| Surface | Listening-dependent input | Shared or persisted state |
+| --- | --- | --- |
+| Dashboard milestones | All recorded plays and accumulated positive catalog duration through the current recorded second. First crossing is the recorded timestamp of the event that meets each existing target. The dashboard period and duration preference are independent. | Derived from current history on every read. Imports, corrections, reclassification, merges or deletion can change the displayed crossing. There is no separate persisted milestone ledger. |
+| Musical Profile | Calendar-bounded plays and estimated seconds feed the original genre, mood, decade, age and tempo weights, dayparts, trends and drill-downs. The page has its own play/estimated-time ranking control. | The active local Navidrome metadata snapshot describes shared catalog tracks regardless of their listening source. Tag normalization, fractional shares, optional full-credit ranks, unknown, missing and uninformative fields, original release date precedence and credited artists retain their prior interpretation. Coverage measures usable metadata among selected plays or their catalog estimates. Measured playback coverage is a separate statistic. |
+| Album Score | Current release plays through the request cutoff. Revision 1 frequency, track coverage and play balance use scoped plays and per-track counts. All selected played tracks must map to the verified edition. | Edition size, tracklist, metadata provider, catalog relationships and conflict checks stay shared. A verified edition can include unheard tracks. An empty or unscorable result retains the legacy null meaning. |
+| Other surfaces | Charts, personal dashboard, history, rankings, entity statistics, Rewind, Evolution, certifications and Hall of Fame use their documented scope rules. | Legacy API paths and now-playing stay instance-wide. Catalog search, artwork, aliases and synced library metadata describe the shared catalog. Admin metadata coverage weights remain instance-wide. Live Wrapped, Studio previews, annual storytelling and exports retain their legacy instance-wide meaning. Saved editions retain their stored scope and immutable story data. |
+
+The new private, session-only endpoints are `/apis/web/v1/analytics/milestones`, `/apis/web/v1/analytics/musical-profile` and `/apis/web/v1/analytics/album/{id}/score`. They accept repeated `source` values and return canonical `sources`; an empty array means all records owned by the session account. Milestones and Profile include their existing fields alongside the array. Album Score returns `{sources, score}` with a nullable score. Personal requests reject a caller-specified owner or duration mode. Legacy endpoints keep their original login gate, payload and meaning. Combined values come from one filtered population, including independent same-second listens. The UI uses account/filter query keys and aborts requests when switching sources or pages. Changing the global duration setting does not trigger a reload for these components.
+
+A disposable two-owner fixture independently verifies exact 100-play and one-hour milestone boundaries, same-second independent events, historical imports and replacements, source reclassification, a 23-hour reporting day, estimated-time credit despite recorded zero or unavailable measured duration, fractional/full genre weights, collaboration credit, unclassified and empty views, and edition scoring after a catalog merge. HTTP tests verify session ownership, anonymous/API-key rejection and legacy response shape. Chromium covers scope and duration independence, reload, rapid cancellation, Profile drill-down and empty results, milestones and Album Score on desktop and mobile. Anonymous demo authentication probes and the previously documented theme hydration and chart sizing warnings retain their status.
+
+### Desktop performance
+
+The 9,000-track, 260,000-event fixture on a Ryzen 7 5800X used SQLite on tmpfs, combined Navidrome and Spotify, and a verified local metadata snapshot. Two runs of two operations per case measured these ranges:
+
+| Workload | Desktop latency |
+| --- | ---: |
+| Milestone progress and crossings | 157–160 ms |
+| Musical Profile, all-time estimated-time genre drill-down | 439–441 ms |
+| Musical Profile, calendar-month genre drill-down | 97–99 ms |
+| Album Score for one three-track edition | 2.8–3.1 ms |
+| Personal overview and milestones, sequential database calls | 413–418 ms |
+| Album entity summary and Album Score, sequential database calls | 3.1–3.5 ms |
+
+Peak RSS was 78.3 MiB for the benchmark process, including fixture construction and SQLite caches. Milestones used the owner/time index in recorded order. The Profile plan scanned the catalog and probed the track/time index; Album Score used the release-to-track and track/time indexes. The cumulative cases are database work, excluding the rest of each page, browser rendering and network time. No new migration, index, persisted cache or write path was added.
+
+Phase 4.6B should reconcile shared-recording, unclassified and combined counts across pages, including the Top 100 boundary, source corrections and account/installation preference isolation. Verify the legacy and personal links and cache behavior with the shipped bundle. Native ARM64 CI, exact-image physical Pi 4 latency and memory, and mixed analytics, scrobbling and maintenance workloads remain required release gates. Source-aware Wrapped and stored source-specific editions belong to Phase 5.

@@ -1,6 +1,6 @@
 # Personal Music Charts
 
-Last updated 20 December 2026 · Phase 4.5 source-aware integration.
+Last updated 20 December 2026 · Phase 4.6A independent acceptance.
 
 Open **Charts** in Koito, or visit `/charts`. Each combination of songs, artists or albums, weekly, monthly or yearly periods, and recorded plays or a listening-time methodology has an independent chart history within the selected source scope. Standings, Records, Number Ones and Race use the same selectors. Expand **Chart History** on an individual song, artist or album to see its career and follow a date back to the full chart.
 
@@ -61,6 +61,10 @@ Two desktop database operations per case on the reused 9,000-track, 260,000-even
 | 60-week hybrid race | 312–319 ms |
 
 Peak benchmark RSS was 81.2 MiB including the tmpfs fixture. SQLite used the existing owner/time/track index for the earliest-event lookup and chronological stream, with track primary-key catalog lookup. The desktop ext4 mixed HTTP run completed 48 authenticated reads alongside 40 successfully acknowledged and exactly-once persisted synthetic scrobbles. A three-request chart flow took 921–1,133 ms under that workload. Scrobble acknowledgement was 156.6 ms p95 with no HTTP 503 responses. Peak process RSS was 115.5 MiB. The shared guard test verified a concurrent scoped request returns retryable HTTP 429 while a legacy calculation holds the slot. Native ARM64, real Navidrome retry behavior and an isolated Pi 4 workload on physical storage remain open.
+
+## Phase 4.6A acceptance
+
+The original standalone branch was compared against the integrated API and browser implementation. The focused suites rechecked the legacy login gate, authenticated owner/source isolation, exact time scoring, stable chart movement and career calculations, provisional-only pagination, and the shared calculation guard. The 2020 week 53 chart spans 28 December through 3 January. Its exclusive end is 4 January. Charts take an aligned date key and the shared numeric ISO-week selector accepts 2020 week 53 and rejects 2021 week 53. Desktop and mobile Chromium rechecked scope switching, cancellation, career pagination, records and race controls. No chart methodology or limits changed. Native ARM64 and physical Pi 4 verification remain open.
 
 ## Synthetic demo
 
