@@ -1,6 +1,6 @@
 # Koito JR roadmap
 
-Last updated 20 December 2026 · Integrated v0.5.0 Phase 6.2B CI pending
+Last updated 20 December 2026 · Integrated v0.5.0 Phase 6.2B CI passed
 
 Koito JR is my self-hosted Koito fork for exploring my listening history, mainly from Navidrome. This roadmap records where the project stands, what I’d like to add, and what each idea depends on. Version numbers are tentative. The scope is private listening analytics.
 
@@ -61,7 +61,8 @@ The separate Wrapped project can use the annual contract independently of the Ko
 - [x] Compare the installed version with the fork's stable GitHub release using SemVer precedence.
 - [x] Add compatibility tests for general JSON v1, annual Wrapped JSON v1 and archive v1.
 - [x] Rehearse v0.4.0 to v0.5.0 upgrade and backup-based rollback with disposable SQLite data on AMD64.
-- [ ] Pass non-publishing AMD64 and native ARM64 CI on the revised candidate that includes Phase 6.2A. After review and authorized merge, verify the exact tagged commit on native ARM64 before manually publishing the next approved, unused v0.5.0 prerelease. The existing `v0.5.0-rc.1` remains immutable. Retain source and digest evidence.
+- [x] Pass non-publishing AMD64 and native ARM64 CI on candidate `5374920` in [PR #19](https://github.com/jason-roesgen/Koito/pull/19). CI tested the matching Git tree in `0ea6860`.
+- [ ] After review and authorized merge, verify the exact tagged commit on native ARM64 before manually publishing the next approved, unused v0.5.0 prerelease. Retain source and digest evidence. The existing `v0.5.0-rc.1` remains immutable.
 - [x] Validate metadata sync and soundtrack against disposable Navidrome on AMD64. Benchmark 9,000 library tracks and 260,000 listens on desktop.
 - [ ] Use the published RC digest for the isolated Pi 4 rehearsal. Successful Pi validation is required before the final production release. If candidate code changes, validate a new RC. Measure Wrapped and export workloads on Pi-class hardware before claiming production performance.
 
@@ -88,7 +89,7 @@ Local hardening covers non-destructive catalog merges, independent concurrent Li
 
 Provide Navidrome-only, Spotify-only and combined perspectives through a consistent source selector across the dashboard, rankings, certifications, Listening Evolution, Musical Profile, historical analytics and Wrapped. Studio should save editions separately for each scope. Preserve the selected scope, breakdown, cutoff and methodology. Treat archives without typed source information as legacy all-recorded snapshots with the meaning they had when saved. [Wrapped source compatibility](WRAPPED.md#listening-sources-compatibility)
 
-Phase 6.2A adds the optional premiere lock locally. Phase 6.2B verified the approved integrated candidate `5374920` locally. The live fork branch points to that candidate. Draft PR creation returned HTTP 403 for the GitHub integration, so the required PR checks have not started. The earlier `e4e56bf` and `179fb62` checkpoints were superseded before CI acceptance. Renew non-publishing AMD64 and native ARM64 checks on the integrated candidate. Use synthetic data for all Wrapped verification. A separate TEST-image proposal awaits CI and explicit publication approval. [Phase 6 validation](docs/src/content/docs/guides/listening-sources-release-validation.md#phase-62b--integrated-candidate-ci-acceptance)
+Phase 6.2A adds the optional premiere lock locally. Phase 6.2B completed on 20 December 2026 when all three non-publishing workflows passed on the approved `5374920` tree in [PR #19](https://github.com/jason-roesgen/Koito/pull/19). The earlier `e4e56bf` and `179fb62` checkpoints were superseded before CI acceptance. Use synthetic data for all Wrapped verification. TEST image publication and Pi access still require separate approval. [Phase 6 validation](docs/src/content/docs/guides/listening-sources-release-validation.md#phase-62b--integrated-candidate-ci-acceptance)
 
 ## v0.6.0 — Open for future development
 
