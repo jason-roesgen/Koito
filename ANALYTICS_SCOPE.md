@@ -1,6 +1,6 @@
 # Source-aware analytics
 
-Last updated 20 December 2026 · Phase 4.6A chart acceptance and remaining personal analytics.
+Last updated 20 December 2026 · Phase 4.6B final desktop acceptance.
 
 Phase 4.1 adds a personal dashboard overview, activity calendar and listening history and preserves the existing instance-wide dashboard as the default. It requires no schema migration. The existing migration 019 and portable history v4 remain in use.
 
@@ -286,4 +286,40 @@ The 9,000-track, 260,000-event fixture on a Ryzen 7 5800X used SQLite on tmpfs, 
 
 Peak RSS was 78.3 MiB for the benchmark process, including fixture construction and SQLite caches. Milestones used the owner/time index in recorded order. The Profile plan scanned the catalog and probed the track/time index; Album Score used the release-to-track and track/time indexes. The cumulative cases are database work, excluding the rest of each page, browser rendering and network time. No new migration, index, persisted cache or write path was added.
 
-Phase 4.6B should reconcile shared-recording, unclassified and combined counts across pages, including the Top 100 boundary, source corrections and account/installation preference isolation. Verify the legacy and personal links and cache behavior with the shipped bundle. Native ARM64 CI, exact-image physical Pi 4 latency and memory, and mixed analytics, scrobbling and maintenance workloads remain required release gates. Source-aware Wrapped and stored source-specific editions belong to Phase 5.
+## Phase 4.6B · Final desktop acceptance
+
+Phase 4 is locally complete. Independent review of `b709bdc..5080db9` confirmed that the added routes derive ownership from the session, canonically combine source filters and preserve legacy instance-wide responses. The original Charts branch remains at `3c3179c`. The focused Charts suite covers its Top 100 boundary, tie ordering, ISO boundaries, provisional standings, movement and careers, race, single-calculation guard and exact measured availability. The production bundle accepted stale-response cancellation and rebuilt the report from the current selection.
+
+Two confirmed defects were corrected. The personal Album page showed an obsolete instance-wide notice even though its Album Score card used the personal API. Musical Profile could reject a real civil day when midnight was skipped, or resolve the wrong boundary when midnight repeated. Profile now resolves both boundaries independently through the shared civil calendar rule. Regressions cover São Paulo's missing midnight, Havana's repeated midnight and the last valid day before Apia's skipped date. Explicitly selecting an entirely skipped custom date still returns an invalid-date error.
+
+The extended disposable cross-feature fixture covers two owners, independent listens sharing a timestamp, Navidrome, Spotify and unclassified events, duplicate source filters, measured zero and absent evidence, and a leap-day boundary. The 52-event combined day has 6,180 estimated seconds and 135,013 measured milliseconds. The full rankings, entity details, history, activity, hourly view and Rewind trends reconcile within that same interval. A separate historical backfill moved lifetime milestones and certification crossings without changing the day's Profile or the weekly standings count. The test reconciles Gold with both the Hall of Fame and its monthly timeline. It checks the 51 plays eligible for Album Score against the verified edition and its 88.0 revision 1 score. Musical Profile accounts for one track with usable tags but no estimated time and preserves fractional and full credit, explicit unknown coverage and collaboration credit. Repeat Sessions and Daily Loops retain their own counting rules and use the same event scope.
+
+The focused tests verify session-only access, account isolation, canonical source unions, rejection of owner-supplied filters, estimated duration by default and fixed achievement metrics. SQLite reported `integrity_check=ok` and zero foreign-key violations on the reconciled disposable database. Full-suite regressions cover portable v2/v3/v4, immutable identities, original and offline timestamps, Spotify import eligibility policies, preserved replay evidence and links, and saved Wrapped archive persistence and legacy results. Experimental Spotify execution still requires explicit opt-in.
+
+Chromium tested the production build against read-only API fixtures at desktop and mobile widths. It exercised personal all-recorded, individual and combined sources, legacy mode, navigation, refresh, keyboard selection, independent active and saved preferences, rapid source switching, cancellation, and loading, error and empty states. Playback evidence and account/installation selection were supplemented with synthetic responses. Real authorization and installation-derived preference namespaces were verified separately with disposable Go HTTP and SQLite tests. The existing demo authentication and theme hydration warnings retain their documented status. The built-bundle browser run also observed the known Recharts sizing warning.
+
+Legacy endpoints and the explicit instance-wide view remain supported. Legacy now-playing, admin metadata coverage and live Wrapped remain instance-wide. Shared catalog records, aliases, search and artwork are independent of the selected listening population. Existing saved Wrapped editions retain their original report scope even when another source is selected. Remaining source-aware work is the separate Wrapped phase. [Wrapped integration readiness](WRAPPED.md#phase-5-source-aware-wrapped-readiness)
+
+### Final mixed workload
+
+On the Ryzen 7 5800X desktop, one HTTP run used the 260,000-event, 9,000-track SQLite fixture on ext4, with 9,000 locally staged metadata records and one heavily played track for nonempty certification results. No live metadata retrieval ran. Seven concurrent read workers each ran three sequential cycles, for 60 reads. A separate writer sent 40 synthetic ListenBrainz submissions with a 30 ms pacing ticker and bounded 503 retries. The SQLite busy timeout was 5 seconds.
+
+| Sequential flow within the concurrent workload | Observed range across three cycles |
+| --- | ---: |
+| Dashboard overview, activity, hourly, history and rankings | 1.02–1.48 s |
+| Entity summary, history and related rankings | 20–45 ms |
+| Full hybrid track ranking | 309–416 ms |
+| Rewind trends/rankings and Evolution reports | 928–1,233 ms |
+| Weekly chart, monthly hybrid chart and chart race | 920–1,237 ms |
+| Hall of Fame and monthly award history | 247–354 ms |
+| All-time genre and calendar-month mood profiles | 762–1,025 ms |
+
+All 40 acknowledgements matched distinct stored events, with 40 total inserted rows. Scrobble acknowledgement was 117 ms p50, 162 ms p95 and 189 ms maximum. There were zero retryable HTTP 503s and no logged SQLite busy or locked errors. The run did not instrument SQLite lock-wait duration or test a restore maintenance window. Peak process RSS was 144.9 MiB, including fixture setup, SQLite caches and the loopback services. This is one desktop run, without browser rendering, and it uses a single FIFO submitter rather than modeling Navidrome retry behaviour. The individual query plans and isolated report measurements appear in earlier checkpoints.
+
+Reproduce the workload from the repository root:
+
+```sh
+KOITO_TEST_ANALYTICS_METADATA=1 go test ./engine -run '^$' -bench '^BenchmarkAnalyticsFinalMixedHTTP$' -benchtime=1x -v
+```
+
+Native ARM64 CI, exact-image isolated Pi 4 testing on physical storage, real Navidrome retry behaviour, real Spotify archive ingestion, and production release validation remain pending. Migration 019 and portable history v4 remain current.
