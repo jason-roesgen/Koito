@@ -141,7 +141,7 @@ Open [the reviewed workflow](https://github.com/jason-roesgen/koito-test-publish
 
 #### Workflow #1 evidence pending
 
-The owner pushed the reviewed workflow, changed the private publisher's default branch from `master` to `main`, and reported workflow #1 successful in 5 minutes 40 seconds. A concrete run URL or evidence ZIP was not supplied. The integration returned HTTP 404 when listing the private repository's runs. An anonymous read of the authorized GHCR tag returned HTTP 401. These access results do not establish whether the image exists. Phase 6.3A remains open until the artifact is available and the source, native architecture checks, pre- and post-push smoke results, Premiere validation and digest-pinned image identity reconcile. Keep the existing tag and run evidence for review.
+The owner pushed the reviewed workflow, changed the private publisher's default branch from `master` to `main`, and reported [workflow #1](https://github.com/jason-roesgen/koito-test-publisher/actions/runs/50688428035) successful in 5 minutes 40 seconds. On 20 December 2026 the integration returned HTTP 404 for the private run, jobs and artifact listing. The run URL is recorded and the evidence ZIP remains pending. An anonymous read of the authorized GHCR tag returned HTTP 401. These access results do not establish whether the image exists. Phase 6.3A remains open until the artifact is available and the source, native architecture checks, pre- and post-push smoke results, Premiere validation and digest-pinned image identity reconcile. Keep the existing tag and run evidence for review.
 
 #### Remote setup after review
 
