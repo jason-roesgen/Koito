@@ -40,7 +40,7 @@ jobs:
         "$(go env GOPATH)/bin/govulncheck" ./...
 
   calendar:
-    name: Calendar regression tests
+    name: Frontend regressions and production build
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -58,5 +58,18 @@ jobs:
           echo "Testing timezone: $timezone"
           TZ="$timezone" node --experimental-strip-types --test client/app/utils/chartCalendar.test.mjs client/app/utils/repeatSessionDates.test.mjs
         done
-    - name: Verify Hall of Fame demo projections
-      run: node --experimental-strip-types client/app/utils/hallOfFame.test.mjs
+    - name: Test and build the locked frontend
+      working-directory: client
+      run: |
+        set -euo pipefail
+        corepack yarn install --immutable
+        for suite in calendar hall-of-fame wrapped updates sources; do
+          corepack yarn "test:$suite"
+        done
+        corepack yarn typecheck
+        corepack yarn build
+        test -s build/client/index.html
+        if find build/client -name '*WrappedArchivePreview*' -print -quit | grep -q .; then
+          echo '::error::Development-only Wrapped preview is present in the production bundle.'
+          exit 1
+        fi
