@@ -75,6 +75,15 @@ func WrappedPersonalEditionRoutes(router chi.Router, store db.WrappedPersonalArc
 				utils.WriteJSON(w, http.StatusCreated, preview)
 			}
 		})
+		r.Get("/preview/{id}", func(w http.ResponseWriter, r *http.Request) {
+			withWrappedEdition(w, r, func(owner int32, id string) error {
+				preview, err := store.GetWrappedEditionPreview(r.Context(), owner, id)
+				if err == nil {
+					utils.WriteJSON(w, http.StatusOK, preview)
+				}
+				return err
+			})
+		})
 		r.Delete("/preview/{id}", func(w http.ResponseWriter, r *http.Request) {
 			withWrappedEdition(w, r, func(owner int32, id string) error {
 				if err := store.DiscardWrappedEditionPreview(r.Context(), owner, id); err != nil {

@@ -517,6 +517,16 @@ func BenchmarkAnalyticsOverview(b *testing.B) {
 		})
 		edition, _, _ := stageAndSave(b)
 		second, _, _ := stageAndSave(b)
+		preview, err := s.StageWrappedEdition(b.Context(), opts, "benchmark")
+		require.NoError(b, err)
+		b.Run("preview-load", func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				_, err := s.GetWrappedEditionPreview(b.Context(), combined.Owner(), preview.Reference)
+				require.NoError(b, err)
+			}
+		})
+		require.NoError(b, s.DiscardWrappedEditionPreview(b.Context(), combined.Owner(), preview.Reference))
 		b.Run("list", func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {

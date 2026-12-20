@@ -50,7 +50,12 @@ func TestWrappedPersonalEditionHTTP(t *testing.T) {
 	request("POST", path+"/preview", first, `{"year":2024,"sources":["made-up"]}`, 400)
 	request("POST", path+"/preview", first, `{"year":2024,"duration_mode":"not-a-mode"}`, 400)
 	var preview db.WrappedEditionPreview
-	require.NoError(t, json.Unmarshal(request("POST", path+"/preview?tz=UTC", first, requestPreview, 201), &preview))
+	generated := request("POST", path+"/preview?tz=UTC", first, requestPreview, 201)
+	require.NoError(t, json.Unmarshal(generated, &preview))
+	previewPath := path + "/preview/" + preview.Reference
+	request("GET", previewPath, "", "", 401)
+	request("GET", previewPath, second, "", 404)
+	require.JSONEq(t, string(generated), string(request("GET", previewPath, first, "", 200)))
 	require.Equal(t, []string{"spotify"}, *preview.Report.Sources)
 	require.Equal(t, "0", *preview.Report.Duration.SelectedMS)
 	require.EqualValues(t, 1, preview.Report.Duration.MeasuredEvents)
@@ -74,6 +79,7 @@ func TestWrappedPersonalEditionHTTP(t *testing.T) {
 
 	saved := request("POST", path, first, save, 201) // Simulate losing this reply by retrying the same operation.
 	require.JSONEq(t, string(saved), string(request("POST", path, first, save, 200)))
+	request("GET", previewPath, first, "", 404)
 	request("DELETE", path+"/preview/"+preview.Reference, first, "", 404)
 	var detail db.WrappedEditionDetail
 	require.NoError(t, json.Unmarshal(request("GET", path+"/"+preview.Reference, first, "", 200), &detail))

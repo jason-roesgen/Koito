@@ -116,6 +116,7 @@ type WrappedEditionPreview struct {
 
 type WrappedPersonalArchiveStore interface {
 	StageWrappedEdition(context.Context, WrappedGeneration, string) (*WrappedEditionPreview, error)
+	GetWrappedEditionPreview(context.Context, int32, string) (*WrappedEditionPreview, error)
 	SaveWrappedPersonalEdition(context.Context, int32, string, string) (*WrappedEdition, bool, error)
 	ListWrappedPersonalEditions(context.Context, int32) ([]WrappedEdition, error)
 	GetWrappedPersonalEdition(context.Context, int32, string) (*WrappedEditionDetail, error)

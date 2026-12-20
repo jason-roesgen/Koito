@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 
@@ -211,6 +212,32 @@ func (s *Sqlite) GetWrappedPersonalEdition(ctx context.Context, owner int32, id 
 		return nil, err
 	}
 	return decodeWrappedEdition(edition, payload)
+}
+
+func (s *Sqlite) GetWrappedEditionPreview(ctx context.Context, owner int32, id string) (*db.WrappedEditionPreview, error) {
+	var expires int64
+	var payload []byte
+	err := s.db.QueryRowContext(ctx, `
+  SELECT expires_at,payload FROM wrapped_personal_editions
+  WHERE user_id=? AND id=? AND saved_at IS NULL AND expires_at > unixepoch()`,
+		owner, id).Scan(&expires, &payload)
+	if err != nil {
+		return nil, err
+	}
+	detail, err := decodeWrappedEdition(db.WrappedEdition{}, payload)
+	if err != nil {
+		return nil, err
+	}
+	var preview db.WrappedEditionPreview
+	if err := json.Unmarshal(detail.Snapshot, &preview); err != nil {
+		return nil, err
+	}
+	if preview.Report == nil {
+		return nil, errors.New("missing Wrapped preview report")
+	}
+	preview.Reference = id
+	preview.ExpiresAt = time.Unix(expires, 0).UTC()
+	return &preview, nil
 }
 
 func (s *Sqlite) DiscardWrappedEditionPreview(ctx context.Context, owner int32, id string) error {
