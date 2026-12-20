@@ -54,7 +54,7 @@ Local acceptance passed on 20 December 2026. The full Go suite, focused Wrapped 
 
 On 20 December 2026, the approved candidate was `537492093811271a726e665f29cf93ae951087a5`. The two earlier Phase 6.2 candidates were superseded before CI acceptance. The fork's live `main` was `b6d536d050b290b31139664a955a7645d5af9ff4`, and the feature branch was `179fb6297d46d9d30c69a8a9fb3ee07237794424`. Both are ancestors of the approved candidate. Existing branch and PR triggers do not publish registry images or deploy Pages. A normal push over SSH failed with public-key authentication, and HTTPS had no usable credential. No matching open PR or pull-request runs for the candidate were found at this checkpoint.
 
-Run the exact approved push from an authenticated terminal. This SHA-qualified command keeps any later local documentation commit separate.
+After the owner ran the authenticated terminal push, a live reference check confirmed `feat/listening-sources` at the exact approved candidate and `main` at the previously verified SHA. The terminal reported `Everything up-to-date`. The GitHub integration returned HTTP 403 when creating the draft PR. No matching PR or PR runs were found. Use the signed-in comparison above to create a draft and trigger CI. The SHA-qualified push below records the operation that keeps local documentation commits separate.
 
 ```sh
 git -C /home/jason/Projects/Koito-listening-sources push origin 537492093811271a726e665f29cf93ae951087a5:refs/heads/feat/listening-sources
