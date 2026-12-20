@@ -15,6 +15,10 @@ The middleware only runs during Vite development; production builds do not
 serve these fixtures. This is a read-only UI fixture, not a backend analytics
 correctness test. Date grouping follows the development server's timezone.
 
+## Wrapped Studio demo
+
+Open `/wrapped/studio` for a fictional legacy archive and a personal Navidrome + Spotify archive. Generate a new personal preview using a source combination and choose how to count listening time. Use Spotify with Measured, Navidrome with Measured, or both with Hybrid to compare evidence and fallback. Change the controls while the preview is open to see the original scope and cutoff stay fixed. Save the preview to open a separate edition for the same year. The playground, chapter presentation, synthetic soundtrack, PNG exports and archive navigation use those same fixtures. Saved and staged demo editions reset when Vite restarts.
+
 ## Dashboard analytics demo
 
 Use **Analytics source** above the dashboard. The personal overview partitions the fictional listens into Navidrome, Spotify and unclassified events. Try a combination, change the overview period, and navigate away or refresh to check that the choice persists. Use **Save as default** to change the preference for future tabs. Demo preferences have their own browser namespace. Other dashboard cards and pages continue to use instance-wide data. The separate Settings manager uses its own synthetic classification fixtures.
