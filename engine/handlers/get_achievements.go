@@ -12,6 +12,14 @@ import (
 )
 
 func GetAchievementHistoryHandler(store db.AchievementHistoryStore) http.HandlerFunc {
+	return achievementHistoryHandler(store.GetAchievementHistory, nil)
+}
+
+func AnalyticsAchievementHistoryHandler(store db.ScopedCertificationStore) http.HandlerFunc {
+	return achievementHistoryHandler(nil, store)
+}
+
+func achievementHistoryHandler(legacy func(context.Context, time.Time, time.Time, string, int) (*db.AchievementHistory, error), personal db.ScopedCertificationStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		loc := parseTZ(r)
 		now := time.Now().In(loc)
@@ -21,6 +29,19 @@ func GetAchievementHistoryHandler(store db.AchievementHistoryStore) http.Handler
 			month = now.Format("2006-01")
 		}
 		start, err := time.ParseInLocation("2006-01", month, loc)
+		var scope db.AnalyticsScope
+		var nextMonth time.Time
+		if personal != nil {
+			var ok bool
+			scope, ok = certificationScope(w, r, "metric", "month", "page", "tz")
+			if !ok {
+				return
+			}
+			if civil, parseErr := time.Parse("2006-01", month); parseErr == nil && civil.Year() > 0 {
+				start, err = analyticsCivilStart(civil, loc), nil
+				nextMonth = analyticsCivilStart(civil.AddDate(0, 1, 0), loc)
+			}
+		}
 		if err != nil || start.Year() < 1 || start.Format("2006-01") != month || start.After(now) {
 			utils.WriteError(w, "invalid certification month", http.StatusBadRequest)
 			return
@@ -41,13 +62,25 @@ func GetAchievementHistoryHandler(store db.AchievementHistoryStore) http.Handler
 				return
 			}
 		}
-		end := start.AddDate(0, 1, 0)
+		end := nextMonth
+		if end.IsZero() {
+			end = start.AddDate(0, 1, 0)
+		}
 		if cutoff := now.Truncate(time.Second).Add(time.Second); cutoff.Before(end) {
 			end = cutoff
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
-		history, err := store.GetAchievementHistory(ctx, start, end, metric, page)
+		var history *db.AchievementHistory
+		if personal != nil {
+			history, err = personal.GetScopedAchievementHistory(ctx, scope, start, end, metric, page)
+			if err == nil {
+				sources := scope.Sources()
+				history.Sources = &sources
+			}
+		} else {
+			history, err = legacy(ctx, start, end, metric, page)
+		}
 		if err != nil {
 			logger.FromContext(ctx).Err(err).Msg("Failed to generate certification history")
 			utils.WriteError(w, "failed to generate certification history", http.StatusInternalServerError)

@@ -12,11 +12,11 @@ import (
 
 const achievementPageSize = 20
 
-const achievementListensSQL = `
-	SELECT t.id, t.release_id, t.duration, l.listened_at
-	FROM tracks t CROSS JOIN listens l ON l.track_id = t.id
-	WHERE l.listened_at < ?
-	ORDER BY t.id, l.listened_at`
+const achievementListensSQL = achievementListensColumns + " CROSS JOIN " + achievementListensPredicate + "l.listened_at < ?" + achievementListensOrder
+const achievementListensColumns = `SELECT t.id, t.release_id, t.duration, l.listened_at FROM tracks t`
+const achievementListensPredicate = `listens l ON l.track_id = t.id WHERE `
+
+const achievementListensOrder = ` ORDER BY t.id, l.listened_at`
 
 type achievementBuilder struct {
 	result  db.AchievementSummary
@@ -212,6 +212,14 @@ func (b *achievementBuilder) finish(ctx context.Context, tx *sql.Tx, timeline []
 }
 
 func (s *Sqlite) GetAchievementHistory(ctx context.Context, start, end time.Time, metric string, page int) (*db.AchievementHistory, error) {
+	return s.getAchievementHistory(ctx, start, end, metric, page, nil)
+}
+
+func (s *Sqlite) GetScopedAchievementHistory(ctx context.Context, scope db.AnalyticsScope, start, end time.Time, metric string, page int) (*db.AchievementHistory, error) {
+	return s.getAchievementHistory(ctx, start, end, metric, page, &scope)
+}
+
+func (s *Sqlite) getAchievementHistory(ctx context.Context, start, end time.Time, metric string, page int, scope *db.AnalyticsScope) (*db.AchievementHistory, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
@@ -222,7 +230,7 @@ func (s *Sqlite) GetAchievementHistory(ctx context.Context, start, end time.Time
 		return nil, err
 	}
 	builder := newAchievements(metric, start, credits, max(1, page))
-	if err := scanAchievementHistory(ctx, tx, builder, end); err != nil {
+	if err := scanAchievementHistory(ctx, tx, builder, end, scope); err != nil {
 		return nil, err
 	}
 	slices.SortFunc(builder.events, func(a, b db.AchievementEvent) int {
@@ -241,8 +249,18 @@ func (s *Sqlite) GetAchievementHistory(ctx context.Context, start, end time.Time
 	}, tx.Commit()
 }
 
-func scanAchievementHistory(ctx context.Context, tx *sql.Tx, builder *achievementBuilder, end time.Time) error {
-	rows, err := tx.QueryContext(ctx, achievementListensSQL, end.Unix())
+func scanAchievementHistory(ctx context.Context, tx *sql.Tx, builder *achievementBuilder, end time.Time, scope *db.AnalyticsScope) error {
+	query, args := achievementListensSQL, []any{end.Unix()}
+	if scope != nil {
+		filter, values, err := certificationEventFilter(scope, end.Unix()-1)
+		if err != nil {
+			return err
+		}
+		// A normal join lets SQLite choose the scoped event index.
+		query = achievementListensColumns + " JOIN " + achievementListensPredicate + filter + achievementListensOrder
+		args = values
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}

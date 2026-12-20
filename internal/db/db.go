@@ -170,6 +170,7 @@ type DB interface {
 	RepeatSessionStore
 	DailyLoopStore
 	CertificationStore
+	ScopedCertificationStore
 	HourlyListeningStore
 	ArtistStore
 	AlbumStore
