@@ -45,7 +45,7 @@ export default function Artist() {
         }
         return r;
       }}
-      listeningStats={personal ? <EntityStats detail={detail} instanceWide="Certifications and milestones use instance-wide listening history." /> : undefined}
+      listeningStats={personal ? <EntityStats detail={detail} /> : undefined}
       subContent={<></>}
     >
       <div className="flex flex-col gap-14">

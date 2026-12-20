@@ -1,8 +1,7 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useCertificationBoard } from "~/hooks/useCertificationBoard";
 import { Link } from "react-router";
-import { apiFetch } from "api/api";
-import { certificationLabel, certificationTotal, type CertificationMetric, type Certification, type TrackCertifications, type ArtistCertifications } from "api/certifications";
+import { certificationLabel, certificationTotal, type CertificationMetric, type Certification, type TrackCertifications } from "api/certifications";
 import CertificationMetricSwitch from "./CertificationMetricSwitch";
 import CardHeader from "./primitives/CardHeader";
 
@@ -44,18 +43,18 @@ function AwardHistory({ history, metric }: { history: Certification[]; metric: C
   );
 }
 
-export default function CertificationBoard({ type, id }: { type: "track" | "artist"; id: number }) {
+export default function CertificationBoard({ type, id }: { type: "track" | "artist" | "album"; id: number }) {
   const [metric, setMetric] = useState<CertificationMetric>("plays");
   const isTime = metric === "time";
-  const heading = type === "artist" ? "Artist certification board" : "Song certifications";
-  const { data, isPending, isError, error } = useQuery({
-    queryKey: ["certifications", type, id, metric],
-    queryFn: () => apiFetch<TrackCertifications | ArtistCertifications>(`/apis/web/v1/${type}/${id}/certifications`, { metric }),
-  });
+  const heading = type === "artist" ? "Artist certification board"
+    : type === "album" ? "Certifications on this album" : "Song certifications";
+  const { query, analytics } = useCertificationBoard(type, id, metric);
+  const { data, isPending, isError, error } = query;
   return (
     <section className="w-full max-w-[1000px] min-w-0" aria-label={heading}>
       <CardHeader isOffset>{heading}</CardHeader>
       <div className="card p-5 sm:p-6">
+        {analytics.ready && <p className="mb-3 text-sm">{analytics.current.label} · All time</p>}
         <CertificationMetricSwitch value={metric} onChange={setMetric} />
         <p className="text-sm text-(--color-fg-secondary) my-4">
           {isTime
@@ -76,7 +75,7 @@ export default function CertificationBoard({ type, id }: { type: "track" | "arti
                 </div>
               ))}
             </div>
-            <p className="text-xs text-(--color-fg-secondary) mb-4">Each song counts once under its current certificate. All credited artists receive credit.</p>
+            <p className="text-xs text-(--color-fg-secondary) mb-4">Each song counts once under its current certificate. {type === "album" ? "Includes songs on this release." : "All credited artists receive credit."}</p>
             {data.tracks.length === 0 ? <p>No certified songs yet. A song earns its first Gold at {isTime ? "500 estimated minutes" : "200 plays"}.</p> : (
               <ul className="flex flex-col gap-4">
                 {[...data.tracks].sort((a, b) => (b.current?.seconds ?? b.current?.plays ?? 0) - (a.current?.seconds ?? a.current?.plays ?? 0) || a.track_id - b.track_id).map(track => (

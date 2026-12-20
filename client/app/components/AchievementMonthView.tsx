@@ -9,7 +9,7 @@ function adjacentMonth(month: string, offset: number) {
   return date.toISOString().slice(0, 7);
 }
 
-export function AchievementMonthView({ data }: { data: AchievementHistory }) {
+export function AchievementMonthView({ data, scopeLabel }: { data: AchievementHistory; scopeLabel?: string }) {
   const [params, setParams] = useSearchParams();
   const update = (values: Record<string, string>) => {
     const next = new URLSearchParams(params);
@@ -29,6 +29,7 @@ export function AchievementMonthView({ data }: { data: AchievementHistory }) {
   const total = tierTotal(data.earned);
   return <main className="w-11/12 max-w-[1100px] mx-auto py-8 sm:py-12 min-w-0 space-y-5">
     <h1 className="text-3xl sm:text-4xl font-bold">Hall of Fame</h1>
+    {scopeLabel && <p className="text-sm">{scopeLabel} · Listening-time awards use catalog estimates.</p>}
     <div><CertificationMetricSwitch value={data.metric} onChange={metric => update({ metric })} /></div>
     <nav className="card flex flex-wrap gap-3 p-2 w-fit" aria-label="Hall of Fame sections">
       <Link to={directory("artists")} className="period-selector px-5 py-2">Artists</Link>

@@ -4,6 +4,7 @@ import { Link, useLoaderData, type LoaderFunctionArgs } from "react-router";
 import TopTracks from "~/components/TopTracks";
 import { mergeAlbums, type Album } from "api/api";
 import MediaLayout from "./MediaLayout";
+import CertificationBoard from "~/components/CertificationBoard";
 import { AlbumScoreCard } from "~/components/AlbumScore";
 
 export async function clientLoader({ params, request }: LoaderFunctionArgs) {
@@ -67,6 +68,7 @@ export default function Album() {
       }
     >
       <div className="flex flex-col gap-10 md:gap-12 mt-8 max-w-[1400px]">
+        {personal && detail.analytics.ready && <CertificationBoard type="album" id={album.id} />}
         <AlbumScoreCard key={album.id} albumID={album.id} />
         <div className="flex gap-10 md:gap-20 flex-wrap xl:flex-nowrap items-start">
           <TopTracks

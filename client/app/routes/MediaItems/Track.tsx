@@ -48,7 +48,7 @@ export default function Track() {
         }
         return r;
       }}
-      listeningStats={personal ? <EntityStats detail={detail} instanceWide="Certifications and milestones use instance-wide listening history." /> : undefined}
+      listeningStats={personal ? <EntityStats detail={detail} /> : undefined}
       subContent={
         <>
           {track.artists.length > 0 && (

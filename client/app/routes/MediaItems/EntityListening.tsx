@@ -60,7 +60,7 @@ export function useEntityDetail(kind: AnalyticsEntityKind, id: number) {
 
 export function EntityStats({ detail, instanceWide }: {
   detail: ReturnType<typeof useEntityDetail>;
-  instanceWide: string;
+  instanceWide?: string;
 }) {
   const { analytics, report, period, setPeriod } = detail;
   if (!analytics.ready) return <p role="status">Loading analytics preferences…</p>;
@@ -92,7 +92,7 @@ export function EntityStats({ detail, instanceWide }: {
           {!data.duration.events && <p>No listens match this source and period.</p>}
         </div>
       )}
-      <p className="text-sm text-(--color-fg-secondary)">{instanceWide}</p>
+      {instanceWide && <p className="text-sm text-(--color-fg-secondary)">{instanceWide}</p>}
     </section>
   );
 }

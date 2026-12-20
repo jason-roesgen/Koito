@@ -746,8 +746,8 @@ export function demoDataPlugin(): Plugin {
     const tier = threshold % 1000 === 0 ? "diamond" : threshold % 400 === 0 ? "platinum" : "gold";
     return { tier, multiple: threshold / (tier === "diamond" ? 1000 : tier === "platinum" ? 400 : 200), plays: threshold, reached_at: time };
   }
-  function trackCertifications(track: Track, metric: CertificationMetric, end = Infinity): TrackCertifications {
-    const all = listensByTrack.get(track.id) ?? [];
+  function trackCertifications(track: Track, metric: CertificationMetric, end = Infinity, grouped = listensByTrack): TrackCertifications {
+    const all = grouped.get(track.id) ?? [];
     const listens = end === Infinity ? all : all.filter(at => Date.parse(at) < end);
     if (metric === "time") {
       const length = duration(track);
@@ -969,37 +969,75 @@ export function demoDataPlugin(): Plugin {
         }
         const rows = select(p);
         const metric = p.get("metric") === "time" ? "time" : "plays";
-        if (path === "hall-of-fame/history") {
+        const scopedAwards = path === "analytics/hall-of-fame" || path === "analytics/hall-of-fame/history" ||
+          path.startsWith("analytics/certifications/");
+        const certification = scopedAwards
+          ? path.match(/^analytics\/certifications\/(track|album|artist)\/([^/]+)$/)
+          : path.match(/^(track|artist)\/([^/]+)\/certifications$/);
+        const awardPath = scopedAwards ? path.slice("analytics/".length) : path;
+        let awardGrouped = listensByTrack;
+        const awardScope = scopedAwards ? { sources: selectedSources } : {};
+        if (scopedAwards) {
+          const allowed = certification ? ["metric"]
+            : awardPath.endsWith("/history") ? ["metric", "month", "page", "tz"]
+            : ["metric", "view", "q", "tier", "sort", "order", "page"];
+          if (p.getAll("source").length > 8 || selectedSources.some(source => !analyticsSources.some(id => id === source)) ||
+              [...p.keys()].some(key => key !== "source" && (!allowed.includes(key) || p.getAll(key).length !== 1)) ||
+              !["", "plays", "time"].includes(p.get("metric") ?? "")) {
+            return send({ error: "Invalid certification filters" }, 400);
+          }
+          res.setHeader("Cache-Control", "private, no-store");
+          if (selectedSources.length) {
+            awardGrouped = new Map<number, string[]>();
+            for (const listen of history) {
+              if (!selectedSources.includes(sourceByListen.get(listen)!)) continue;
+              const bucket = awardGrouped.get(listen.track.id) ?? [];
+              bucket.push(listen.time);
+              awardGrouped.set(listen.track.id, bucket);
+            }
+            for (const listens of awardGrouped.values()) listens.sort();
+          }
+        }
+        if (awardPath === "hall-of-fame/history") {
           const period = demoAchievementPeriod(p, new Date());
           if (!period) return send({ error: "Invalid certification history filters" }, 400);
           const { start, end, history: fields } = period;
-          const snapshots = tracks.map(track => trackCertifications(track, fields.metric, end.getTime()));
+          const snapshots = tracks.map(track => trackCertifications(track, fields.metric, end.getTime(), awardGrouped));
           const { result, events } = demoAchievements(snapshots, tracks, artists, start, fields.timezone, fields.metric);
           const offset = (fields.page - 1) * fields.items_per_page;
-          return send({ ...result, ...fields, timeline: events.slice(offset, offset + fields.items_per_page),
+          return send({ ...result, ...fields, ...awardScope, timeline: events.slice(offset, offset + fields.items_per_page),
             has_next_page: events.length > offset + fields.items_per_page });
         }
-        if (path === "hall-of-fame") {
+        if (awardPath === "hall-of-fame") {
+          if (scopedAwards && (!["", "songs", "artists"].includes(p.get("view") ?? "") ||
+              !["", "gold", "platinum", "diamond"].includes(p.get("tier") ?? "") ||
+              !["", "count", "name", "date"].includes(p.get("sort") ?? "") ||
+              !["", "asc", "desc"].includes(p.get("order") ?? "") ||
+              [...(p.get("q") ?? "").trim()].length > 200 ||
+              (p.get("page") && (!/^\+?\d+$/.test(p.get("page")!) || Number(p.get("page")) < 1 || Number(p.get("page")) > 1_000_000)))) {
+            return send({ error: "Invalid Hall of Fame filters" }, 400);
+          }
           const songs = tracks.flatMap(track => {
-            const certificate = trackCertifications(track, metric);
+            const certificate = trackCertifications(track, metric, Infinity, awardGrouped);
             return certificate.current ? [{ track_id: track.id, title: track.title, artists: track.artists.map(a => ({ ...a, image: artists.find(artist => artist.id === a.id)!.image })), image: track.image, plays: certificate.plays, seconds: certificate.seconds, current: certificate.current }] : [];
           });
-          return send(demoHallOfFame(songs, p));
+          return send({ ...demoHallOfFame(songs, p), ...awardScope });
         }
         if (path === "milestones") return send(milestoneHistory());
-        const certification = path.match(/^(track|artist)\/([^/]+)\/certifications$/);
         if (certification) {
           const id = Number(certification[2]);
-          if (!Number.isInteger(id) || id <= 0 || id > 2147483647) return send({ error: "invalid ID" }, 400);
+          if (!/^\+?\d+$/.test(certification[2]) || !Number.isInteger(id) || id <= 0 || id > 2147483647) return send({ error: "invalid ID" }, 400);
           if (certification[1] === "track") {
             const track = tracks.find(track => track.id === id);
-            return track ? send(trackCertifications(track, metric)) : send({ error: "item not found" }, 404);
+            return track ? send({ ...trackCertifications(track, metric, Infinity, awardGrouped), ...awardScope }) : send({ error: "item not found" }, 404);
           }
-          if (!artists.some(artist => artist.id === id)) return send({ error: "item not found" }, 404);
-          const certified = tracks.filter(track => track.artists.some(artist => artist.id === id)).map(track => trackCertifications(track, metric)).filter(track => track.current !== null);
+          const isAlbum = certification[1] === "album";
+          if (!(isAlbum ? albums : artists).some(item => item.id === id)) return send({ error: "item not found" }, 404);
+          const certified = tracks.filter(track => isAlbum ? track.album_id === id : track.artists.some(artist => artist.id === id))
+            .map(track => trackCertifications(track, metric, Infinity, awardGrouped)).filter(track => track.current !== null);
           const counts = { gold: 0, platinum: 0, diamond: 0 };
           certified.forEach(track => { if (track.current) counts[track.current.tier]++; });
-          return send({ counts, tracks: certified });
+          return send({ counts, tracks: certified, ...awardScope });
         }
         if (path === "health") return send({ demo: true });
         if (path === "config") return send({ default_theme: "yuu" });

@@ -1,6 +1,6 @@
 # Source-aware analytics
 
-Last updated 20 December 2026 · Phase 4.3E cross-page acceptance.
+Last updated 20 December 2026 · Phase 4.4 source-specific certifications.
 
 Phase 4.1 adds a personal dashboard overview, activity calendar and listening history and preserves the existing instance-wide dashboard as the default. It requires no schema migration. The existing migration 019 and portable history v4 remain in use.
 
@@ -215,3 +215,31 @@ The final mixed HTTP run used the equivalent distribution on an ext4 database on
 All 40 submissions returned success and persisted exactly once. Acknowledgement latency was 116.3 ms p50, 142.8 ms p95 and 149.4 ms max. No HTTP 503 contention responses were observed in this run. Peak process RSS was 102.6 MiB including setup. Retained SQLite probes used the owner/time and track/time indexes for scoped scans, temporary grouping/sorting for rankings and Daily Loops, and the time index for chronological repeats. The mixed timings include HTTP and normal catalog resolution. This bounded desktop test establishes neither retry behavior of an actual Navidrome client nor performance on physical Pi storage.
 
 Hall of Fame and certifications, milestones, Musical Profile, Album Score, Wrapped, legacy/public analytics and the separate Personal Music Charts branch retain their existing instance-wide scope. No migration, index or persistent cache was introduced. The full Go suite, focused race tests, frontend test scripts, the calendar suite under America/Santiago, TypeScript, production build and Chromium passed. The optional second demo launch stopped on a port conflict; Chromium used the already-running synthetic demo.
+
+## Phase 4.4 · Source-specific certifications
+
+The global source preference now applies to Hall of Fame Songs, Artists and History, expanded song histories, and track and artist certification boards. Album pages in personal mode show certifications of tracks currently on that release. Album Score has its own methodology and remains instance-wide. The legacy album layout has no album-wide award. The track and artist boards and directory work in legacy instance-wide mode.
+
+The session-only APIs under `/apis/web/v1` are `/analytics/hall-of-fame`, `/analytics/hall-of-fame/history` and `/analytics/certifications/{track|album|artist}/{id}`. [Hall of Fame API details](client/HALL_OF_FAME.md) All three accept the standard repeated `source` filter, use the authenticated owner and return a canonical source selection. Legacy URLs and result shapes remain available. A mixed scope runs the existing award ladder over the union of events. Artist boards count each certified track once per credited artist; album boards use the current release relationship. Collaboration totals are non-additive across artists.
+
+Plays are qualifying recorded events. Listening-time awards always use the current positive catalog duration per listen. The global Estimated, Measured and Hybrid display preference does not change award calculations, dates, ordering or cache keys. Progress remains a lifetime calculation in track/artist/album boards and the directory. Rewind-style date filters in the entity statistics control apply to personal analytics; the separate board is labeled All time. The monthly Hall of Fame tab recomputes held awards and crossings as of the selected month cutoff and uses earlier scoped history for upgrades and progress. It uses the recorded timestamp and includes each event once.
+
+Live awards and their displayed historical dates are derived on read and can change after an import, classification correction, catalog duration change or merge. The reviewed Spotify writer establishes its source on the event. The legacy compatibility importer leaves its events unclassified until confirmation through Listening Sources. Importing or assigning Spotify events cannot advance a Navidrome-only award. Saved Wrapped editions keep their existing snapshot and scope. Dashboard milestones, Musical Profile, Album Score, legacy contexts and live/archived Wrapped retain their previous calculations.
+
+The disposable HTTP checks reconcile Hall rows, historical crossings and entity boards across two owners, source unions and exact play/time boundaries. Tests cover a known measured zero and over-catalog measurements, historical compatibility import followed by explicit classification, Navidrome event insertion, correction and merge behavior, immutable playback/replay evidence, anonymous and API-key rejection, and deterministic pagination. Chromium checked 1440 px and 390 px layouts, keyboard scope control, saved preference refresh, rapid switching, monthly history, entity boards, lazy song histories and empty lists. Changing the global duration caused no certification request and left the time award unchanged.
+
+### Desktop certification performance
+
+Two measured operations per case used the retained 260,000-event Hall of Fame fixture on Ryzen 7 5800X Linux/amd64 with tmpfs. The categorized fixture has 8,190 tracks, 10 tracks per representative release, and combined Navidrome + Spotify selects about 80% of rows.
+
+| Scope query | Plays | Catalog-estimated time |
+| --- | ---: | ---: |
+| Songs directory, page 2 | 273–274 ms | 475–476 ms |
+| Monthly history | 545–575 ms | 575–583 ms |
+| One certified track | 2.7–2.8 ms | 2.9–7.6 ms |
+| One 10-track release | 22.6–23.1 ms | 24.4–24.6 ms |
+| Featured artist with catalog-wide credits | 147–149 ms | 154–155 ms |
+
+Peak process RSS was 173.3 MiB including fixture creation, SQLite caches and all cases. Eligibility used the existing owner/time index and temporary grouping. Crossing lookups and the history probe used the existing track/time index. Catalog duration eligibility joins after grouping listens by track. No migration, extra index or persisted award cache was introduced. Native ARM64 and real mixed storage workloads remain open.
+
+The next checkpoint should audit Personal Music Charts against the accepted scope, calendar and ranking contracts before integrating the separate branch. Keep chart history definitions, sorting and publication gates independently reviewable.
