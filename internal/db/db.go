@@ -155,6 +155,7 @@ type SpotifyHistoryPreviewStore interface {
 }
 
 type DB interface {
+	PersonalChartStore
 	AnalyticsStore
 	SpotifyHistoryPreviewStore
 	PortableHistoryStore

@@ -29,6 +29,7 @@ func bindRoutes(
 	portableJobs *handlers.PortableRestoreJobs,
 	portableSlot chan struct{},
 ) {
+	legacyCharts, scopedCharts := handlers.PersonalChartsHandlers(db)
 	if !(len(cfg.AllowedOrigins()) == 0) && !(cfg.AllowedOrigins()[0] == "") {
 		r.Use(cors.Handler(cors.Options{
 			AllowedOrigins: cfg.AllowedOrigins(),
@@ -105,6 +106,7 @@ func bindRoutes(
 			r.Get("/daily-loops", handlers.GetDailyLoopsHandler(db))
 			r.Get("/musical-profile", handlers.GetMusicalProfileHandler(db))
 			r.Get("/wrapped", handlers.GetWrappedHandler(db))
+			r.Get("/charts", legacyCharts)
 			r.Get("/milestones", handlers.GetCertificationsHandler(db, "milestones"))
 			r.Get("/track/{id}/certifications", handlers.GetCertificationsHandler(db, "track"))
 			r.Get("/artist/{id}/certifications", handlers.GetCertificationsHandler(db, "artist"))
@@ -151,6 +153,7 @@ func bindRoutes(
 			r.Get("/analytics/daily-loops", handlers.AnalyticsDailyLoopsHandler(db))
 			r.Get("/analytics/trends", handlers.AnalyticsTrendsHandler(db))
 			r.Get("/analytics/hourly", handlers.AnalyticsHourlyHandler(db))
+			r.Get("/analytics/charts", scopedCharts)
 			r.Get("/analytics/rankings", handlers.AnalyticsRankingsHandler(db))
 			r.Get("/analytics/preference-key", handlers.AnalyticsPreferenceKeyHandler(db))
 			r.Get("/wrapped/soundtrack", handlers.WrappedSoundtrackStatus())

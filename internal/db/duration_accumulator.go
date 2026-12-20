@@ -40,3 +40,27 @@ func (a *DurationAccumulator) Add(catalogSeconds int64, measuredMS *int64) error
 func (a *DurationAccumulator) Breakdown() DurationBreakdown {
 	return NewDurationBreakdown(a.events, a.measured, a.estimated, a.fallback, a.estimateSeconds, a.fallbackSeconds, &a.measuredMS)
 }
+
+// RankingMilliseconds returns an exact time score and preserves unavailable
+// evidence. Callers must finish adding events before ranking the accumulators.
+func (a *DurationAccumulator) RankingMilliseconds(mode DurationMode) *big.Int {
+	switch mode {
+	case DurationMeasured:
+		if a.measured > 0 {
+			return &a.measuredMS
+		}
+	case DurationHybrid:
+		if a.measured > 0 || a.fallback > 0 {
+			fallback := new(big.Int).Mul(big.NewInt(a.fallbackSeconds), big.NewInt(1000))
+			return fallback.Add(fallback, &a.measuredMS)
+		}
+	default:
+		if a.estimated > 0 {
+			return new(big.Int).Mul(big.NewInt(a.estimateSeconds), big.NewInt(1000))
+		}
+	}
+	return nil
+}
+
+func (a *DurationAccumulator) EstimatedSeconds() int64 { return a.estimateSeconds }
+func (a *DurationAccumulator) Events() int64           { return a.events }

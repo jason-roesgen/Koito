@@ -260,6 +260,54 @@ func BenchmarkAnalyticsOverview(b *testing.B) {
 		}
 	}
 
+	{
+		now := time.Date(2021, 10, 25, 12, 0, 0, 0, time.UTC)
+		filter, args, err := personalChartEventFilter(&combined, 0, now.Unix())
+		require.NoError(b, err)
+		for _, query := range []string{
+			"SELECT MIN(l.listened_at) FROM listens l WHERE " + filter,
+			"SELECT l.listened_at,l.track_id,t.duration,l.measured_ms FROM listens l JOIN tracks t ON t.id=l.track_id WHERE " + filter + " ORDER BY l.listened_at",
+		} {
+			rows, err := raw.Query("EXPLAIN QUERY PLAN "+query, args...)
+			require.NoError(b, err)
+			for rows.Next() {
+				var id, parent, unused int
+				var detail string
+				require.NoError(b, rows.Scan(&id, &parent, &unused, &detail))
+				b.Log("charts", detail)
+			}
+			require.NoError(b, rows.Err())
+			require.NoError(b, rows.Close())
+		}
+		for _, tc := range []struct {
+			name, kind, frequency, metric, view string
+			mode                                db.DurationMode
+		}{
+			{"weekly-plays", "songs", "weekly", "plays", "standings", db.DurationEstimated},
+			{"monthly-hybrid", "artists", "monthly", "time", "standings", db.DurationHybrid},
+			{"yearly-measured", "albums", "yearly", "time", "standings", db.DurationMeasured},
+			{"career", "songs", "weekly", "plays", "history", db.DurationEstimated},
+			{"number-ones", "songs", "weekly", "plays", "leaders", db.DurationEstimated},
+			{"records", "albums", "weekly", "time", "records", db.DurationEstimated},
+			{"race", "songs", "weekly", "time", "race", db.DurationHybrid},
+		} {
+			b.Run("charts/"+tc.name, func(b *testing.B) {
+				opts := db.PersonalChartOptions{Scope: &combined, Duration: tc.mode, Kind: tc.kind,
+					Frequency: tc.frequency, Metric: tc.metric, View: tc.view, Location: time.UTC,
+					Now: now, Entity: 1, Page: 1, Limit: 25}
+				if tc.view == "race" {
+					opts.To = db.ChartPeriod(db.ChartDate(now), tc.frequency)
+					opts.From = db.StepChartPeriod(opts.To, tc.frequency, -59)
+				}
+				b.ReportAllocs()
+				for b.Loop() {
+					_, err := s.GetPersonalCharts(b.Context(), opts)
+					require.NoError(b, err)
+				}
+			})
+		}
+	}
+
 	for _, kind := range []string{"track", "album", "artist"} {
 		entity, err := combined.WithEntity(db.AnalyticsEntity{Kind: kind, ID: 1})
 		require.NoError(b, err)

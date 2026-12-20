@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -82,6 +83,30 @@ func AnalyticsHistoryHandler(store db.AnalyticsStore) http.HandlerFunc {
 		opts.history.Timeframe = tf
 		return store.GetAnalyticsHistory(ctx, scope, opts.history)
 	}, "history")
+}
+
+func analyticsQueryScope(w http.ResponseWriter, r *http.Request, allowed ...string) (db.AnalyticsScope, bool) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	user := middleware.GetUserFromContext(r.Context())
+	if user == nil {
+		utils.WriteError(w, "session required", http.StatusUnauthorized)
+		return db.AnalyticsScope{}, false
+	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err == nil {
+		for key, values := range query {
+			if key != "source" && (!slices.Contains(allowed, key) || len(values) != 1) {
+				utils.WriteError(w, "invalid analytics filters", http.StatusBadRequest)
+				return db.AnalyticsScope{}, false
+			}
+		}
+		scope, err := db.NewAnalyticsScope(user.ID, query["source"])
+		if err == nil {
+			return scope, true
+		}
+	}
+	utils.WriteError(w, "invalid analytics filters", http.StatusBadRequest)
+	return db.AnalyticsScope{}, false
 }
 
 func analyticsHandler[T any](load func(context.Context, db.AnalyticsScope, db.Timeframe, analyticsReportOptions) (T, error), report string) http.HandlerFunc {

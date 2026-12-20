@@ -33,7 +33,7 @@ func achievementHistoryHandler(legacy func(context.Context, time.Time, time.Time
 		var nextMonth time.Time
 		if personal != nil {
 			var ok bool
-			scope, ok = certificationScope(w, r, "metric", "month", "page", "tz")
+			scope, ok = analyticsQueryScope(w, r, "metric", "month", "page", "tz")
 			if !ok {
 				return
 			}

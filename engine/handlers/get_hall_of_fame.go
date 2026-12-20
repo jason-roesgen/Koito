@@ -56,7 +56,7 @@ func hallOfFameHandler(store db.HallOfFameStore, personal bool) http.HandlerFunc
 		}
 		ctx := r.Context()
 		if personal {
-			scope, ok := certificationScope(w, r, "view", "metric", "q", "tier", "sort", "order", "page")
+			scope, ok := analyticsQueryScope(w, r, "view", "metric", "q", "tier", "sort", "order", "page")
 			if !ok {
 				return
 			}

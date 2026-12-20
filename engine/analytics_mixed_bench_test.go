@@ -16,6 +16,14 @@ import (
 )
 
 func BenchmarkAnalyticsMixedHTTP(b *testing.B) {
+	benchmarkAnalyticsMixedHTTP(b, false)
+}
+
+func BenchmarkAnalyticsMixedWithChartsHTTP(b *testing.B) {
+	benchmarkAnalyticsMixedHTTP(b, true)
+}
+
+func benchmarkAnalyticsMixedHTTP(b *testing.B, includeCharts bool) {
 	ctx := b.Context()
 	session, err := store.SaveSession(ctx, 1, time.Now().Add(time.Hour), false)
 	require.NoError(b, err)
@@ -48,6 +56,17 @@ func BenchmarkAnalyticsMixedHTTP(b *testing.B) {
 		{"entity", []string{"entity?artist_id=1&period=all_time", "history?artist_id=1&period=all_time&limit=11", "rankings?artist_id=1&kind=tracks%2Calbums&limit=99"}},
 		{"full-ranking", []string{"rankings?kind=tracks&page=10&limit=20&rank_by=time&duration_mode=hybrid"}},
 		{"historical", []string{"trends?year=2021&month=1&step=day", "rankings?year=2021&month=1&limit=5", "repeat-sessions?tz=UTC", "daily-loops?tz=UTC"}},
+	}
+
+	if includeCharts {
+		work = append(work, struct {
+			name  string
+			paths []string
+		}{"charts", []string{
+			"charts?kind=songs&period=weekly&at=2021-10-11",
+			"charts?kind=artists&period=monthly&rank_by=time&duration_mode=hybrid&at=2021-10-01",
+			"charts?kind=songs&period=weekly&view=race&from=2021-01-04&to=2021-10-25",
+		}})
 	}
 
 	client := &http.Client{Timeout: 20 * time.Second}

@@ -4,45 +4,18 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
-	"slices"
 	"strconv"
 	"time"
 
-	"github.com/gabehf/koito/engine/middleware"
 	"github.com/gabehf/koito/internal/db"
 	"github.com/gabehf/koito/internal/logger"
 	"github.com/gabehf/koito/internal/utils"
 	"github.com/go-chi/chi/v5"
 )
 
-func certificationScope(w http.ResponseWriter, r *http.Request, allowed ...string) (db.AnalyticsScope, bool) {
-	w.Header().Set("Cache-Control", "private, no-store")
-	user := middleware.GetUserFromContext(r.Context())
-	if user == nil {
-		utils.WriteError(w, "session required", http.StatusUnauthorized)
-		return db.AnalyticsScope{}, false
-	}
-	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err == nil {
-		for key, values := range query {
-			if key != "source" && (!slices.Contains(allowed, key) || len(values) != 1) {
-				utils.WriteError(w, "invalid certification filters", http.StatusBadRequest)
-				return db.AnalyticsScope{}, false
-			}
-		}
-		scope, err := db.NewAnalyticsScope(user.ID, query["source"])
-		if err == nil {
-			return scope, true
-		}
-	}
-	utils.WriteError(w, "invalid certification filters", http.StatusBadRequest)
-	return db.AnalyticsScope{}, false
-}
-
 func AnalyticsCertificationsHandler(store db.ScopedCertificationStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		scope, ok := certificationScope(w, r, "metric")
+		scope, ok := analyticsQueryScope(w, r, "metric")
 		if !ok {
 			return
 		}
