@@ -54,6 +54,8 @@ The [ARM64 publishing workflow](.github/workflows/publish-ghcr-arm64.yml) is man
 
 The workflow serializes Koito JR publication and requires authenticated confirmation that the manifest is absent immediately before push. If the tag exists or GHCR cannot confirm absence, the run fails. The registry check and push are separate operations. Keep the release workflow as the sole package writer to avoid an out-of-band race. Test the exact image before pushing and record its digest, Git commit and platform. If a push succeeds and a later step fails, check the registry and run evidence before deciding how to proceed. A repeat dispatch will refuse the existing tag. [Registry check](.github/scripts/check_release_tag.py)
 
+An experimental pre-merge TEST image, if separately approved, uses a dedicated test package and a source-SHA tag. Record its source commit, native build and smoke results, image config ID and ARM64 registry digest. Pull by digest in the isolated TEST environment. The stable and prerelease publication workflow stays on `main`. See the [Phase 6.3 TEST-only proposal](docs/src/content/docs/guides/listening-sources-release-validation.md#phase-63--proposed-pre-merge-test-image).
+
 The About panel checks the fork's latest published stable GitHub release with SemVer precedence. Earlier `jr-v…` application versions remain comparable. Drafts, prereleases and unavailable release responses produce no update notification. The panel links to upstream Koito separately. [Update check](client/app/utils/koitoUpdates.ts)
 
 ## Methodologies and roadmap compatibility

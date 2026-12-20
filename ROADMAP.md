@@ -1,6 +1,6 @@
 # Koito JR roadmap
 
-Last updated 20 December 2026 · Integrated v0.5.0 and Wrapped Premiere Lock
+Last updated 20 December 2026 · Integrated v0.5.0 Phase 6.2B CI pending
 
 Koito JR is my self-hosted Koito fork for exploring my listening history, mainly from Navidrome. This roadmap records where the project stands, what I’d like to add, and what each idea depends on. Version numbers are tentative. The scope is private listening analytics.
 
@@ -88,7 +88,7 @@ Local hardening covers non-destructive catalog merges, independent concurrent Li
 
 Provide Navidrome-only, Spotify-only and combined perspectives through a consistent source selector across the dashboard, rankings, certifications, Listening Evolution, Musical Profile, historical analytics and Wrapped. Studio should save editions separately for each scope. Preserve the selected scope, breakdown, cutoff and methodology. Treat archives without typed source information as legacy all-recorded snapshots with the meaning they had when saved. [Wrapped source compatibility](WRAPPED.md#listening-sources-compatibility)
 
-Phase 6.2A adds the optional premiere lock locally. Renew the non-publishing CI checks for this candidate before release. Use synthetic data for Wrapped verification to preserve the 2026 premiere.
+Phase 6.2A adds the optional premiere lock locally. Phase 6.2B verified the approved integrated candidate `5374920` locally. Its authenticated feature-branch push and draft PR checks are pending. The earlier `e4e56bf` and `179fb62` checkpoints were superseded before CI acceptance. Renew non-publishing AMD64 and native ARM64 checks on the integrated candidate. Use synthetic data for all Wrapped verification. A separate TEST-image proposal awaits CI and explicit publication approval. [Phase 6 validation](docs/src/content/docs/guides/listening-sources-release-validation.md#phase-62b--integrated-candidate-ci-acceptance)
 
 ## v0.6.0 — Open for future development
 

@@ -25,20 +25,7 @@ The focused Go tests, eight offline packaging checks, 54 frontend tests, TypeScr
 
 Only after approval, check `main` and the feature branch in the fork without changing local tracking. If the remote base moved or the remote head cannot be advanced normally, stop and review the new delta. Use an existing open PR for the same head/base when present.
 
-```sh
-git -C /home/jason/Projects/Koito-listening-sources rev-parse HEAD
-git -C /home/jason/Projects/Koito-listening-sources ls-remote --heads origin \
-  refs/heads/main refs/heads/feat/listening-sources
-git -C /home/jason/Projects/Koito-listening-sources push origin HEAD:refs/heads/feat/listening-sources
-gh pr list --repo jason-roesgen/Koito --state open \
-  --base main --head feat/listening-sources
-gh pr create --repo jason-roesgen/Koito --base main --head feat/listening-sources \
-  --title 'feat: add Listening Sources and source-aware Wrapped' \
-  --body 'Adds owner-scoped listening sources, portable history v4, reviewed Spotify import, source-aware analytics and charts, and personal Wrapped archives. Desktop acceptance and backup-based rollback passed. Native ARM64 CI and isolated Pi validation are release gates. See the release validation guide.'
-gh pr checks "$pr_number" --repo jason-roesgen/Koito --watch
-```
-
-Only run the create command if needed. Set `pr_number` to the resulting PR number. Opening or updating the PR triggers the normal checks. Confirm that its head matches the reviewed local commit and the check run covers that head. The native workflow records its actual checkout, which may be a PR merge commit. Require a successful Go suite, frontend regressions and production build, and the non-publishing native ARM64 smoke. Review the run evidence before requesting merge approval.
+Use a signed-in browser for draft PR actions. Open the [comparison in the fork](https://github.com/jason-roesgen/Koito/compare/main...feat/listening-sources?expand=1), with `main` as base and `feat/listening-sources` as compare. Reuse an existing open PR when present. Otherwise choose **Create draft pull request** and use the proposed title **feat: integrate Listening Sources and Koito Wrapped for v0.5.0**. Record the PR URL and head SHA. Opening a draft on this branch triggers the pull-request checks.
 
 The Go workflow installs Go 1.27.x and libvips on the AMD64 runner. The frontend uses Node 22 with Vite's minimum of 22.12 on the 22.x line and the locked Yarn 4.14.1 via Corepack. The Docker build enables CGO on Go 1.27 Bookworm with `libvips-dev` and `pkg-config`, and uses `libvips42` in the runtime. The native job requires both the runner and Docker daemon to report ARM64. It builds a `linux/arm64` image with local loading. The smoke uses the local image ID and checks Linux/ARM64 metadata, source revision and binary startup version, frontend assets, libvips linkage, login, scrobbling, default-disabled Spotify execution, portable v4 and exact personal Wrapped save and replay. This is native runtime smoke coverage. The full Go suite runs separately on the AMD64 job.
 
@@ -62,6 +49,68 @@ Use synthetic Wrapped data for every CI, desktop, TEST and STAGING verification.
 The premiere controls availability. The annual reporting interval stays independent, so a partial December 31 edition and the separately generated full-year edition can coexist. See the [Wrapped premiere settings and limitations](https://github.com/jason-roesgen/Koito/blob/main/WRAPPED.md#annual-premiere-lock).
 
 Local acceptance passed on 20 December 2026. The full Go suite, focused Wrapped race checks, 54 frontend tests, TypeScript, the production frontend build and `git diff --check` passed. Synthetic Chromium checks at 1440 × 960 and 390 × 850 covered direct presentation, Playground and Studio navigation, earlier years, source preference changes, refresh, a manipulated browser clock, reduced motion and the keyboard warning and confirmation. Synthetic HTTP tests covered saved and staged editions, archive ownership, the exact Berlin boundary, alternate zones, DST gaps and folds, the independent full-year cutoff and unchanged stored snapshots. With the lock enabled, the disposable Spotify execution scenario also passed replay, portable recovery and concurrent ListenBrainz submission checks. The frontend tools emitted the existing Node deprecation warning. CI and hardware results for the revised candidate are pending.
+
+## Phase 6.2B · Integrated candidate CI acceptance
+
+On 20 December 2026, the approved candidate was `537492093811271a726e665f29cf93ae951087a5`. The two earlier Phase 6.2 candidates were superseded before CI acceptance. The fork's live `main` was `b6d536d050b290b31139664a955a7645d5af9ff4`, and the feature branch was `179fb6297d46d9d30c69a8a9fb3ee07237794424`. Both are ancestors of the approved candidate. Existing branch and PR triggers do not publish registry images or deploy Pages. A normal push over SSH failed with public-key authentication, and HTTPS had no usable credential. No matching open PR or pull-request runs for the candidate were found at this checkpoint.
+
+Run the exact approved push from an authenticated terminal. This SHA-qualified command keeps any later local documentation commit separate.
+
+```sh
+git -C /home/jason/Projects/Koito-listening-sources push origin 537492093811271a726e665f29cf93ae951087a5:refs/heads/feat/listening-sources
+```
+
+Local acceptance from Phase 6.2A includes the full Go and focused race suites, 54 frontend tests, TypeScript, production build and synthetic desktop and mobile Chromium. Phase 6.2B rechecked the controlled server clock, named timezone configuration, all source scopes, the exact unlock boundary, archive ownership and untouched saved snapshots. Eight offline release-packaging tests passed. The smoke harness's eight Listening Sources HTTP checks also passed against a disposable local AMD64 binary, including portable v4, replay-safe Wrapped saving and default-disabled Spotify execution. The Docker-mode frontend bundle excluded synthetic demo messages and the development-only Wrapped archive preview. The local Docker socket rejected access, so native container startup and smoke still depend on CI. Enabling the lock at server startup was verified with the disposable binary. No runtime image result is claimed here.
+
+The required pull-request workflows are **Test** (`test.yml`), **Build and test (publishing disabled)** (`docker.yml`), and **Native ARM64 Docker smoke** (`arm64-docker-smoke.yml`). The first two run Go on AMD64. The Test workflow also runs frontend regressions and a production build. The ARM64 job asserts the native host and Docker daemon architecture before building `linux/arm64`. It uploads `source-commit.txt`, the local image identity, startup logs, and named smoke checks. GitHub's PR checkout normally tests a generated merge revision. Record both the PR head and the actual checked-out revision. Verify their Git trees match when the validated base is an ancestor. If the base or resulting tree differs, review the new tree and its CI before accepting the source. Record run URLs, attempts, conclusions, native runner evidence and check counts. Phase 6.2B remains incomplete pending successful CI.
+
+## Phase 6.3 · Proposed pre-merge TEST image
+
+The current release workflow is manual, requires `refs/heads/main`, and checks that an existing SemVer Git tag resolves to the selected source. It cannot publish the feature branch directly. The PR workflow uploads diagnostics and keeps its Docker image on the runner. After Phase 6.2B passes and with separate approval, use a trusted disposable native Linux ARM64 builder to build and smoke-test the exact accepted PR head. Use a detached checkout of that full SHA. Verify `git rev-parse HEAD`, the clean tree, `uname -m` and the local Docker daemon architecture before building. The example uses the current candidate. Substitute a later SHA only after that candidate passes the same checks.
+
+```bash
+set -euo pipefail
+candidate=537492093811271a726e665f29cf93ae951087a5
+version="ci-arm64-${candidate:0:12}"
+image="ghcr.io/jason-roesgen/koito-test:sha-${candidate}"
+test "$(git rev-parse HEAD)" = "$candidate"
+test -z "$(git status --porcelain)"
+case "$(uname -m):$(docker info --format '{{.OSType}}/{{.Architecture}}')" in
+  aarch64:linux/aarch64|aarch64:linux/arm64|arm64:linux/aarch64|arm64:linux/arm64) ;;
+  *) exit 1 ;;
+esac
+docker buildx build --builder default --platform linux/arm64 --load \
+  --build-arg "KOITO_VERSION=$version" \
+  --label "org.opencontainers.image.revision=$candidate" \
+  --label "org.opencontainers.image.version=$version" --tag "$image" .
+image_id=$(docker image inspect --format '{{.Id}}' "$image")
+smoke_dir=$(mktemp -d)
+python3 .github/scripts/docker_smoke.py --image "$image_id" --work-dir "$smoke_dir" \
+  --architecture arm64 --expected-revision "$candidate" --expected-version "$version"
+```
+
+Before the separately approved push, verify the Premiere Lock against that image on a separate disposable synthetic volume. Confirm the configured timezone is accepted at startup, the public status shows December 31 at 00:00 local, current-year direct access returns HTTP 423 before the boundary, and historical access works. Use the injected-clock Go regressions for exact boundary and rollover. Use a future synthetic schedule to exercise locking if the December premiere has already occurred.
+
+Use a separate GHCR package `jason-roesgen/koito-test` with a single authorized writer and restricted package access where supported. Confirm absence of the exact source-SHA tag using authenticated registry evidence. Proceed only on a definite missing-manifest response. A denial, network error or ambiguous response blocks publication. The existing release helper is hard-coded to the release package and tag format. Verify the local tag still resolves to the smoke-tested config ID, then push once and record the remote manifest immediately.
+
+```bash
+set -euo pipefail
+test "$(docker image inspect --format '{{.Id}}' "$image")" = "$image_id"
+docker push "$image"
+docker buildx imagetools inspect "$image" --format '{{json .Manifest}}'
+```
+
+Record the registry digest, config ID, revision label, platform, build and smoke evidence. For an index, resolve its `linux/arm64` descriptor and verify the referenced manifest config matches the smoke-tested ID. Pull the immutable manifest digest on the authorized builder and confirm the pulled architecture, config ID, revision and version. Set `arm64_digest` to the verified ARM64 manifest digest from the registry response.
+
+```bash
+set -euo pipefail
+deployment="ghcr.io/jason-roesgen/koito-test@$arm64_digest"
+docker pull --platform linux/arm64 "$deployment"
+observed=$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.opencontainers.image.version"}}' "$deployment")
+test "$observed" = "linux/arm64 $image_id $candidate $version"
+```
+
+Supply only that digest to the isolated TEST procedure. This proposal requires no Git release tag or merge and leaves the release package and existing workflow alone. Registry writes and Pi access each require separate approval.
 
 ## Exact-image contract for later TEST and STAGING
 
