@@ -139,6 +139,10 @@ git -C /tmp/koito-test-publisher.yOPzmg push -u origin main
 
 Open [the reviewed workflow](https://github.com/jason-roesgen/koito-test-publisher/actions/workflows/publish.yml), select `main`, and choose **Run workflow**. The workflow declares the necessary job permissions. For an existing TEST package, verify its private visibility and the dedicated publisher's package write access before dispatch. If the run remains inaccessible through the integration, download the run's evidence artifact and provide the ZIP and run URL for verification.
 
+#### Workflow #1 evidence pending
+
+The owner pushed the reviewed workflow, changed the private publisher's default branch from `master` to `main`, and reported workflow #1 successful in 5 minutes 40 seconds. A concrete run URL or evidence ZIP was not supplied. The integration returned HTTP 404 when listing the private repository's runs. An anonymous read of the authorized GHCR tag returned HTTP 401. These access results do not establish whether the image exists. Phase 6.3A remains open until the artifact is available and the source, native architecture checks, pre- and post-push smoke results, Premiere validation and digest-pinned image identity reconcile. Keep the existing tag and run evidence for review.
+
 #### Remote setup after review
 
 1. In GitHub, create an empty **private** repository `jason-roesgen/koito-test-publisher`. If it already exists, confirm ownership, trusted content and Actions settings before changing it. Keep repository permissions restricted. Do not give the new repository access to the production package.
