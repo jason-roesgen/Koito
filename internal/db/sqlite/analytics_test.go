@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -381,6 +382,99 @@ func BenchmarkAnalyticsOverview(b *testing.B) {
 				}
 			})
 		}
+	})
+
+	b.Run("wrapped", func(b *testing.B) {
+		_, err := raw.Exec(`
+			INSERT INTO navidrome_metadata_sync VALUES ('wrapped-fixture',1,'{}');
+			INSERT INTO navidrome_track_metadata
+				SELECT 'wrapped-fixture',id,'track-'||id,NULL,'matched',
+					printf('{"genres":["Genre %d","Shared"],"bpm":%d}',id%40,70+id%105),1 FROM tracks;`)
+		require.NoError(b, err)
+		now := time.Date(2022, 1, 1, 0, 0, 0, 0, time.UTC)
+		period := db.NewWrappedPeriod(2021, time.UTC, now)
+		period.MetadataSource = "wrapped-fixture"
+		personal, err := db.NewAnalyticsScope(1, nil)
+		require.NoError(b, err)
+		spotify, err := db.NewAnalyticsScope(1, []string{db.SourceSpotify})
+		require.NoError(b, err)
+		annual, args, err := evolutionEventFilter(&combined, period.Start.Unix(), period.CutoffExclusive().Unix())
+		require.NoError(b, err)
+		history, historyArgs, err := analyticsEventFilter(combined, -1<<63, period.AsOf.Unix())
+		require.NoError(b, err)
+		for _, probe := range []struct {
+			name, query string
+			args        []any
+		}{
+			{"annual", "SELECT l.track_id,t.release_id,t.duration,l.listened_at,l.measured_ms FROM listens l JOIN tracks t ON t.id=l.track_id WHERE " + annual, args},
+			{"history", achievementListensColumns + " JOIN " + achievementListensPredicate + history + achievementListensOrder, historyArgs},
+		} {
+			rows, err := raw.Query("EXPLAIN QUERY PLAN "+probe.query, probe.args...)
+			require.NoError(b, err)
+			for rows.Next() {
+				var id, parent, unused int
+				var detail string
+				require.NoError(b, rows.Scan(&id, &parent, &unused, &detail))
+				b.Log(probe.name, detail)
+			}
+			require.NoError(b, rows.Err())
+			require.NoError(b, rows.Close())
+		}
+		b.Run("legacy-estimated", func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				_, err := s.GetWrappedYear(b.Context(), period, "time")
+				require.NoError(b, err)
+			}
+		})
+		for _, probe := range []struct {
+			name  string
+			scope db.AnalyticsScope
+			mode  db.DurationMode
+		}{
+			{"personal-estimated", personal, db.DurationEstimated},
+			{"spotify-measured", spotify, db.DurationMeasured},
+			{"combined-hybrid", combined, db.DurationHybrid},
+		} {
+			b.Run(probe.name, func(b *testing.B) {
+				opts, err := db.NewWrappedGeneration(probe.scope, 2021, time.UTC, now, period.MetadataSource, "time", probe.mode)
+				require.NoError(b, err)
+				b.ReportAllocs()
+				for b.Loop() {
+					_, err := s.GetScopedWrappedYear(b.Context(), opts)
+					require.NoError(b, err)
+				}
+			})
+		}
+		b.Run("combined-evolution", func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				tx, err := raw.BeginTx(b.Context(), &sql.TxOptions{ReadOnly: true})
+				require.NoError(b, err)
+				report := &db.WrappedYear{Period: period}
+				_, err = loadWrappedEvolution(b.Context(), tx, report, time.UTC, period.Start.Unix(), period.CutoffExclusive().Unix(), &combined)
+				require.NoError(b, tx.Rollback())
+				require.NoError(b, err)
+			}
+		})
+		b.Run("combined-lookback", func(b *testing.B) {
+			creditTx, err := raw.BeginTx(b.Context(), &sql.TxOptions{ReadOnly: true})
+			require.NoError(b, err)
+			credits, err := loadWrappedArtistCredits(b.Context(), creditTx)
+			require.NoError(b, creditTx.Rollback())
+			require.NoError(b, err)
+			b.ReportAllocs()
+			for b.Loop() {
+				tx, err := raw.BeginTx(b.Context(), &sql.TxOptions{ReadOnly: true})
+				require.NoError(b, err)
+				report := &db.WrappedYear{Period: period, RankBy: "time", Certifications: map[string]*db.WrappedAwards{
+					db.CertificationPlays: newWrappedAwards(), db.CertificationTime: newWrappedAwards(),
+				}}
+				err = scanWrappedHistory(b.Context(), tx, report, period.Start.Unix(), period.CutoffExclusive().Unix(), nil, credits, &combined)
+				require.NoError(b, tx.Rollback())
+				require.NoError(b, err)
+			}
+		})
 	})
 
 	for _, kind := range []string{"track", "album", "artist"} {

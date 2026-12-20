@@ -1,5 +1,7 @@
 # Koito Wrapped
 
+Last updated 20 December 2026 · Phase 5.1 scoped live generation.
+
 Koito JR v0.5.0 · Target 31 December 2026
 
 I want a musical year-in-review that feels like an experience and shows me what made each year different. Spotify Wrapped inspired the pacing and interaction. Koito uses its own visual identity and the listening history already in the instance. Wrapped has its own route, and Rewind remains available for regular period summaries.
@@ -229,13 +231,13 @@ Saving an edition runs one request at a time per server and stops after 90 secon
 
 v0.6.0 should offer Navidrome-only, Spotify-only and combined views across the dashboard, rankings, certifications, Listening Evolution, Musical Profile, historical analytics and Wrapped. Studio should save the exact selected source scope and source breakdown alongside the methodology revisions and cutoff. Archive v1 stores the current scope as `legacy_instance_all_recorded` and its raw client-label breakdown, with unlabeled listens still visible. A raw client label is evidence, not a verified source identity. An older snapshot lacking source fields retains the all-recorded meaning it had when saved. Future source-aware editions must never silently relabel or recalculate it as a new combined edition.
 
-Listening Sources Phase 1 adds event identities and nullable playback milliseconds. Live and saved Wrapped still use the same instance-wide catalog estimates, thresholds and annual schema v1. Migration 005 preserves edition records and their `legacy_instance_all_recorded` meaning. [Listening Sources architecture](LISTENING_SOURCES.md)
+Listening Sources Phase 1 adds event identities and nullable playback milliseconds. The original live route and existing saved Wrapped editions retain their instance-wide catalog estimates, thresholds and annual schema v1. Phase 5.1 adds a separate personal live API. Migration 005 preserves edition records and their `legacy_instance_all_recorded` meaning. [Listening Sources architecture](LISTENING_SOURCES.md)
 
 Before importing the complete Spotify history beginning in 2019 into production, validate source separation and safe deduplication on disposable data. Confirm that the existing Navidrome history remains independently accessible and that reimports, legitimate overlaps, ambiguous recording matches and unknown provenance behave as documented.
 
 ## Phase 5 source-aware Wrapped readiness
 
-Phase 4.6B completed desktop acceptance. Phase 5 has its own scope and implementation checkpoint.
+Phase 4.6B completed desktop acceptance. Phase 5 follows four checkpoints for scoped live generation, edition persistence, Studio and presentation, and independent acceptance. Phase 5.1 completes the scoped live API locally. The next implementation checkpoint is Phase 5.2.
 
 - The live `/apis/web/v1/wrapped` route builds schema v1 from `GetWrappedYear`. Its transaction scans the annual period for totals, rankings, Profile and Album Score input, then runs earlier-history readers for discovery, careers and certification crossing stories. Studio and exports consume that report. The live route keeps its existing instance-wide contract.
 - The annual window begins at local 1 January and excludes the next local 1 January. Current-year data are bounded by the exact recorded-second cutoff and forced timezone rules. Lifetime reads used by historical stories include earlier events through the same cutoff. They need the same ownership/source predicate as the annual pass.
@@ -244,9 +246,41 @@ Phase 4.6B completed desktop acceptance. Phase 5 has its own scope and implement
 - Extend saved-edition creation only after live reconciliation. The current archive stores a compressed report, methodology and threshold manifest and metadata in `wrapped_editions`. Reads, renames and deletes already use the archive owner's ID. Future personal editions need an explicit typed source scope and breakdown computed in the same transaction as the report. Old editions remain immutable; `legacy_instance_all_recorded` and raw-client breakdowns preserve their existing meaning. Opening or exporting a saved edition always uses that edition's data and scope.
 - Verify cutoff consistency, all-recorded versus explicit source unions, source reclassification after saving, two-account isolation, schema-v1 consumer compatibility, and archive/export parity on a disposable database before candidate validation. Keep the separate soundtrack cue-point branch independent.
 
+### Phase 5.1 · Personal live generation
+
+`GET /apis/web/v1/analytics/wrapped?year=2024&tz=Europe%2FBerlin&source=navidrome&source=spotify&rank_by=time&duration_mode=hybrid` generates a private annual schema-v1 report. The server derives the owner from the signed-in session. The request explicitly fixes the selected year, ranking, duration mode and source union. Omitting source selects the owner's entire recorded history, including unclassified records. Use `source=unknown` for unclassified events alone. Repeated sources canonicalize to a sorted, deduplicated array. The year defaults to the current local year, play ranking and catalog estimates remain the defaults, and the server's forced timezone takes precedence. Invalid filters, unknown sources, invalid modes, duplicate scalar parameters and caller-supplied owners are rejected.
+
+- `sources` records the canonical source selection. `generation` identifies the personal scope, exact exclusive cutoff, requested duration mode, chapter time basis and methodology revisions. `period` supplies the resolved year, timezone, annual bounds, observed second and completion state.
+- `duration` and `hourly_duration` report estimated, measured, fallback and hybrid evidence for the annual population and each of the 24 local clock hours. Both occurrences of a repeated local hour contribute to its bucket. The existing `musical_identity.hourly_plays` still counts recorded events.
+- Personal top track, album and artist rows carry their own duration breakdowns. Time rankings use the requested exact millisecond total, omit unavailable totals, include known zero and break ties by lower entity ID. Play rank and eligibility stay independent of duration preferences. Each event contributes once to the total, track and current album and once to each credited artist. The older `estimated_seconds` fields still hold catalog estimates, even when a list ranks by measured or hybrid time.
+- The annual totals, Identity activity, bookends, annual chart buckets, Evolution, album/genre/mood/tempo analytics and awards use the same source union. The separate historical pass scopes first recorded encounters, prior-year comparisons, memories, lifetime cards and award crossing lookbacks before applying their established formulas. This includes a full artist credit for collaborations and the existing collision rules and cutoffs for Repeat Sessions and Daily Loops.
+- Existing chapter-specific duration metrics, including time-based historical charts and daypart favorites, release age and metadata weights, repeat estimates, lifetime estimates and timed awards, remain catalog-based. Annual artist cards and featured song stories follow the new top ranking, while their historical statistics retain their original metric. Album Score stays play-only revision 1. General dashboard milestones retain their existing Phase 4 endpoint and targets. Wrapped has no dashboard milestone chapter, so it adds no separate lifetime milestone scan.
+
+Measured milliseconds can exceed the catalog duration. Measured zero is shown as `"0"`; missing evidence produces `null`. Hybrid uses catalog time only for events without measures. Report measured coverage and unavailable-event counts with the totals. Millisecond values are exact decimal strings. Catalog seconds stay integer seconds.
+
+Annual bounds start at the first instant of local January 1 and end at the first instant of the next local January 1. A provisional recap includes its observed recorded second and clips the exclusive cutoff to the end of the year. Recorded chronology governs all reports; Spotify's offline timestamp remains separate evidence. Weekly Wrapped charts clip at the annual boundary, unlike full ISO week standings. The Time Machine year list can include later years through `period.as_of`, as before. Annual results, lifetime on artist cards, first encounters for the recap and award crossings exclude events beyond the recap cutoff. Scoped historical calendar cutoffs use the same civil-day boundary resolver for unusual local midnights.
+
+The legacy live path shares the two-request, 60-second generation limit with the new path. It retains its login gate and original response shape. Saved editions keep their own existing limit and v1 snapshot. Both paths and the scoped endpoint are covered by disposable tests. Studio, slides, soundtrack and exports continue using their existing workflow. Phase 5.3 will connect a correctly labeled scoped report to presentation in one integration step.
+
+### Phase 5.2 · Persistence plan
+
+Keep independently generated editions keyed by the existing owner-bound UUID. Allow several editions for one year and even for identical settings. Bind the owner and validate the exact generation request server-side before save. Compute the report, typed per-source breakdown, metadata snapshot and effective threshold data within one SQLite read snapshot. Persist their immutable payload and manifest using the established quota-checked insert. Preserve the canonical sources, separate all-personal meaning, UTC cutoff, observed second, timezone, ranking, duration mode and coverage, metadata and methodology revisions. Keep the annual report schema version separate from the archive format.
+
+Choose the archive format revision after checking readers and exported-file consumers. Extend the manifest with optional data only if old meanings and consumers remain compatible. Otherwise introduce a versioned reader alongside archive v1. Leave prior rows and their existing legacy instance-wide and raw-client semantics intact. Save again to create a new UUID. On read and export, render the stored result and provenance independently of current preferences. Exercise cross-account access, two same-year scopes, reopen after restart, source reclassification and metadata refresh, strict legacy creation, old archive readers and failed inserts before enabling scoped save.
+
+### Phase 5.1 · Desktop measurements
+
+This two-iteration benchmark reused the 260,000-event, 9,000-track fixture on a Ryzen 7 5800X with SQLite on tmpfs, a local metadata snapshot and a completed 2021 time-ranked recap. Legacy estimate averaged 1.33 s, personal all-recorded estimate 1.54 s, Spotify measured 0.59 s and combined Navidrome plus Spotify hybrid 1.40 s. The isolated combined Evolution pass averaged 0.46 s and the certification/memory lookback pass 0.41 s. The partial benchmarks omit the surrounding report assembly. Source populations differ, so these timings do not isolate duration-mode overhead.
+
+Peak RSS was 129.6 MiB for the test process including fixture construction and all cases. On this data SQLite enumerated catalog tracks and used the existing track/time index for the annual and ordered historical rows. The annual scan collects totals, track evidence and hourly coverage in one pass. The existing Evolution and historical passes remain scoped. No schema migration, index, persistent cache or library dependency is needed. Native ARM64 and physical Pi 4 performance remain open.
+
+```sh
+go test ./internal/db/sqlite -run '^$' -bench '^BenchmarkAnalyticsOverview$/^wrapped$' -benchtime=2x -v
+```
+
 ## Spotify history and data quality
 
-The [current importer](internal/importer/spotify.go) reads an entire JSON file into memory, keeps `trackdone` rows, and uses whole seconds from `ms_played` as catalog duration input. Koito stores a client label on the listen, but the listen has no measured-duration field. The [ingest key](internal/db/sqlite/listen.go) currently ignores a second row with the same Koito track and Unix second.
+The [compatibility importer](internal/importer/spotify.go) reads an entire JSON file into memory, keeps `trackdone` music rows and stores optional `ms_played` as measured event milliseconds. Older Koito versions could seed catalog durations from whole seconds of playback. The reviewed writer has separate eligibility, identity and recovery rules and remains off by default. [Spotify import contract](SPOTIFY_PREVIEW.md) · [Portable history](PORTABLE_HISTORY.md)
 
 Keep the initial Wrapped work independent of the requested Spotify archive. The source work should profile representative large JSON fixtures, stream input, define which events qualify, preserve original per-listen milliseconds and stable provenance, and add source filters. Plan idempotent imports and a dry-run reconciliation report before any database migration. Match recordings using stable identifiers or reviewed evidence so alternative versions and remixes retain distinct identities. Preserve unmatched entries for review. Where an original archive is unavailable, show catalog-based estimates and incomplete coverage clearly.
 
