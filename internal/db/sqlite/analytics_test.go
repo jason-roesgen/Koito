@@ -477,6 +477,68 @@ func BenchmarkAnalyticsOverview(b *testing.B) {
 		})
 	})
 
+	b.Run("wrapped-archive", func(b *testing.B) {
+		_, err := raw.Exec(`
+			INSERT INTO navidrome_metadata_sync VALUES ('archive-fixture',1,'{}');
+			INSERT INTO navidrome_track_metadata
+				SELECT 'archive-fixture',id,'track-'||id,NULL,'matched',
+					printf('{"genres":["Genre %d","Shared"],"bpm":%d}',id%40,70+id%105),1 FROM tracks;`)
+		require.NoError(b, err)
+		now := time.Date(2022, 1, 1, 0, 0, 0, 0, time.UTC)
+		opts, err := db.NewWrappedGeneration(combined, 2021, time.UTC, now, "archive-fixture", "time", db.DurationHybrid)
+		require.NoError(b, err)
+		stageAndSave := func(b *testing.B) (*db.WrappedEdition, time.Duration, time.Duration) {
+			b.Helper()
+			begin := time.Now()
+			review, err := s.StageWrappedEdition(b.Context(), opts, "benchmark")
+			require.NoError(b, err)
+			staged := time.Now()
+			edition, created, err := s.SaveWrappedPersonalEdition(b.Context(), combined.Owner(), review.Reference, "Benchmark")
+			require.NoError(b, err)
+			require.True(b, created)
+			return edition, staged.Sub(begin), time.Since(staged)
+		}
+		b.Run("generate-and-save", func(b *testing.B) {
+			var stage, save time.Duration
+			var storage int64
+			b.ReportAllocs()
+			for b.Loop() {
+				edition, stageElapsed, saveElapsed := stageAndSave(b)
+				stage += stageElapsed
+				save += saveElapsed
+				storage = edition.StorageBytes
+				b.StopTimer()
+				require.NoError(b, s.DeleteWrappedPersonalEdition(b.Context(), combined.Owner(), edition.ID))
+				b.StartTimer()
+			}
+			b.ReportMetric(float64(stage.Nanoseconds())/float64(b.N), "stage-ns/op")
+			b.ReportMetric(float64(save.Nanoseconds())/float64(b.N), "save-ns/op")
+			b.ReportMetric(float64(storage), "snapshot-bytes")
+		})
+		edition, _, _ := stageAndSave(b)
+		second, _, _ := stageAndSave(b)
+		b.Run("list", func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				editions, err := s.ListWrappedPersonalEditions(b.Context(), combined.Owner())
+				require.NoError(b, err)
+				require.Len(b, editions, 2)
+			}
+		})
+		b.Run("load", func(b *testing.B) {
+			var size int
+			b.ReportAllocs()
+			for b.Loop() {
+				detail, err := s.GetWrappedPersonalEdition(b.Context(), combined.Owner(), edition.ID)
+				require.NoError(b, err)
+				size = len(detail.Snapshot)
+			}
+			b.ReportMetric(float64(size), "json-bytes")
+		})
+		require.NoError(b, s.DeleteWrappedPersonalEdition(b.Context(), combined.Owner(), second.ID))
+		require.NoError(b, s.DeleteWrappedPersonalEdition(b.Context(), combined.Owner(), edition.ID))
+	})
+
 	for _, kind := range []string{"track", "album", "artist"} {
 		entity, err := combined.WithEntity(db.AnalyticsEntity{Kind: kind, ID: 1})
 		require.NoError(b, err)

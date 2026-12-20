@@ -1,6 +1,6 @@
 # Source-aware analytics
 
-Last updated 20 December 2026 · Phase 5.1 scoped Wrapped foundation.
+Last updated 20 December 2026 · Phase 5.2 Wrapped edition persistence.
 
 Phase 4.1 adds a personal dashboard overview, activity calendar and listening history and preserves the existing instance-wide dashboard as the default. It requires no schema migration. The existing migration 019 and portable history v4 remain in use.
 
@@ -327,3 +327,7 @@ Native ARM64 CI, exact-image isolated Pi 4 testing on physical storage, real Nav
 ## Phase 5.1 · Scoped Wrapped generation
 
 The private `/apis/web/v1/analytics/wrapped` endpoint reuses session-derived ownership, canonical source unions, the shared SQLite predicates and exact duration breakdowns. The annual scan, Evolution scans and lookback use the same selected population with their respective time bounds. Annual totals, local hours and top rankings support estimated, measured and hybrid time. Existing chapter-specific estimates, achievements, Profile and Album Score retain their separate metrics. Fixtures reconcile Phase 4 overview, hourly evidence, rankings, monthly crossings and genre weighting with the same recorded window. Existing instance-wide live reports and owner-managed archived snapshots remain available under their original routes. The production Studio and presentation currently use that legacy workflow. [Generation contract, performance and Phase 5.2 plan](WRAPPED.md#phase-51--personal-live-generation)
+
+## Phase 5.2 · Saved personal Wrapped editions
+
+The staged preview uses the Phase 5.1 scope and freezes its exact report, source breakdown, measured coverage and metadata in the same SQLite snapshot. A session-bound save promotes the staged row without rerunning analytics. Personal editions use archive v2 in their own table, and legacy APIs retain archive v1. Migration 020 leaves portable history v4 and prior archive payloads intact. The preview API and disposable browser fixture exercise persistence; Studio integration follows in Phase 5.3. [Archive binding, migration, verification and timings](WRAPPED.md#phase-52--personal-edition-persistence)
