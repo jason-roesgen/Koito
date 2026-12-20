@@ -1,3 +1,4 @@
+import { wrappedViewFailure } from "./wrappedPremiere";
 import { personalEditionURL, personalPreviewURL, type PersonalWrappedEdition, type PersonalWrappedPreview } from "./wrappedPersonalArchive";
 import type { AnalyticsSource, DurationBreakdown } from "./analytics";
 import type { WrappedYear } from "./wrapped";
@@ -40,9 +41,9 @@ export async function loadWrappedView(request: Request, includeArchive = false):
   }
   if (previewID) {
     const response = await fetch(personalPreviewURL(previewID), options);
-    if (!response.ok) throw new Response(response.status === 404
+    if (!response.ok) return wrappedViewFailure(response, response.status === 404
       ? "This preview is unavailable. Open its saved edition or generate a new preview in Studio."
-      : "Couldn’t open this Wrapped preview.", { status: response.status });
+      : "Couldn’t open this Wrapped preview.");
     const preview: PersonalWrappedPreview = await response.json();
     if (preview.report.schema_version !== 1 || preview.report.generation?.scope !== "personal") {
       throw new Response("This preview requires a newer Wrapped reader.", { status: 422 });
@@ -55,7 +56,7 @@ export async function loadWrappedView(request: Request, includeArchive = false):
     const path = personal ? personalEditionURL(edition) + (reportOnly ? "?view=report" : "")
       : `${editionPath}/${encodeURIComponent(edition)}`;
     const response = await fetch(path, options);
-    if (!response.ok) throw new Response("Couldn’t open this saved edition.", { status: response.status });
+    if (!response.ok) return wrappedViewFailure(response, "Couldn’t open this saved edition.");
     const value: WrappedEditionDetail | { edition: WrappedEdition; report: WrappedYear } = await response.json();
     const report = "snapshot" in value ? value.snapshot.report : value.report;
     if (value.edition.archive_version !== (personal ? 2 : 1) || report?.schema_version !== 1 ||
@@ -70,7 +71,7 @@ export async function loadWrappedView(request: Request, includeArchive = false):
     if (value) query.set(key, value);
   }
   const response = await fetch(`/apis/web/v1/wrapped?${query}`, options);
-  if (!response.ok) throw new Response("Couldn’t load this Wrapped year.", { status: response.status });
+  if (!response.ok) return wrappedViewFailure(response, "Couldn’t load this Wrapped year.");
   return { report: await response.json() as WrappedYear };
 }
 

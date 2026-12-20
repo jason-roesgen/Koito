@@ -101,6 +101,7 @@ type WrappedEditionDetail struct {
 }
 
 type WrappedArchiveStore interface {
+	WrappedEditionYear(ctx context.Context, owner int32, id string) (int, error)
 	CreateWrappedEdition(ctx context.Context, owner int32, name, version string, period WrappedPeriod, rankBy string) (*WrappedEdition, error)
 	ListWrappedEditions(ctx context.Context, owner int32) ([]WrappedEdition, error)
 	GetWrappedEdition(ctx context.Context, owner int32, id string) (*WrappedEditionDetail, error)
@@ -115,6 +116,7 @@ type WrappedEditionPreview struct {
 }
 
 type WrappedPersonalArchiveStore interface {
+	WrappedPersonalEditionYear(ctx context.Context, owner int32, id string) (int, error)
 	StageWrappedEdition(context.Context, WrappedGeneration, string) (*WrappedEditionPreview, error)
 	GetWrappedEditionPreview(context.Context, int32, string) (*WrappedEditionPreview, error)
 	SaveWrappedPersonalEdition(context.Context, int32, string, string) (*WrappedEdition, bool, error)

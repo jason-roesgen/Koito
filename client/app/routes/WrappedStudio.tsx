@@ -1,3 +1,5 @@
+import { fetchWrappedPremiere, type WrappedPremiere } from "api/wrappedPremiere";
+import { WrappedPremiereScreen } from "~/components/wrapped/WrappedPremiere";
 import { useEffect, useMemo, useState } from "react";
 import { Disc3 } from "lucide-react";
 import { data, Form, Link, redirect, useActionData, useFetcher, useLoaderData, useNavigation, useRevalidator, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
@@ -21,6 +23,10 @@ async function studioView(request: Request) {
     return { view: await loadWrappedView(request, true) };
   } catch (error) {
     if (request.signal.aborted) throw error;
+    if (error instanceof Response && error.status === 423) {
+      const { premiere } = await error.json() as { premiere: WrappedPremiere };
+      return { viewLock: premiere };
+    }
     const message = error instanceof Response ? await error.text() : "Couldn’t open this Wrapped recap.";
     const recoveryID = error instanceof Response && error.status === 404 ? params.get("preview") : null;
     return { viewError: message, recoveryID };
@@ -33,13 +39,14 @@ export async function clientLoader({ request }: LoaderFunctionArgs) {
     if (!response.ok) throw new WrappedArchiveRequestError("Legacy editions unavailable.", response.status);
     return await response.json() as WrappedEdition[];
   };
-  const [view, [legacyList, personal]] = await Promise.all([
+  const [view, [legacyList, personal], currentPremiere] = await Promise.all([
     studioView(request),
     Promise.allSettled([legacy(), listPersonalWrapped(request.signal)]),
+    fetchWrappedPremiere(request.signal).catch(() => undefined),
   ]);
   const unauthenticated = (result: PromiseSettledResult<WrappedEdition[]>) =>
     result.status === "rejected" && result.reason instanceof WrappedArchiveRequestError && result.reason.status === 401;
-  return { ...view, editions: [
+  return { ...view, premiere: view.viewLock ?? currentPremiere, editions: [
     ...(personal.status === "fulfilled" ? personal.value : []),
     ...(legacyList.status === "fulfilled" ? legacyList.value : []),
   ], legacyAvailable: legacyList.status === "fulfilled", personalAvailable: personal.status === "fulfilled",
@@ -272,17 +279,18 @@ function editionScope(edition: WrappedEdition) {
     : "Legacy instance-wide · Estimated";
 }
 
-function PreviewControls({ view, personalAvailable }: { view?: WrappedView; personalAvailable: boolean }) {
+function PreviewControls({ view, personalAvailable, premiere }: { view?: WrappedView; personalAvailable: boolean; premiere?: WrappedPremiere }) {
   const navigation = useNavigation();
   const action = useActionData<typeof clientAction>();
   const busy = navigation.state !== "idle";
   const report = view?.report;
   const preview = view?.preview;
-  const [year, setYear] = useState(String(report?.period.year ?? new Date().getFullYear()));
+  const [year, setYear] = useState(String(report?.period.year ?? premiere?.year ?? new Date().getFullYear()));
   const [rank, setRank] = useState(report?.rank_by ?? "plays");
   const [scope, setScope] = useState(() => report?.generation
     ? report.sources?.join("+") || "personal" : report ? "legacy" : personalAvailable ? "personal" : "legacy");
   const [mode, setMode] = useState(report?.generation?.duration_mode ?? "estimated");
+  const yearLocked = !!premiere?.locked && Number(year) >= premiere.year;
   const availableScope = personalAvailable ? scope : "legacy";
   const matches = preview && Number(year) === report?.period.year && rank === report.rank_by &&
     availableScope === (report.sources?.join("+") || "personal") && mode === report.generation?.duration_mode;
@@ -313,10 +321,11 @@ function PreviewControls({ view, personalAvailable }: { view?: WrappedView; pers
           disabled={availableScope === "legacy"} onChange={event => setMode(readDurationMode(event.target.value) ?? "estimated")}>
           {durationModes.map(value => <option value={value} key={value}>{durationLabels[value]}</option>)}
         </select></label>
-        <button type="submit" name="intent" value="generate" disabled={busy} className="wrapped-action">
+        <button type="submit" name="intent" value="generate" disabled={busy || yearLocked} className="wrapped-action">
           {availableScope === "legacy" ? "Load legacy recap" : preview ? "Generate new preview" : "Generate preview"}
         </button>
       </Form>
+      {yearLocked && <p>Choose an earlier reporting year to generate a recap before the premiere.</p>}
       <p className="wrapped-caption">The reporting interval begins on January 1 in Koito’s effective timezone. A year in progress uses the cutoff at generation.</p>
       {preview && !matches && <p role="status">The configuration has changed. The reviewed preview still uses its original settings.</p>}
       {busy && <p role="status">{navigation.formData?.get("intent") === "generate" ? "Generating recap…" : "Updating Wrapped Studio…"}</p>}
@@ -368,7 +377,8 @@ export default function WrappedStudio() {
       to={wrappedEditionQuery({ id: data.recoveryID, archive_version: 2 })}>Check for a saved edition</Link>}</p>}
     {!data.signInRequired && (!data.personalAvailable || !data.legacyAvailable) && <button type="button" className="wrapped-action"
       disabled={revalidator.state !== "idle"} onClick={() => void revalidator.revalidate()}>Retry loading archives</button>}
-    <PreviewControls view={view} personalAvailable={!data.signInRequired} />
+    {data.premiere?.locked && <WrappedPremiereScreen premiere={data.premiere} />}
+    <PreviewControls view={view} personalAvailable={!data.signInRequired} premiere={data.premiere} />
     {saved && <section className="card p-4 space-y-2">
       <h2 className="font-semibold">Edition details</h2>
       <p>{editionScope(saved.edition)} · Archive v{saved.edition.archive_version} · {saved.edition.application_version}</p>

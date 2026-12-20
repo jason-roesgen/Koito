@@ -197,6 +197,13 @@ func (s *Sqlite) ListWrappedPersonalEditions(ctx context.Context, owner int32) (
 	return editions, rows.Err()
 }
 
+func (s *Sqlite) WrappedPersonalEditionYear(ctx context.Context, owner int32, id string) (int, error) {
+	var year int
+	err := s.db.QueryRowContext(ctx, `SELECT json_extract(info, '$.year') FROM wrapped_personal_editions
+  WHERE user_id=? AND id=? AND (saved_at IS NOT NULL OR expires_at > unixepoch())`, owner, id).Scan(&year)
+	return year, err
+}
+
 func (s *Sqlite) GetWrappedPersonalEdition(ctx context.Context, owner int32, id string) (*db.WrappedEditionDetail, error) {
 	var name, info string
 	var savedAt int64

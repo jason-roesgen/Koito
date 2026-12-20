@@ -30,7 +30,8 @@ func bindRoutes(
 	portableSlot chan struct{},
 ) {
 	legacyCharts, scopedCharts := handlers.PersonalChartsHandlers(db)
-	legacyWrapped, scopedWrapped, wrappedSlots := handlers.WrappedHandlers(db, db)
+	premiere := handlers.NewWrappedPremiere(cfg.WrappedPremiere(), db, time.Now)
+	legacyWrapped, scopedWrapped, wrappedSlots := handlers.WrappedHandlers(db, db, premiere)
 	if !(len(cfg.AllowedOrigins()) == 0) && !(cfg.AllowedOrigins()[0] == "") {
 		r.Use(cors.Handler(cors.Options{
 			AllowedOrigins: cfg.AllowedOrigins(),
@@ -76,6 +77,7 @@ func bindRoutes(
 		r.Use(http.NewCrossOriginProtection().Handler)
 		r.Use(chimiddleware.RequestSize(10 << 20))
 		r.Get("/config", handlers.GetCfgHandler())
+		r.Get("/wrapped/premiere", premiere.Status)
 
 		r.Group(func(r chi.Router) {
 			r.Use(middleware.Authenticate(db, middleware.AuthModeLoginGate))
@@ -161,10 +163,11 @@ func bindRoutes(
 			r.Get("/analytics/rankings", handlers.AnalyticsRankingsHandler(db))
 			r.Get("/analytics/wrapped", scopedWrapped)
 			r.Get("/analytics/preference-key", handlers.AnalyticsPreferenceKeyHandler(db))
-			r.Get("/wrapped/soundtrack", handlers.WrappedSoundtrackStatus())
-			r.Get("/wrapped/soundtrack/{id}", handlers.WrappedSoundtrack(db))
-			handlers.WrappedArchiveRoutes(r, db, version)
-			handlers.WrappedPersonalEditionRoutes(r, db, version, wrappedSlots)
+			r.Post("/wrapped/premiere/override", premiere.Override)
+			r.Get("/wrapped/soundtrack", premiere.GuardSoundtrack(handlers.WrappedSoundtrackStatus()))
+			r.Get("/wrapped/soundtrack/{id}", premiere.GuardSoundtrack(handlers.WrappedSoundtrack(db)))
+			handlers.WrappedArchiveRoutes(r, db, version, premiere)
+			handlers.WrappedPersonalEditionRoutes(r, db, version, wrappedSlots, premiere)
 
 			r.Delete("/artist/{id}", handlers.DeleteArtistHandler(db))
 			r.Delete("/artist/{id}/aliases", handlers.DeleteArtistAliasHandler(db))

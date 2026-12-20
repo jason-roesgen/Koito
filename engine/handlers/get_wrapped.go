@@ -19,10 +19,10 @@ const (
 	wrappedLiveTimeout     = 60 * time.Second
 )
 
-func WrappedHandlers(legacy db.WrappedStore, personal db.ScopedWrappedStore) (http.HandlerFunc, http.HandlerFunc, chan struct{}) {
+func WrappedHandlers(legacy db.WrappedStore, personal db.ScopedWrappedStore, premiere *WrappedPremiere) (http.HandlerFunc, http.HandlerFunc, chan struct{}) {
 	active := make(chan struct{}, wrappedLiveConcurrency)
-	return wrappedHandler(legacy, nil, active, wrappedLiveTimeout),
-		wrappedHandler(nil, personal, active, wrappedLiveTimeout), active
+	return wrappedHandler(legacy, nil, active, wrappedLiveTimeout, premiere),
+		wrappedHandler(nil, personal, active, wrappedLiveTimeout, premiere), active
 }
 
 func personalWrappedTimezone(r *http.Request) (*time.Location, error) {
@@ -46,10 +46,10 @@ func takeWrappedSlot(w http.ResponseWriter, active chan struct{}) bool {
 }
 
 func getWrappedHandler(store db.WrappedStore, timeout time.Duration) http.HandlerFunc {
-	return wrappedHandler(store, nil, make(chan struct{}, wrappedLiveConcurrency), timeout)
+	return wrappedHandler(store, nil, make(chan struct{}, wrappedLiveConcurrency), timeout, nil)
 }
 
-func wrappedHandler(legacy db.WrappedStore, personal db.ScopedWrappedStore, active chan struct{}, timeout time.Duration) http.HandlerFunc {
+func wrappedHandler(legacy db.WrappedStore, personal db.ScopedWrappedStore, active chan struct{}, timeout time.Duration, premiere *WrappedPremiere) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var scope db.AnalyticsScope
 		mode := db.DurationEstimated
@@ -77,7 +77,8 @@ func wrappedHandler(legacy db.WrappedStore, personal db.ScopedWrappedStore, acti
 		} else {
 			loc = parseTZ(r)
 		}
-		now := time.Now().In(loc)
+		state := premiere.status(r, false)
+		now := state.ServerTime.In(loc)
 		params := r.URL.Query()
 		year := now.Year()
 		if raw := params.Get("year"); raw != "" {
@@ -95,6 +96,10 @@ func wrappedHandler(legacy db.WrappedStore, personal db.ScopedWrappedStore, acti
 		case "plays", "time":
 		default:
 			utils.WriteError(w, "invalid ranking metric", http.StatusBadRequest)
+			return
+		}
+
+		if state.block(w, year) {
 			return
 		}
 
@@ -132,6 +137,7 @@ func wrappedHandler(legacy db.WrappedStore, personal db.ScopedWrappedStore, acti
 		if personal == nil {
 			w.Header().Set("Cache-Control", "no-store")
 		}
+		state.maskMemories(&report.Memories)
 		utils.WriteJSON(w, http.StatusOK, report)
 	}
 }

@@ -1,3 +1,4 @@
+import { WrappedPremiereScreen } from "~/components/wrapped/WrappedPremiere";
 import { formatListeningDuration } from "~/utils/formatListeningDuration";
 import { wrappedDurationCoverage, wrappedDurationLabel, wrappedSourceLabel, wrappedWholeMinutes } from "~/utils/wrappedMetric";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -34,6 +35,9 @@ export async function clientLoader({ request }: LoaderFunctionArgs) {
 
 export function ErrorBoundary() {
   const error = useRouteError();
+  if (isRouteErrorResponse(error) && error.status === 423 && error.data?.premiere) {
+    return <main className="wrapped-page"><WrappedPremiereScreen premiere={error.data.premiere} standalone /></main>;
+  }
   const message = isRouteErrorResponse(error) && typeof error.data === "string"
     ? error.data : "Couldn’t load Wrapped.";
   return <main className="wrapped-page space-y-3">

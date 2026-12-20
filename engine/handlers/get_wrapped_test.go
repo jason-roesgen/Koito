@@ -132,9 +132,9 @@ func TestWrappedLegacyPersonalAndPreviewShareLiveLimit(t *testing.T) {
 		return ""
 	}, "test"))
 	store := &blockingWrappedStore{started: make(chan struct{}, 3), release: make(chan error, 3)}
-	legacy, personal, active := WrappedHandlers(store, store)
+	legacy, personal, active := WrappedHandlers(store, store, nil)
 	archive := chi.NewRouter()
-	WrappedPersonalEditionRoutes(archive, blockingWrappedArchive{generation: store}, "test", active)
+	WrappedPersonalEditionRoutes(archive, blockingWrappedArchive{generation: store}, "test", active, nil)
 	auth := context.WithValue(context.Background(), middleware.UserContextKey, &models.User{ID: 1})
 	stage := func() *httptest.ResponseRecorder {
 		response := httptest.NewRecorder()

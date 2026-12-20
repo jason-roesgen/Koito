@@ -77,6 +77,7 @@ type config struct {
 	lastfmApiKey           string
 	subsonicEnabled        bool
 	wrappedSoundtrack      bool
+	wrappedPremiere        WrappedPremiereConfig
 	skipImport             bool
 	fetchImageDuringImport bool
 	allowedHosts           []string
@@ -230,6 +231,11 @@ func loadConfig(getenv func(string) string, version string) (*config, error) {
 		if err != nil {
 			return nil, fmt.Errorf("forced timezone '%s' is not a valid timezone", getenv(FORCE_TZ))
 		}
+	}
+
+	cfg.wrappedPremiere, err = loadWrappedPremiere(getenv)
+	if err != nil {
+		return nil, err
 	}
 
 	switch strings.ToLower(getenv(LOG_LEVEL_ENV)) {

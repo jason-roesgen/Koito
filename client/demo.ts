@@ -927,6 +927,7 @@ export function demoDataPlugin(): Plugin {
           res.setHeader("Cache-Control", "private, no-store");
           return result ? send(result) : send({ error: "invalid analytics filters" }, 400);
         }
+        if (path === "wrapped/premiere") return send({ year: new Date().getFullYear(), server_time: new Date().toISOString(), locked: false, can_override: false });
         if (path === "wrapped/soundtrack") { res.statusCode = 204; return res.end(); }
         const soundtrackID = /^wrapped\/soundtrack\/([0-9]+)$/.exec(path);
         if (soundtrackID) {

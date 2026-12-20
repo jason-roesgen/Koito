@@ -17,7 +17,7 @@ import (
 
 const wrappedPersonalPath = "/apis/web/v1/wrapped/personal-editions"
 
-func WrappedPersonalEditionRoutes(router chi.Router, store db.WrappedPersonalArchiveStore, version string, active chan struct{}) {
+func WrappedPersonalEditionRoutes(router chi.Router, store db.WrappedPersonalArchiveStore, version string, active chan struct{}, premiere *WrappedPremiere) {
 	router.Route("/wrapped/personal-editions", func(r chi.Router) {
 		r.Use(wrappedArchiveHeaders)
 		r.Post("/preview", func(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +53,11 @@ func WrappedPersonalEditionRoutes(router chi.Router, store db.WrappedPersonalArc
 			if body.RankBy == "" {
 				body.RankBy = "plays"
 			}
-			opts, err := db.NewWrappedGeneration(scope, body.Year, loc, time.Now(), activeProfileSource(), body.RankBy, mode)
+			state := premiere.status(r, false)
+			if state.block(w, body.Year) {
+				return
+			}
+			opts, err := db.NewWrappedGeneration(scope, body.Year, loc, state.ServerTime, activeProfileSource(), body.RankBy, mode)
 			if err != nil {
 				utils.WriteError(w, "invalid Wrapped year, ranking metric or duration mode", http.StatusBadRequest)
 				return
@@ -80,13 +84,22 @@ func WrappedPersonalEditionRoutes(router chi.Router, store db.WrappedPersonalArc
 					w.WriteHeader(http.StatusCreated)
 					return
 				}
+				state.maskMemories(&preview.Report.Memories)
 				utils.WriteJSON(w, http.StatusCreated, preview)
 			}
 		})
 		r.Get("/preview/{id}", func(w http.ResponseWriter, r *http.Request) {
 			withWrappedEdition(w, r, func(owner int32, id string) error {
+				state := premiere.status(r, false)
+				if state.Locked {
+					year, err := store.WrappedPersonalEditionYear(r.Context(), owner, id)
+					if err != nil || state.block(w, year) {
+						return err
+					}
+				}
 				preview, err := store.GetWrappedEditionPreview(r.Context(), owner, id)
 				if err == nil {
+					state.maskMemories(&preview.Report.Memories)
 					utils.WriteJSON(w, http.StatusOK, preview)
 				}
 				return err
@@ -122,6 +135,17 @@ func WrappedPersonalEditionRoutes(router chi.Router, store db.WrappedPersonalArc
 			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 			defer cancel()
 			user := middleware.GetUserFromContext(ctx)
+			state := premiere.status(r, false)
+			if state.Locked {
+				year, err := store.WrappedPersonalEditionYear(ctx, user.ID, id.String())
+				if err != nil {
+					writeWrappedArchiveError(w, r, err)
+					return
+				}
+				if state.block(w, year) {
+					return
+				}
+			}
 			edition, created, err := store.SaveWrappedPersonalEdition(ctx, user.ID, id.String(), name)
 			if err != nil {
 				writeWrappedArchiveError(w, r, err)
@@ -141,13 +165,23 @@ func WrappedPersonalEditionRoutes(router chi.Router, store db.WrappedPersonalArc
 				writeWrappedArchiveError(w, r, err)
 				return
 			}
-			utils.WriteJSON(w, http.StatusOK, editions)
+			utils.WriteJSON(w, http.StatusOK, premiere.status(r, false).filterEditions(editions))
 		})
 		r.Route("/{id}", func(r chi.Router) {
 			r.Get("/", func(w http.ResponseWriter, r *http.Request) {
 				withWrappedEdition(w, r, func(owner int32, id string) error {
+					state := premiere.status(r, false)
+					if state.Locked {
+						year, err := store.WrappedPersonalEditionYear(r.Context(), owner, id)
+						if err != nil || state.block(w, year) {
+							return err
+						}
+					}
 					edition, err := store.GetWrappedPersonalEdition(r.Context(), owner, id)
 					if err != nil {
+						return err
+					}
+					if err := state.maskSnapshot(edition); err != nil {
 						return err
 					}
 					if r.URL.Query().Get("view") == "report" {

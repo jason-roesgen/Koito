@@ -234,6 +234,12 @@ func (s *Sqlite) ListWrappedEditions(ctx context.Context, owner int32) ([]db.Wra
 	return editions, rows.Err()
 }
 
+func (s *Sqlite) WrappedEditionYear(ctx context.Context, owner int32, id string) (int, error) {
+	var year int
+	err := s.db.QueryRowContext(ctx, `SELECT json_extract(info, '$.year') FROM wrapped_editions WHERE user_id=? AND id=?`, owner, id).Scan(&year)
+	return year, err
+}
+
 func (s *Sqlite) GetWrappedEdition(ctx context.Context, owner int32, id string) (*db.WrappedEditionDetail, error) {
 	var name, info string
 	var payload []byte
