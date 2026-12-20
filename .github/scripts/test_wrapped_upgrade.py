@@ -13,6 +13,7 @@ import time
 import test_security_upgrade as harness
 
 
+CANDIDATE_SCHEMA = 20
 PASSWORD = "Disposable-v040-password"
 CONFIG = {"KOITO_DEFAULT_THEME": "catppuccin", "KOITO_FORCE_TZ": "Europe/Berlin"}
 TABLES = ("listens", "tracks", "track_aliases", "artists", "artist_aliases", "artist_tracks",
@@ -158,16 +159,27 @@ def rehearse(root, baseline, candidate):
         assert blocked == 403 and "Spotify execution is disabled" in body.decode(), (blocked, body)
         new_export = get(port, "/export", session)
         assert contract_listens(new_export) == contract_listens(old_export)
-        assert migrate_state(original / "koito.db", 19) == old_rows
+        assert migrate_state(original / "koito.db", CANDIDATE_SCHEMA) == old_rows
         report = get(port, "/wrapped?year=2024&rank_by=plays&tz=Europe/Berlin", session)
         assert report["schema_version"] == 1 and report["totals"]["plays"] == count
         assert report["totals"]["estimated_seconds"] == sum(row[3] for row in contract_listens(seed))
         assert harness.req(port, harness.WEB + "/wrapped/editions?tz=Europe/Berlin", "POST",
                            {"name": "Synthetic 2024", "year": 2024, "rank_by": "plays"}, session)[0] == 201
-        assert len(get(port, "/wrapped/editions", session)) == 1
+        legacy = get(port, "/wrapped/editions", session)
+        assert len(legacy) == 1 and legacy[0]["archive_version"] == 1
+        preview_code, _, payload = harness.req(port, harness.WEB + "/wrapped/personal-editions/preview", "POST",
+                                                {"year": 2024, "sources": ["unknown"]}, session)
+        assert preview_code == 201
+        preview = json.loads(payload)
+        personal_code, _, personal_payload = harness.req(port, harness.WEB + "/wrapped/personal-editions", "POST",
+                                                           {"reference": preview["reference"], "name": "Personal 2024"}, session)
+        assert personal_code == 201 and json.loads(personal_payload)["archive_version"] == 2
+        personal_path = "/wrapped/personal-editions/" + preview["reference"]
+        expected_personal = get(port, personal_path, session)
+        assert expected_personal["snapshot"]["report"] == preview["report"]
         harness.ingest(port, token, int(datetime(2025, 1, 1, tzinfo=timezone.utc).timestamp()))
         assert harness.stats(port, session) == count + 1
-    print(f"PASS upgraded migration 002 to 019 with {count:,} listens, catalog links, rankings, "
+    print(f"PASS upgraded migration 002 to {CANDIDATE_SCHEMA:03} with {count:,} listens, catalog links, rankings, "
           "certifications, password, existing session, API key and runtime settings intact")
     print("PASS Spotify execution rejected with no experimental opt-in")
 
@@ -184,19 +196,10 @@ def rehearse(root, baseline, candidate):
             assert contract_listens(get(port, "/export", auth)) == contract_listens(old_export)
     print("PASS general JSON v1 in both version directions and through duplicate import, including same-second pagination")
 
-    direct = root / "direct-downgrade-probe"
-    copy_install(original, direct)
-    try:
-        with harness.app(baseline, direct.name, **CONFIG) as (port, _):
-            assert harness.stats(port, harness.login(port, PASSWORD)) == count + 1
-    except RuntimeError:
-        log = (root / f"{direct.name}-{baseline.name}.log").read_text()
-        if "missing" not in log.lower() or "migration" not in log.lower():
-            raise
-        print("OBSERVED v0.4.0 refused the migrated clone because migration files were missing")
-    else:
-        migrate_state(direct / "koito.db", 19)
-        print("OBSERVED v0.4.0 opened the migrated clone and read existing history; direct downgrade remains unsupported")
+    with harness.app(candidate, name, **CONFIG) as (port, _):
+        assert get(port, personal_path, session) == expected_personal
+        assert get(port, "/wrapped/editions", session) == legacy
+    print("PASS legacy and personal archives survived a candidate restart")
 
     restored = root / "restored-installation"
     copy_install(backup, restored)
@@ -204,14 +207,51 @@ def rehearse(root, baseline, candidate):
     with harness.app(baseline, restored.name, **CONFIG) as (port, _):
         assert observe(port, session, token, PASSWORD) == old_observation
         assert contract_listens(get(port, "/export", session)) == contract_listens(old_export)
-    assert len(migrate_state(original / "koito.db", 19)["listens"]) == count + 1
+    assert len(migrate_state(original / "koito.db", CANDIDATE_SCHEMA)["listens"]) == count + 1
     print("PASS backup restore booted v0.4.0 with exact pre-upgrade rows; the upgraded database was preserved separately")
+
+def rehearse_rc1(root, rc1, candidate):
+    harness.root = root
+    name = "rc1-installation"
+    seed = listen_fixture()
+    seed_import(root, name, "koito_v1_fixture.json", seed)
+    legacy_path = "/wrapped/editions"
+    with harness.app(rc1, name, PASSWORD, **CONFIG) as (port, _):
+        session = harness.login(port, PASSWORD)
+        wait_import(root, name, "koito_v1_fixture.json", port, session, len(seed["listens"]))
+        code, _, body = harness.req(port, harness.WEB + legacy_path, "POST",
+                                    {"year": 2024, "rank_by": "plays", "name": "RC1 legacy"}, session)
+        assert code == 201
+        edition_path = legacy_path + "/" + json.loads(body)["id"]
+        original_code, _, original_edition = harness.req(port, harness.WEB + edition_path, headers=session)
+        assert original_code == 200
+
+    installation = root / name
+    backup = root / "rc1-backup"
+    copy_install(installation, backup)
+    before = migrate_state(backup / "koito.db", 4)
+    with harness.app(candidate, name, **CONFIG) as (port, _):
+        assert migrate_state(installation / "koito.db", CANDIDATE_SCHEMA) == before
+        code, _, updated = harness.req(port, harness.WEB + edition_path, headers=session)
+        assert code == 200 and updated == original_edition
+    restored = root / "rc1-restored"
+    copy_install(backup, restored)
+    with harness.app(rc1, restored.name, **CONFIG) as (port, _):
+        assert migrate_state(restored / "koito.db", 4) == before
+        code, _, restored_edition = harness.req(port, harness.WEB + edition_path, headers=session)
+        assert code == 200 and restored_edition == original_edition
+    assert migrate_state(installation / "koito.db", CANDIDATE_SCHEMA) == before
+    print(f"PASS RC1 schema 004 to {CANDIDATE_SCHEMA:03} and backup restore preserved the legacy edition byte for byte")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
+    parser.add_argument("--rc1", type=Path, help="also rehearse from the local v0.5.0-rc.1 binary")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="koito-wrapped-upgrade-") as work:
-        rehearse(Path(work), args.baseline.resolve(strict=True), args.candidate.resolve(strict=True))
+        candidate = args.candidate.resolve(strict=True)
+        rehearse(Path(work), args.baseline.resolve(strict=True), candidate)
+        if args.rc1:
+            rehearse_rc1(Path(work), args.rc1.resolve(strict=True), candidate)
