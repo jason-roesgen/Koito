@@ -1,6 +1,6 @@
 # Koito Wrapped
 
-Last updated 20 December 2026 · Phase 5.2 personal edition persistence.
+Last updated 20 December 2026 · Phase 6.2A Wrapped Premiere Lock.
 
 Koito JR v0.5.0 · Target 31 December 2026
 
@@ -12,6 +12,24 @@ I want a musical year-in-review that feels like an experience and shows me what 
 - Musical Identity explains annual listening habits and has an exportable listener card. Listening Rhythm compares favorite music across four local times of day and shows annual activity and records. Listening Patterns covers Obsession Periods, distinct days, emerging favorites and songs to revisit.
 - Each chapter has its own composition and palette. Open **Presentation** to hide the application chrome and press Escape or use the exit button to return. Navigate with buttons, chapter dots, arrow keys or a horizontal swipe. Reduced-motion mode skips counter and slide animations.
 - The synthetic demo feeds fictional, dated listening history into the same presentation and labels its JSON as synthetic. Koito’s Rewind, Hall of Fame and Listening Evolution views remain separate.
+
+## Annual premiere lock
+
+Enable the optional lock in Koito’s server environment and restart. Existing installs default to a disabled lock. The three settings are server configuration and need no database migration.
+
+```dotenv
+KOITO_WRAPPED_PREMIERE_LOCK=true
+KOITO_WRAPPED_PREMIERE_TZ=Europe/Berlin
+KOITO_WRAPPED_PREMIERE_AT=12-31T00:00
+```
+
+The timezone is required when the lock is enabled. Use an explicit IANA timezone or `UTC`. The optional schedule repeats each year in `MM-DDTHH:mm` format and defaults to `12-31T00:00`. The 2026 schedule opens as December 30 turns into December 31 in that timezone. A custom time in a forward clock gap advances to the first valid local time. A repeated wall time uses its later occurrence.
+
+The server decides the premiere year and availability using its own clock and the configured premiere timezone. The Wrapped presentation, Studio and Playground show a countdown based on that server time. The status endpoint is `GET /apis/web/v1/wrapped/premiere` and contains only timing and access status. Locked live reports, preview, archive and report endpoints return HTTP 423 without report data. The rule covers legacy and all personal source selections, including combined and all-recorded. Studio hides locked editions from listings. Older reports remain available with locked Time Machine years and their exclusive catalog entries omitted from served reports. The stored snapshots retain their original contents. Wrapped soundtrack endpoints are temporarily unavailable while locked unless the administrator explicitly opens early. A soundtrack request identifies a track and carries no recap year.
+
+The early-open action requires a signed-in administrator and a second confirmation with a spoiler warning. It grants access to the confirming browser session for that year. Restarting clears the grant, and it does not carry into a new premiere year. This protects against accidental spoilers through Wrapped. General analytics and scrobbling remain available. A downloaded or already-open recap, direct filesystem or database access, and normal listening-history views are outside the lock.
+
+The premiere only determines when a recap can be opened or generated. The annual interval and selected reporting timezone still determine what appears in the report. A December 31 edition captures the year through its own generation cutoff. A full-year edition generated after the reporting year ends has a separate identity and snapshot. Use only synthetic Wrapped data in development, TEST, STAGING and acceptance checks. Leave the real 2026 recap ungenerated and unopened until the premiere.
 
 ## Feature catalogue
 
@@ -229,7 +247,7 @@ Legacy generation-and-save runs one request at a time per server and stops after
 
 ## Listening Sources compatibility
 
-v0.6.0 should offer Navidrome-only, Spotify-only and combined views across the dashboard, rankings, certifications, Listening Evolution, Musical Profile, historical analytics and Wrapped. Studio should save the exact selected source scope and source breakdown alongside the methodology revisions and cutoff. Archive v1 stores the current scope as `legacy_instance_all_recorded` and its raw client-label breakdown, with unlabeled listens still visible. A raw client label is evidence, not a verified source identity. An older snapshot lacking source fields retains the all-recorded meaning it had when saved. Future source-aware editions must never silently relabel or recalculate it as a new combined edition.
+The integrated v0.5.0 milestone includes Navidrome-only, Spotify-only and combined views across source-aware analytics and Wrapped. Studio saves the exact selected source scope and source breakdown alongside the methodology revisions and cutoff. Archive v1 stores the current scope as `legacy_instance_all_recorded` and its raw client-label breakdown, with unlabeled listens still visible. A raw client label is evidence, not a verified source identity. An older snapshot lacking source fields retains the all-recorded meaning it had when saved. Future source-aware editions must never silently relabel or recalculate it as a new combined edition.
 
 Listening Sources Phase 1 adds event identities and nullable playback milliseconds. The original live route and existing saved Wrapped editions retain their instance-wide catalog estimates, thresholds and annual schema v1. Phase 5.1 adds a separate personal live API. Migration 005 preserves edition records and their `legacy_instance_all_recorded` meaning. [Listening Sources architecture](LISTENING_SOURCES.md)
 
