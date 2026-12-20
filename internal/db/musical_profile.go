@@ -78,4 +78,5 @@ type MusicalProfile struct {
 
 type MusicalProfileStore interface {
 	GetMusicalProfile(context.Context, ProfileOptions) (*MusicalProfile, error)
+	GetScopedMusicalProfile(context.Context, AnalyticsScope, ProfileOptions) (*MusicalProfile, error)
 }

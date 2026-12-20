@@ -128,7 +128,7 @@ export type AnalyticsTrends = {
 export type AnalyticsHistory = PaginatedResponse<Listen> & { sources: AnalyticsSource[] };
 
 export async function fetchAnalytics<T extends { sources: AnalyticsSource[] }>(
-  report: "overview" | "activity" | "history" | "hourly" | "rankings" | "entity" | "trends" | "repeat-sessions" | "daily-loops" | "hall-of-fame" | "hall-of-fame/history" | `certifications/${AnalyticsEntityKind}/${number}`, choice: AnalyticsChoice, filters: URLSearchParams, signal: AbortSignal,
+  report: "overview" | "activity" | "history" | "hourly" | "rankings" | "entity" | "trends" | "repeat-sessions" | "daily-loops" | "hall-of-fame" | "hall-of-fame/history" | "milestones" | "musical-profile" | `album/${number}/score` | `certifications/${AnalyticsEntityKind}/${number}`, choice: AnalyticsChoice, filters: URLSearchParams, signal: AbortSignal,
 ): Promise<T> {
   const params = new URLSearchParams(filters);
   params.delete("source");

@@ -23,7 +23,29 @@ func activeProfileSource() string {
 }
 
 func GetMusicalProfileHandler(store db.MusicalProfileStore) http.HandlerFunc {
+	return musicalProfileHandler(store, false)
+}
+
+func AnalyticsMusicalProfileHandler(store db.MusicalProfileStore) http.HandlerFunc {
+	return musicalProfileHandler(store, true)
+}
+
+func musicalProfileHandler(store db.MusicalProfileStore, personal bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		var scope db.AnalyticsScope
+		if personal {
+			var ok bool
+			scope, ok = analyticsQueryScope(w, r, "range", "year", "month", "from", "to", "tz", "rank_by", "credit", "section", "category")
+			if !ok {
+				return
+			}
+			if raw := r.URL.Query().Get("tz"); raw != "" && cfg.ForceTZ() == nil {
+				if _, err := time.LoadLocation(raw); err != nil {
+					utils.WriteError(w, "invalid timezone", http.StatusBadRequest)
+					return
+				}
+			}
+		}
 		loc := parseTZ(r)
 		params := r.URL.Query()
 		period, err := profilePeriod(params, time.Now().In(loc))
@@ -47,14 +69,27 @@ func GetMusicalProfileHandler(store db.MusicalProfileStore) http.HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
-		report, err := store.GetMusicalProfile(ctx, db.ProfileOptions{Period: period, Source: activeProfileSource(),
-			Metric: metric, Credit: credit, Dimension: section, Category: category})
+		opts := db.ProfileOptions{Period: period, Source: activeProfileSource(),
+			Metric: metric, Credit: credit, Dimension: section, Category: category}
+		var report *db.MusicalProfile
+		if personal {
+			report, err = store.GetScopedMusicalProfile(ctx, scope, opts)
+		} else {
+			report, err = store.GetMusicalProfile(ctx, opts)
+		}
 		if err != nil {
 			logger.FromContext(r.Context()).Err(err).Msg("Failed to generate Musical Profile")
 			utils.WriteError(w, "failed to generate Musical Profile", http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Cache-Control", "private, no-store")
+		if personal {
+			utils.WriteJSON(w, http.StatusOK, struct {
+				Sources []string `json:"sources"`
+				*db.MusicalProfile
+			}{scope.Sources(), report})
+			return
+		}
 		utils.WriteJSON(w, http.StatusOK, report)
 	}
 }

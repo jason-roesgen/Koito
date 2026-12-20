@@ -138,6 +138,7 @@ type MilestoneHistory struct {
 }
 
 type ScopedCertificationStore interface {
+	GetScopedMilestoneHistory(context.Context, AnalyticsScope) (*MilestoneHistory, error)
 	GetScopedTrackCertifications(context.Context, AnalyticsScope, int32, string) (*TrackCertifications, error)
 	GetScopedCollectionCertifications(context.Context, AnalyticsScope, AnalyticsEntity, string) (*ArtistCertifications, error)
 	GetScopedAchievementHistory(context.Context, AnalyticsScope, time.Time, time.Time, string, int) (*AchievementHistory, error)

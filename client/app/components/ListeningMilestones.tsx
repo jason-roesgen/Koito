@@ -1,4 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
+import { fetchAnalytics, type AnalyticsSource } from "api/analytics";
+import { useAppContext } from "~/providers/AppProvider";
 import { apiFetch } from "api/api";
 import type { MilestoneHistory, MilestoneDate } from "api/certifications";
 import { CertificationDate } from "./CertificationBoard";
@@ -6,29 +8,32 @@ import CardHeader from "./primitives/CardHeader";
 import { milestoneProgress, minuteMilestones, playMilestones } from "~/utils/milestones";
 
 export default function ListeningMilestones() {
+  const { analytics } = useAppContext();
+  const { current } = analytics;
   const { data, isPending, isError, error } = useQuery({
-    queryKey: ["milestone-history"],
-    queryFn: () => apiFetch<MilestoneHistory>("/apis/web/v1/milestones"),
+    queryKey: ["analytics", "milestones", analytics.key, current.id],
+    enabled: analytics.ready,
+    queryFn: ({ signal }) => current.id === "legacy"
+      ? apiFetch<MilestoneHistory>("/apis/web/v1/milestones", undefined, signal)
+      : fetchAnalytics<MilestoneHistory & { sources: AnalyticsSource[] }>("milestones", current, new URLSearchParams(), signal),
   });
 
   return (
     <section className="w-full max-w-[900px] min-w-0" aria-label="Listening milestones">
       <CardHeader isOffset>Listening milestones</CardHeader>
+      <p className="text-sm text-(--color-fg-secondary) mb-4 px-1">{current.label} · All-time progress</p>
       {isPending ? (
         <p role="status" className="card p-6">Loading milestones…</p>
       ) : isError ? (
         <p role="alert" className="card p-6 error">Error: {error.message}</p>
       ) : (
         <>
-          <p className="text-sm text-(--color-fg-secondary) mb-4 px-1">
-            All-time progress · Includes imported listening history
-          </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <MilestoneCard title="Plays" value={data.plays} targets={playMilestones} dates={data.play_milestones} />
             <MilestoneCard title="Listening hours" value={data.minutes} targets={minuteMilestones} dates={data.minute_milestones} hours />
           </div>
           <p className="text-xs text-(--color-fg-secondary) mt-3 px-1">
-            Hours are estimated from known track durations. Unknown durations contribute zero time. Reached dates use your local timezone and current duration metadata.
+            Includes imported listens. Hours use known catalog durations. Reached dates are shown in your local timezone and can change after history or duration corrections.
           </p>
         </>
       )}

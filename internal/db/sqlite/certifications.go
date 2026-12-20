@@ -151,6 +151,18 @@ func addCertificationListen(track *db.TrackCertifications, at time.Time, duratio
 }
 
 func (s *Sqlite) GetMilestoneHistory(ctx context.Context) (*db.MilestoneHistory, error) {
+	return s.milestoneHistory(ctx, "l.listened_at <= ?", []any{time.Now().Unix()})
+}
+
+func (s *Sqlite) GetScopedMilestoneHistory(ctx context.Context, scope db.AnalyticsScope) (*db.MilestoneHistory, error) {
+	filter, args, err := certificationEventFilter(&scope, time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	return s.milestoneHistory(ctx, filter, args)
+}
+
+func (s *Sqlite) milestoneHistory(ctx context.Context, filter string, args []any) (*db.MilestoneHistory, error) {
 	dates := func(targets []int64) []db.MilestoneDate {
 		result := make([]db.MilestoneDate, len(targets))
 		for i, target := range targets {
@@ -164,7 +176,7 @@ func (s *Sqlite) GetMilestoneHistory(ctx context.Context) (*db.MilestoneHistory,
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT l.listened_at, t.duration FROM listens l JOIN tracks t ON t.id = l.track_id
-		WHERE l.listened_at <= ? ORDER BY l.listened_at, l.track_id`, time.Now().Unix())
+		WHERE `+filter+` ORDER BY l.listened_at, l.track_id`, args...)
 	if err != nil {
 		return nil, err
 	}

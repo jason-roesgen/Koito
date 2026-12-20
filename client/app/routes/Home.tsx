@@ -61,9 +61,6 @@ export default function Home() {
                 All sections are hidden. Open Settings → Dashboard in the sidebar to show a section or reset to defaults.
               </p>
             )}
-            {personal && visible.milestones && (
-              <p className="text-sm text-(--color-fg-secondary)">Milestones use instance-wide history.</p>
-            )}
             {(showOverviewControls || visible.activity) && (
               <div className="flex flex-col lg:flex-row gap-10 md:gap-20">
                 {showOverviewControls && <AllTimeStats period={overviewPeriod} setPeriod={setOverviewPeriod} showStats={visible.stats} />}

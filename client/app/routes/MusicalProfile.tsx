@@ -1,6 +1,9 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { fetchAnalytics, type AnalyticsSource } from "api/analytics";
+import { useAppContext } from "~/providers/AppProvider";
 import { AudioLines, CalendarDays, Disc3, Heart, Waves } from "lucide-react";
-import { Form, Link, useLoaderData, useNavigation, useSearchParams, type LoaderFunctionArgs } from "react-router";
+import { Form, Link, useSearchParams } from "react-router";
 import { measure, profileNumber, profileSections, profileShare, type MusicalProfile, type ProfileSection } from "api/musicalProfile";
 import { ProfileBars, ProfileLeaders, ProfileTrend } from "../components/profile/ProfileCharts";
 
@@ -13,21 +16,8 @@ function sectionFor(params: URLSearchParams): ProfileSection {
   return section && Object.hasOwn(profileSections,section) ? section as ProfileSection : "genres";
 }
 
-export async function clientLoader({request}: LoaderFunctionArgs) {
-  const params = new URL(request.url).searchParams;
-  params.set("tz",Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
-  params.set("section",sectionFor(params));
-  const response = await fetch(`/apis/web/v1/musical-profile?${params}`,{signal:request.signal});
-  if (!response.ok) {
-    const body = await response.json().catch(() => undefined);
-    return { error: typeof body?.error === "string" ? body.error : "Couldn’t load Musical Profile." };
-  }
-  return { report: await response.json() as MusicalProfile };
-}
-
 function Filters({ params }: {params: URLSearchParams}) {
   const [range,setRange] = useState(params.get("range") || "all");
-  const navigation = useNavigation();
   const today = new Date();
   const date = today.toLocaleDateString("en-CA");
   return <Form className="profile-filters" method="get">
@@ -44,14 +34,34 @@ function Filters({ params }: {params: URLSearchParams}) {
     </>}
     <label>Rank by<select name="rank_by" defaultValue={params.get("rank_by") ?? "plays"}><option value="plays">Recorded plays</option><option value="time">Estimated listening time</option></select></label>
     <label>Attribution<select name="credit" defaultValue={params.get("credit") ?? "fractional"}><option value="fractional">Fractional credit</option><option value="full">Full-credit ranking</option></select></label>
-    <button className="large-button" disabled={navigation.state !== "idle"}>Apply filters</button>
+    <button className="large-button">Apply filters</button>
   </Form>;
 }
 
 export default function MusicalProfile() {
-  const { report,error } = useLoaderData<typeof clientLoader>();
+  const { analytics } = useAppContext();
+  const { current } = analytics;
   const [params] = useSearchParams();
   const section = sectionFor(params);
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const { data: report, error, isPending } = useQuery({
+    queryKey: ["analytics", "musical-profile", analytics.key, current.id, timezone, params.toString()],
+    enabled: analytics.ready,
+    queryFn: async ({ signal }) => {
+      const filters = new URLSearchParams(params);
+      filters.set("tz", timezone);
+      filters.set("section", section);
+      if (current.id !== "legacy") {
+        return fetchAnalytics<MusicalProfile & { sources: AnalyticsSource[] }>("musical-profile", current, filters, signal);
+      }
+      const response = await fetch(`/apis/web/v1/musical-profile?${filters}`, { signal, cache: "no-store" });
+      if (!response.ok) {
+        const body = await response.json().catch(() => undefined);
+        throw new Error(body?.error || "Couldn’t load Musical Profile.");
+      }
+      return await response.json() as MusicalProfile;
+    },
+  });
   const data = report?.dimensions[section];
   const metric = report?.rank_by ?? "plays";
   const selected = params.get("category") ?? "";
@@ -66,7 +76,7 @@ export default function MusicalProfile() {
   };
   return <main className="musical-profile">
     <header className="profile-intro"><AudioLines aria-hidden="true" /><div><h1>Musical Profile</h1>
-      <p>Explore the tags, eras and tempos behind your listening.</p></div></header>
+      <p>{current.label} · Recorded plays and estimated listening time</p></div></header>
     <Filters key={params.toString()} params={params} />
     <nav aria-label="Musical Profile sections" className="profile-tabs">
       {(Object.keys(profileSections) as ProfileSection[]).map(key=>{
@@ -74,12 +84,13 @@ export default function MusicalProfile() {
         return <Link key={key} to={href(key)} aria-current={key===section ? "page" : undefined}><Icon size={17} aria-hidden="true" />{profileSections[key]}</Link>;
       })}
     </nav>
-    {error && <p role="alert" className="profile-panel">{error}</p>}
+    {isPending && <p role="status" className="profile-panel">Loading Musical Profile…</p>}
+    {error && <p role="alert" className="profile-panel">{error.message}</p>}
     {report && data && <>
       {!report.source_available && <p className="profile-panel">A Navidrome metadata sync is needed. An administrator can review the connection in Settings → Metadata.</p>}
       <section className="profile-panel">
         <h2>{profileSections[section]} coverage</h2>
-        <p>Across selected listens · {report.timezone}</p>
+        <p>Metadata coverage across selected listens · {report.timezone}</p>
         <div className="profile-table-scroll"><table><thead><tr><th scope="col">Metadata</th><th scope="col">Plays</th><th scope="col">Estimated time</th></tr></thead>
           <tbody>{(Object.keys(coverageLabels) as (keyof typeof coverageLabels)[]).map(key=><tr key={key}>
             <th scope="row">{coverageLabels[key]}</th>
@@ -87,7 +98,7 @@ export default function MusicalProfile() {
             <td>{profileShare(data.coverage[key].estimated_seconds, report.totals.estimated_seconds)}</td>
           </tr>)}</tbody></table></div>
       </section>
-      {eligible > 0 ? <>
+      {report.totals.plays === 0 ? <p className="profile-panel">No recorded plays in this scope and period.</p> : eligible > 0 ? <>
         <section className="profile-panel">
           <h2>{profileSections[section]} distribution</h2>
           <p>Shares split credit across usable tags. {report.credit === "full" && "Rankings count each listen in full for every usable tag, so ranking credits can overlap."}</p>

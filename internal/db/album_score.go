@@ -60,4 +60,5 @@ type WrappedAlbumScores struct {
 
 type AlbumScoreStore interface {
 	GetAlbumScore(ctx context.Context, albumID int32, source string, asOf int64) (*AlbumScore, error)
+	GetScopedAlbumScore(ctx context.Context, scope AnalyticsScope, albumID int32, source string, asOf int64) (*AlbumScore, error)
 }

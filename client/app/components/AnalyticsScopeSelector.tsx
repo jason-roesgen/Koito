@@ -11,11 +11,15 @@ export default function AnalyticsScopeSelector() {
   if (analytics.unavailable) return <p role="status" className="p-2 text-sm">Source selection is unavailable. Showing instance-wide history.</p>;
   if (!analytics.key || !analytics.ready) return null;
   const entityDetail = /^\/(track|album|artist)\/\d+\/?$/.test(pathname);
+  const albumDetail = /^\/album\/\d+\/?$/.test(pathname);
   const fullRanking = /^\/chart\/top\/(tracks|albums|artists)\/?$/.test(pathname);
-  const scopeDescription = pathname === "/" ? "Applies to overview, activity, hourly listening, rankings and recent listens."
+  const scopeDescription = pathname === "/" ? "Applies to overview, activity, hourly listening, rankings, recent listens and milestones."
     : pathname === "/listens" ? "Applies to listening history."
+    : albumDetail ? "Applies to album statistics, certifications, chart history and Album Score."
     : entityDetail ? "Applies to personal detail statistics, activity, history and related rankings."
     : pathname === "/hall-of-fame" ? "Applies to certifications and monthly award history."
+    : pathname === "/musical-profile" ? "Applies to the plays and estimated time used by Musical Profile."
+    : pathname.startsWith("/wrapped") ? "Live Wrapped uses instance-wide history. Saved editions retain their original scope."
     : pathname === "/charts" ? "Applies to standings, careers, Number Ones, records and races."
     : pathname === "/rewind" ? "Applies to personal Rewind totals, first-recorded counts and rankings."
     : pathname === "/listening-evolution" ? "Applies to Repeat Sessions and Daily Loops."
@@ -63,7 +67,7 @@ export default function AnalyticsScopeSelector() {
             <button type="button" className="underline" onClick={() => { analytics.selectDuration(analytics.preferredDuration); setSavedDuration(undefined); }}>Use duration default</button>
           </div>
         )}
-        <p className="text-(--color-fg-secondary)">{pathname === "/listening-evolution" ? "Repeat Session estimates use track durations in every mode." : pathname === "/hall-of-fame" ? "Listening-time awards always use catalog estimates." : "Applies to personal duration totals, trends and time rankings."}</p>
+        <p className="text-(--color-fg-secondary)">{pathname === "/listening-evolution" ? "Repeat Session estimates use track durations in every mode." : pathname === "/hall-of-fame" ? "Listening-time awards always use catalog estimates." : pathname === "/musical-profile" ? "Musical Profile uses catalog estimates when ranking by listening time." : "Applies to personal duration totals, trends and time rankings."}</p>
       </div>
       {savedDuration !== undefined && (
         <p role="status">{savedDuration ? "Duration default saved for this browser." : "This browser could not save the duration default."}</p>

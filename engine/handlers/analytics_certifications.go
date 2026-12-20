@@ -58,3 +58,24 @@ func AnalyticsCertificationsHandler(store db.ScopedCertificationStore) http.Hand
 		utils.WriteJSON(w, http.StatusOK, result)
 	}
 }
+
+func AnalyticsMilestonesHandler(store db.ScopedCertificationStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := analyticsQueryScope(w, r)
+		if !ok {
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		history, err := store.GetScopedMilestoneHistory(ctx, scope)
+		if err != nil {
+			logger.FromContext(ctx).Err(err).Msg("Failed to calculate personal milestones")
+			utils.WriteError(w, "failed to calculate personal milestones", http.StatusInternalServerError)
+			return
+		}
+		utils.WriteJSON(w, http.StatusOK, struct {
+			Sources []string `json:"sources"`
+			*db.MilestoneHistory
+		}{scope.Sources(), history})
+	}
+}

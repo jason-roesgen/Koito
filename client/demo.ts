@@ -284,11 +284,12 @@ export function demoDataPlugin(): Plugin {
     }
     return { months, fastest, representative, achievements: demoAchievements(snapshots, tracks, artists, start, timezone, metric).result };
   }
-  function demoAlbumScores(rows: Listen[]): WrappedAlbumScores["top"] {
+  function demoAlbumScores(rows: Listen[], onlyAlbum?: number): WrappedAlbumScores["top"] {
     const counts = new Map<number, number>();
     for (const { track } of rows) counts.set(track.id, (counts.get(track.id) ?? 0) + 1);
     // The last fictional album has no verified edition. The first two editions include unheard tracks.
     return albums.slice(0, -1).flatMap(album => {
+      if (onlyAlbum !== undefined && album.id !== onlyAlbum) return [];
       const editionTracks = album.id <= 2 ? 8 : 6;
       const played = tracks.filter(track => track.album_id === album.id)
         .map(track => counts.get(track.id) ?? 0).filter(count => count > 0);
@@ -771,11 +772,11 @@ export function demoDataPlugin(): Plugin {
     const awards = listens.flatMap((at, index) => (index + 1) % 200 === 0 ? [awardAt(index + 1, at)] : []);
     return { track_id: track.id, title: track.title, plays: listens.length, current: awards.at(-1) ?? null, next: awardAt((Math.floor(listens.length / 200) + 1) * 200), history: awards };
   }
-  function milestoneHistory(): MilestoneHistory {
+  function milestoneHistory(rows = history): MilestoneHistory {
     const plays = playMilestones.map(target => ({ target, reached_at: null as string | null }));
     const minutes = minuteMilestones.map(target => ({ target, reached_at: null as string | null }));
     let count = 0, seconds = 0, playIndex = 0, minuteIndex = 0;
-    for (const listen of [...history].sort((a, b) => a.time.localeCompare(b.time) || a.track.id - b.track.id)) {
+    for (const listen of [...rows].sort((a, b) => a.time.localeCompare(b.time) || a.track.id - b.track.id)) {
       count++;
       seconds += duration(listen.track);
       while (playIndex < plays.length && count >= plays[playIndex].target) plays[playIndex++].reached_at = listen.time;
@@ -878,22 +879,40 @@ export function demoDataPlugin(): Plugin {
           res.setHeader("Cache-Control", "no-store");
           return res.end(wave);
         }
-        if (path === "musical-profile") {
-          const report = buildDemoProfile(history,p,duration);
-          return report ? send(report) : send({ error: "Invalid profile calendar or ranking filters." },400);
-        }
         if (path === "wrapped") {
           const report = wrapped(p);
           return report ? send(report) : send({ error: "invalid calendar year or ranking metric" }, 400);
         }
-        const albumScoreID = /^album\/([0-9]+)\/score$/.exec(path);
-        if (albumScoreID) {
-          const id = Number(albumScoreID[1]);
+        const selectedSources = [...new Set(p.getAll("source"))].sort();
+        const albumScoreID = /^(?:analytics\/)?album\/([0-9]+)\/score$/.exec(path);
+        const profileRequest = path === "musical-profile" || path === "analytics/musical-profile";
+        const milestoneRequest = path === "milestones" || path === "analytics/milestones";
+        if (profileRequest || albumScoreID || milestoneRequest) {
+          const personal = path.startsWith("analytics/");
+          const fields = profileRequest ? ["range", "year", "month", "from", "to", "tz", "rank_by", "credit", "section", "category"] : [];
+          if (personal && (p.getAll("source").length > 8 || selectedSources.some(source => !analyticsSources.some(id => id === source)) ||
+            [...p.keys()].some(key => key !== "source" && (!fields.includes(key) || p.getAll(key).length !== 1)))) {
+            return send({ error: "invalid analytics filters" }, 400);
+          }
+          const rows = personal && selectedSources.length ? history.filter(row => selectedSources.includes(sourceByListen.get(row)!)) : history;
+          const scope = personal ? { sources: selectedSources } : {};
+          if (milestoneRequest) return send({ ...milestoneHistory(rows), ...scope });
+          if (profileRequest) {
+            if (personal && p.get("tz")) {
+              try { new Intl.DateTimeFormat(undefined, { timeZone: p.get("tz")! }); }
+              catch { return send({ error: "invalid timezone" }, 400); }
+            }
+            const section = p.get("section");
+            const report = (!section || ["genres", "moods", "decades", "tempo"].includes(section)) &&
+              (p.get("category")?.length ?? 0) <= 1024 && buildDemoProfile(rows, p, duration, now);
+            return report ? send({ ...report, ...scope }) : send({ error: "Invalid profile calendar or ranking filters." }, 400);
+          }
+          const id = Number(albumScoreID?.[1]);
           if (!albums.some(album => album.id === id)) return send({ error: "Album not found" }, 404);
-          return send(demoAlbumScores(history).find(score => score.album_id === id) ?? null);
+          const score = demoAlbumScores(rows.filter(row => row.track.album_id === id), id)[0] ?? null;
+          return send(personal ? { ...scope, score } : score);
         }
         const personalEvolution = path === "analytics/daily-loops" || path === "analytics/repeat-sessions";
-        const selectedSources = [...new Set(p.getAll("source"))].sort();
         const evolutionFields = ["source", "from", "to", "page", "q", "order", "sort", "tz"];
         if (personalEvolution && (p.getAll("source").length > 8 || selectedSources.some(source => !analyticsSources.some(id => id === source)) ||
           [...p.keys()].some(key => !evolutionFields.includes(key) || (key !== "source" && p.getAll(key).length !== 1)))) {
@@ -1033,7 +1052,6 @@ export function demoDataPlugin(): Plugin {
           });
           return send({ ...demoHallOfFame(songs, p), ...awardScope });
         }
-        if (path === "milestones") return send(milestoneHistory());
         if (certification) {
           const id = Number(certification[2]);
           if (!/^\+?\d+$/.test(certification[2]) || !Number.isInteger(id) || id <= 0 || id > 2147483647) return send({ error: "invalid ID" }, 400);

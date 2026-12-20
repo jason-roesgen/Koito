@@ -308,6 +308,81 @@ func BenchmarkAnalyticsOverview(b *testing.B) {
 		}
 	}
 
+	// Reuse the Phase 4 fixture while adding one verified local metadata
+	// snapshot for Profile and Album Score. The timed loop excludes setup.
+	b.Run("remaining", func(b *testing.B) {
+		_, err := raw.Exec(`
+			INSERT INTO navidrome_metadata_sync VALUES ('benchmark',1,'{}');
+			INSERT INTO navidrome_album_metadata
+			SELECT 'benchmark','album-'||id,
+				printf('{"tracklist_verified":true,"declared_tracks":3,"tracks":[{"id":"song-%d"},{"id":"song-%d"},{"id":"song-%d"}],"original_release_date":"1984"}',id*3-2,id*3-1,id*3),1
+			FROM releases;
+			INSERT INTO navidrome_track_metadata
+			SELECT 'benchmark',id,'song-'||id,'album-'||release_id,'matched',
+				printf('{"genres":["Genre %d","Shared"],"moods":["Mood %d"],"bpm":%d}',id%40,id%12,70+id%105),1 FROM tracks;
+			ANALYZE`)
+		require.NoError(b, err)
+		const album int32 = 1
+		cutoff := time.Now().Truncate(time.Second)
+		filter, args, err := analyticsEventFilter(combined, -1<<63, cutoff.Unix())
+		require.NoError(b, err)
+		for _, tc := range []struct {
+			name, query string
+			args        []any
+		}{
+			{"milestones", "SELECT l.listened_at,t.duration FROM listens l JOIN tracks t ON t.id=l.track_id WHERE " + filter + " ORDER BY l.listened_at,l.track_id", args},
+			{"profile", "SELECT l.track_id,t.duration,l.listened_at FROM listens l JOIN tracks t ON t.id=l.track_id WHERE " + filter, args},
+			{"album", "SELECT t.id,COUNT(*) FROM tracks t JOIN listens l ON l.track_id=t.id WHERE t.release_id=? AND " + filter + " GROUP BY t.id", append([]any{album}, args...)},
+		} {
+			rows, err := raw.Query("EXPLAIN QUERY PLAN "+tc.query, tc.args...)
+			require.NoError(b, err)
+			for rows.Next() {
+				var id, parent, unused int
+				var detail string
+				require.NoError(b, rows.Scan(&id, &parent, &unused, &detail))
+				b.Log(tc.name, detail)
+			}
+			require.NoError(b, rows.Err())
+			require.NoError(b, rows.Close())
+		}
+		for _, test := range []string{"milestones", "profile-all", "profile-month", "album-score", "overview-and-milestones", "album-page-core"} {
+			b.Run(test, func(b *testing.B) {
+				ctx := b.Context()
+				opts := db.ProfileOptions{Period: db.ProfilePeriod{End: cutoff, Timezone: time.UTC},
+					Source: "benchmark", Metric: "time", Credit: "fractional", Dimension: "genres", Category: "shared"}
+				if test == "profile-month" {
+					opts.Period.Start = time.Date(2021, 10, 1, 0, 0, 0, 0, time.UTC)
+					opts.Period.End = opts.Period.Start.AddDate(0, 1, 0)
+				}
+				entity, err := combined.WithEntity(db.AnalyticsEntity{Kind: "album", ID: album})
+				require.NoError(b, err)
+				b.ReportAllocs()
+				for b.Loop() {
+					if test == "overview-and-milestones" {
+						_, err := s.GetAnalyticsOverview(ctx, combined, tf)
+						require.NoError(b, err)
+					}
+					if test == "album-page-core" {
+						_, err := s.GetAnalyticsEntity(ctx, entity, tf)
+						require.NoError(b, err)
+					}
+					switch test {
+					case "milestones", "overview-and-milestones":
+						_, err := s.GetScopedMilestoneHistory(ctx, combined)
+						require.NoError(b, err)
+					case "profile-all", "profile-month":
+						_, err := s.GetScopedMusicalProfile(ctx, combined, opts)
+						require.NoError(b, err)
+					default:
+						score, err := s.GetScopedAlbumScore(ctx, combined, album, "benchmark", cutoff.Unix())
+						require.NoError(b, err)
+						require.NotNil(b, score)
+					}
+				}
+			})
+		}
+	})
+
 	for _, kind := range []string{"track", "album", "artist"} {
 		entity, err := combined.WithEntity(db.AnalyticsEntity{Kind: kind, ID: 1})
 		require.NoError(b, err)
