@@ -1,6 +1,6 @@
 # Source-aware analytics
 
-Last updated 20 December 2026 · Phase 4.4 source-specific certifications.
+Last updated 20 December 2026 · Phase 4.5 source-aware Personal Music Charts.
 
 Phase 4.1 adds a personal dashboard overview, activity calendar and listening history and preserves the existing instance-wide dashboard as the default. It requires no schema migration. The existing migration 019 and portable history v4 remain in use.
 
@@ -243,3 +243,15 @@ Two measured operations per case used the retained 260,000-event Hall of Fame fi
 Peak process RSS was 173.3 MiB including fixture creation, SQLite caches and all cases. Eligibility used the existing owner/time index and temporary grouping. Crossing lookups and the history probe used the existing track/time index. Catalog duration eligibility joins after grouping listens by track. No migration, extra index or persisted award cache was introduced. Native ARM64 and real mixed storage workloads remain open.
 
 The next checkpoint should audit Personal Music Charts against the accepted scope, calendar and ranking contracts before integrating the separate branch. Keep chart history definitions, sorting and publication gates independently reviewable.
+
+## Phase 4.5 · Source-aware Personal Music Charts
+
+Targeted certification acceptance reran the Hall of Fame, scoped track, artist and album boards, threshold/crossing, import/reclassification, merge and Wrapped archive regressions against the Phase 4.4 checkpoint. The existing award calculations and saved editions are unchanged by chart integration.
+
+The target branch imported only the reviewed chart-specific files from `e8b37ca` and `3c3179c` and adapted shared files manually. The original branch and checkout retain their existing commits and data. Weekly Monday-based, monthly and yearly chart keys, completed-period careers, provisional standings, movement, Number Ones, records and races follow the original chart rules. The provisional-only career pagination fix, forced Local timezone formatting and demo validation were retained. The standalone legacy chart endpoint keeps its prior login gate and estimated-time semantics.
+
+Personal charts use one session-derived owner and the shared repeated-source event predicate. The same selection and calendar apply to all views. Credits are counted once per catalog relationship, including full artist credit for collaborators. The first scoped recorded period anchors a career; preceding empty periods contain no retroactive ranks. Recorded seconds govern ordering and calendar membership. Estimated charts keep their positive-duration eligibility. Measured and hybrid charts retain known zero evidence and exclude unavailable totals. Their exact scores reconcile in order and value with the eligible rows of the equivalent full ranking, using sequential chart positions resolved by entity ID. Play-based results are independent of the duration preference.
+
+The existing one-calculation guard is shared across legacy and personal requests. Locally tested mixed HTTP activity included 48 analytics reads and 40 successful scrobbles persisted exactly once with no retryable 503 responses. The guard returned 429 for an overlapping chart request. No migration, index or persistent chart cache was added. The full methodology, query plans and desktop measurements are in [Personal Music Charts](client/PERSONAL_CHARTS.md).
+
+Phase 4.6 should independently verify chart careers, re-entries, No. 1 runs and overlapping mixed requests across scopes on native ARM64 and physical Pi storage. Include historical timezone boundaries, coverage at the Top 100 cutoff and deployed frontend behavior before production validation.

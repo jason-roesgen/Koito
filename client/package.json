@@ -8,7 +8,7 @@
     "dev": "react-router dev",
     "start": "react-router-serve ./build/server/index.js",
     "typecheck": "react-router typegen && tsc",
-    "test:calendar": "node --experimental-strip-types --test app/utils/chartCalendar.test.mjs app/utils/repeatSessionDates.test.mjs",
+    "test:calendar": "node --experimental-strip-types --test app/utils/chartCalendar.test.mjs app/utils/repeatSessionDates.test.mjs app/utils/personalChartDates.test.mjs personalChartsDemo.test.mjs",
     "test:hall-of-fame": "node --experimental-strip-types app/utils/hallOfFame.test.mjs",
     "test:wrapped": "node --experimental-strip-types --test app/utils/wrappedStories.test.mjs app/utils/wrappedMemories.test.mjs app/utils/wrappedIdentity.test.mjs app/utils/wrappedZip.test.mjs",
     "test:updates": "node --experimental-strip-types --test app/utils/koitoUpdates.test.mjs",

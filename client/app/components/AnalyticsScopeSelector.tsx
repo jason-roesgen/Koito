@@ -16,6 +16,7 @@ export default function AnalyticsScopeSelector() {
     : pathname === "/listens" ? "Applies to listening history."
     : entityDetail ? "Applies to personal detail statistics, activity, history and related rankings."
     : pathname === "/hall-of-fame" ? "Applies to certifications and monthly award history."
+    : pathname === "/charts" ? "Applies to standings, careers, Number Ones, records and races."
     : pathname === "/rewind" ? "Applies to personal Rewind totals, first-recorded counts and rankings."
     : pathname === "/listening-evolution" ? "Applies to Repeat Sessions and Daily Loops."
     : fullRanking ? "Applies to this catalog ranking."

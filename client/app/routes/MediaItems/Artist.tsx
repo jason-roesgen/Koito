@@ -1,3 +1,4 @@
+import { EntityChartHistory } from "~/components/charts/EntityChartHistory";
 import { EntityActivity, EntityRecent, EntityStats, useEntityDetail } from "./EntityListening";
 import CertificationBoard from "~/components/CertificationBoard";
 import { useAppContext } from "~/providers/AppProvider";
@@ -49,6 +50,7 @@ export default function Artist() {
       subContent={<></>}
     >
       <div className="flex flex-col gap-14">
+        <EntityChartHistory kind="artists" id={artist.id} />
         <CertificationBoard type="artist" id={artist.id} />
         <div className="flex flex-col gap-10 md:gap-12 mt-8 max-w-[1400px]">
           <div className="flex gap-10 md:gap-20 flex-wrap xl:flex-nowrap items-start">

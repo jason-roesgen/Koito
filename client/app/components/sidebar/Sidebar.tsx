@@ -1,4 +1,4 @@
-import { AudioLines, ExternalLink, History, Home, Info, Repeat, Sparkles, Trophy } from "lucide-react";
+import { AudioLines, ChartNoAxesColumnIncreasing, ExternalLink, History, Home, Info, Repeat, Sparkles, Trophy } from "lucide-react";
 import SidebarSearch from "./SidebarSearch";
 import SidebarItem from "./SidebarItem";
 import SidebarSettings from "./SidebarSettings";
@@ -52,6 +52,10 @@ export default function Sidebar() {
           modal={<></>}
         >
           <History size={iconSize} />
+        </SidebarItem>
+        <SidebarItem space={10} to="/charts" name="Charts" onClick={() => {}} modal={<></>}>
+          <ChartNoAxesColumnIncreasing size={iconSize} aria-hidden="true" />
+          <span className="sr-only">Charts</span>
         </SidebarItem>
         <SidebarItem space={10} to="/hall-of-fame" name="Hall of Fame" onClick={() => {}} modal={<></>}>
           <Trophy size={iconSize} aria-hidden="true" />

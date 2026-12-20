@@ -1,3 +1,4 @@
+import { EntityChartHistory } from "~/components/charts/EntityChartHistory";
 import { EntityActivity, EntityRecent, EntityStats, useEntityDetail } from "./EntityListening";
 import { useAppContext } from "~/providers/AppProvider";
 import { Link, useLoaderData, type LoaderFunctionArgs } from "react-router";
@@ -69,6 +70,7 @@ export default function Album() {
     >
       <div className="flex flex-col gap-10 md:gap-12 mt-8 max-w-[1400px]">
         {personal && detail.analytics.ready && <CertificationBoard type="album" id={album.id} />}
+        <EntityChartHistory kind="albums" id={album.id} />
         <AlbumScoreCard key={album.id} albumID={album.id} />
         <div className="flex gap-10 md:gap-20 flex-wrap xl:flex-nowrap items-start">
           <TopTracks

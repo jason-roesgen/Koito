@@ -1,3 +1,4 @@
+import { EntityChartHistory } from "~/components/charts/EntityChartHistory";
 import { EntityActivity, EntityRecent, EntityStats, useEntityDetail } from "./EntityListening";
 import CertificationBoard from "~/components/CertificationBoard";
 import { Link, useLoaderData, type LoaderFunctionArgs } from "react-router";
@@ -77,6 +78,7 @@ export default function Track() {
       }
     >
       <div className="flex flex-col gap-10 md:gap-20 mt-14">
+        <EntityChartHistory kind="songs" id={track.id} />
         <CertificationBoard type="track" id={track.id} />
         <EntityRecent detail={detail} kind="track" id={track.id} />
         <EntityActivity detail={detail} kind="track" id={track.id} />

@@ -1,3 +1,4 @@
+import { personalChartsDemo } from "./personalChartsDemo";
 import { readDurationMode, type DurationMode } from "./api/analytics";
 import { analyticsPeriods, analyticsSources, type AnalyticsSource } from "./api/analytics";
 import { syntheticPortableRestore } from "./portableRestoreDemo";
@@ -37,7 +38,7 @@ export function demoDataPlugin(): Plugin {
   const albums: Album[] = titles.map((title, i) => ({ ...base, id: i + 1, title, image: artwork(i), artists: [{ id: i + 1, name: names[i] }], is_various_artists: false }));
   const tracks: Track[] = albums.flatMap((album, i) => ["First Light", "Side Streets", "Drift", "Open Water", "Homeward", "Last Train"].map((name, j) => ({ ...base, id: i * 6 + j + 1, title: `${name} (${album.title})`, image: album.image, artists: album.artists, album_id: album.id })));
   tracks[30].artists = [...tracks[30].artists, { id: artists[2].id, name: artists[2].name }];
-  const duration = (track: Track) => 150 + (track.id * 37) % 210;
+  const duration = (track: Track) => track.id === 48 ? 0 : 150 + (track.id * 37) % 210;
   let history: { time: string; track: Track }[] = [];
   for (let d = 450; d >= 0; d--) {
     if (d > 7 && d % 13 === 0) continue;
@@ -66,7 +67,7 @@ export function demoDataPlugin(): Plugin {
     const track = tracks[showcase.length + (29 + index * 17) % (tracks.length - showcase.length)];
     const playCount = [58, 32, 24, 19][index] ?? 3 + (index * 7) % 15;
     const start = now.getTime() - (493 - index) * day;
-    const step = duration(track);
+    const step = duration(track) || 180;
     for (let play = 0; play < playCount; play++) {
       history.push({ time: new Date(start + play * step * 1000).toISOString(), track });
     }
@@ -445,7 +446,7 @@ export function demoDataPlugin(): Plugin {
       const pattern = Number(eventByListen.get(listen)) % 5;
       const playback = sourceByListen.get(listen) === "spotify"
         ? [0, duration(listen.track) * 500 + 375, duration(listen.track) * 1000 + 34_120,
-           duration(listen.track) * 1000 - 750, duration(listen.track) * 1250 + 41][pattern]
+           Math.max(0, duration(listen.track) * 1000 - 750), duration(listen.track) * 1250 + 41][pattern]
         : null;
       estimated += estimate;
       if (estimate > 0) estimatedEvents++;
@@ -783,6 +784,7 @@ export function demoDataPlugin(): Plugin {
     return { plays: count, minutes: Math.floor(seconds / 60), play_milestones: plays, minute_milestones: minutes };
   }
   const archiveDemo = syntheticWrappedArchive(wrapped);
+  const chartsDemo = personalChartsDemo(now, history, albums, artists, duration);
   const sourcesDemo = syntheticListeningSources();
   const spotifyPlansDemo = syntheticSpotifyPlans();
   const portableRestoreDemo = syntheticPortableRestore();
@@ -852,6 +854,14 @@ export function demoDataPlugin(): Plugin {
           return;
         }
         if (req.method !== "GET") return send({ error: "Synthetic demo is read-only. Disable demo mode to edit local data." }, 403);
+        if (path === "charts" || path === "analytics/charts") {
+          try {
+            return send(chartsDemo(p, path === "analytics/charts"
+              ? { source: row => sourceByListen.get(row), summarize: durationSummary } : undefined));
+          } catch (error) {
+            return send({ error: error instanceof Error ? error.message : "Invalid chart filters" }, 400);
+          }
+        }
         if (/^analytics\/(overview|activity|history|hourly|rankings|entity|trends)$/.test(path)) {
           const result = analyticsReport(path.split("/")[1], p, req.headers.cookie);
           res.setHeader("Cache-Control", "private, no-store");

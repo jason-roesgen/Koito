@@ -11,6 +11,7 @@ export default [
   route("/listens", "routes/Charts/Listens.tsx"),
   route("/hall-of-fame", "routes/HallOfFame.tsx"),
   route("/listening-evolution", "routes/ListeningEvolution.tsx"),
+  route("/charts", "routes/Charts/PersonalCharts.tsx"),
   route("/rewind", "routes/RewindPage.tsx"),
   route("/musical-profile", "routes/MusicalProfile.tsx"),
   route("/wrapped", "routes/WrappedPage.tsx"),
