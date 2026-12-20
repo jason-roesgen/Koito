@@ -127,6 +127,18 @@ On 20 December 2026 the authorized source remained `537492093811271a726e665f29cf
 
 The local implementation under `ops/koito-test-publisher` is a standalone template. A hosted run needs a separate private repository named `jason-roesgen/koito-test-publisher`. Its workflow uses a hosted native Linux ARM64 runner, checks out the pinned public Koito source separately, and uses that repository's ephemeral `GITHUB_TOKEN` to publish exclusively to the authorized TEST package. The image links the private publisher for package access and records the Koito source URL, exact revision and CI-only binary version separately. The accepted product SHA and version files stay unchanged. GitHub requires a manually triggered workflow to exist on its own default branch. [Manual dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) · [Hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) · [Package permissions](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
 
+#### Installation checkpoint, 20 December 2026
+
+The owner reported creating the private publisher and explicitly approved installation and dispatch. The GitHub integration returned HTTP 404 for the repository and workflow, and SSH returned `Permission denied (publickey)` in this session. The private badge, default branch and run state need to be verified in the owner's signed-in GitHub session. No workflow installation or dispatch was verified and no registry result is available.
+
+The separate local checkout `/tmp/koito-test-publisher.yOPzmg` contains publisher commit `f3855d99ac21ec11638b5bce4911e22865a8299d`. Its Git tree is identical to the reviewed template in `24f02ba`. After confirming the **Private** badge, install it with:
+
+```bash
+git -C /tmp/koito-test-publisher.yOPzmg push -u origin main
+```
+
+Open [the reviewed workflow](https://github.com/jason-roesgen/koito-test-publisher/actions/workflows/publish.yml), select `main`, and choose **Run workflow**. The workflow declares the necessary job permissions. For an existing TEST package, verify its private visibility and the dedicated publisher's package write access before dispatch. If the run remains inaccessible through the integration, download the run's evidence artifact and provide the ZIP and run URL for verification.
+
 #### Remote setup after review
 
 1. In GitHub, create an empty **private** repository `jason-roesgen/koito-test-publisher`. If it already exists, confirm ownership, trusted content and Actions settings before changing it. Keep repository permissions restricted. Do not give the new repository access to the production package.
