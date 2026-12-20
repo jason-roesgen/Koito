@@ -1,0 +1,150 @@
+package handlers
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/gabehf/koito/engine/middleware"
+	"github.com/gabehf/koito/internal/db"
+	"github.com/gabehf/koito/internal/utils"
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+)
+
+const wrappedPersonalPath = "/apis/web/v1/wrapped/personal-editions"
+
+func WrappedPersonalEditionRoutes(router chi.Router, store db.WrappedPersonalArchiveStore, version string, active chan struct{}) {
+	router.Route("/wrapped/personal-editions", func(r chi.Router) {
+		r.Use(wrappedArchiveHeaders)
+		r.Post("/preview", func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Year     int              `json:"year"`
+				Sources  []string         `json:"sources"`
+				RankBy   string           `json:"rank_by"`
+				Duration *db.DurationMode `json:"duration_mode"`
+			}
+			if !readWrappedArchiveBody(w, r, &body) {
+				return
+			}
+			values, err := url.ParseQuery(r.URL.RawQuery)
+			if err != nil || len(values) > 1 || (len(values) == 1 && len(values["tz"]) != 1) {
+				utils.WriteError(w, "invalid Wrapped preview filters", http.StatusBadRequest)
+				return
+			}
+			loc, err := personalWrappedTimezone(r)
+			if err != nil {
+				utils.WriteError(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			user := middleware.GetUserFromContext(r.Context())
+			scope, err := db.NewAnalyticsScope(user.ID, body.Sources)
+			if err != nil {
+				utils.WriteError(w, "invalid Wrapped source scope", http.StatusBadRequest)
+				return
+			}
+			mode := db.DurationEstimated
+			if body.Duration != nil {
+				mode = *body.Duration
+			}
+			if body.RankBy == "" {
+				body.RankBy = "plays"
+			}
+			opts, err := db.NewWrappedGeneration(scope, body.Year, loc, time.Now(), activeProfileSource(), body.RankBy, mode)
+			if err != nil {
+				utils.WriteError(w, "invalid Wrapped year, ranking metric or duration mode", http.StatusBadRequest)
+				return
+			}
+			if !takeWrappedSlot(w, active) {
+				return
+			}
+			defer func() { <-active }()
+			ctx, cancel := context.WithTimeout(r.Context(), wrappedLiveTimeout)
+			defer cancel()
+			preview, err := store.StageWrappedEdition(ctx, opts, version)
+			switch {
+			case errors.Is(err, db.ErrWrappedPreviewQuota):
+				utils.WriteError(w, "Wrapped preview storage is full. Save or discard a preview, or wait for it to expire.", http.StatusConflict)
+			case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
+				utils.WriteError(w, "Wrapped generation timed out", http.StatusServiceUnavailable)
+			case err != nil:
+				writeWrappedArchiveError(w, r, err)
+			default:
+				utils.WriteJSON(w, http.StatusCreated, preview)
+			}
+		})
+		r.Delete("/preview/{id}", func(w http.ResponseWriter, r *http.Request) {
+			withWrappedEdition(w, r, func(owner int32, id string) error {
+				if err := store.DiscardWrappedEditionPreview(r.Context(), owner, id); err != nil {
+					return err
+				}
+				w.WriteHeader(http.StatusNoContent)
+				return nil
+			})
+		})
+		r.Post("/", func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Reference string `json:"reference"`
+				Name      string `json:"name"`
+			}
+			if r.URL.RawQuery != "" {
+				utils.WriteError(w, "Wrapped save accepts only a reference and name", http.StatusBadRequest)
+				return
+			}
+			if !readWrappedArchiveBody(w, r, &body) {
+				return
+			}
+			name, valid := wrappedEditionName(body.Name)
+			id, err := uuid.Parse(body.Reference)
+			if !valid || err != nil {
+				utils.WriteError(w, "invalid Wrapped preview reference or name", http.StatusBadRequest)
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+			defer cancel()
+			user := middleware.GetUserFromContext(ctx)
+			edition, created, err := store.SaveWrappedPersonalEdition(ctx, user.ID, id.String(), name)
+			if err != nil {
+				writeWrappedArchiveError(w, r, err)
+				return
+			}
+			status := http.StatusOK
+			if created {
+				status = http.StatusCreated
+			}
+			w.Header().Set("Location", wrappedPersonalPath+"/"+edition.ID)
+			utils.WriteJSON(w, status, edition)
+		})
+		r.Get("/", func(w http.ResponseWriter, r *http.Request) {
+			user := middleware.GetUserFromContext(r.Context())
+			editions, err := store.ListWrappedPersonalEditions(r.Context(), user.ID)
+			if err != nil {
+				writeWrappedArchiveError(w, r, err)
+				return
+			}
+			utils.WriteJSON(w, http.StatusOK, editions)
+		})
+		r.Route("/{id}", func(r chi.Router) {
+			r.Get("/", func(w http.ResponseWriter, r *http.Request) {
+				withWrappedEdition(w, r, func(owner int32, id string) error {
+					edition, err := store.GetWrappedPersonalEdition(r.Context(), owner, id)
+					if err == nil {
+						utils.WriteJSON(w, http.StatusOK, edition)
+					}
+					return err
+				})
+			})
+			r.Delete("/", func(w http.ResponseWriter, r *http.Request) {
+				withWrappedEdition(w, r, func(owner int32, id string) error {
+					if err := store.DeleteWrappedPersonalEdition(r.Context(), owner, id); err != nil {
+						return err
+					}
+					w.WriteHeader(http.StatusNoContent)
+					return nil
+				})
+			})
+		})
+	})
+}

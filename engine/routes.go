@@ -30,7 +30,7 @@ func bindRoutes(
 	portableSlot chan struct{},
 ) {
 	legacyCharts, scopedCharts := handlers.PersonalChartsHandlers(db)
-	legacyWrapped, scopedWrapped := handlers.WrappedHandlers(db, db)
+	legacyWrapped, scopedWrapped, wrappedSlots := handlers.WrappedHandlers(db, db)
 	if !(len(cfg.AllowedOrigins()) == 0) && !(cfg.AllowedOrigins()[0] == "") {
 		r.Use(cors.Handler(cors.Options{
 			AllowedOrigins: cfg.AllowedOrigins(),
@@ -164,6 +164,7 @@ func bindRoutes(
 			r.Get("/wrapped/soundtrack", handlers.WrappedSoundtrackStatus())
 			r.Get("/wrapped/soundtrack/{id}", handlers.WrappedSoundtrack(db))
 			handlers.WrappedArchiveRoutes(r, db, version)
+			handlers.WrappedPersonalEditionRoutes(r, db, version, wrappedSlots)
 
 			r.Delete("/artist/{id}", handlers.DeleteArtistHandler(db))
 			r.Delete("/artist/{id}/aliases", handlers.DeleteArtistAliasHandler(db))

@@ -19,10 +19,30 @@ const (
 	wrappedLiveTimeout     = 60 * time.Second
 )
 
-func WrappedHandlers(legacy db.WrappedStore, personal db.ScopedWrappedStore) (http.HandlerFunc, http.HandlerFunc) {
+func WrappedHandlers(legacy db.WrappedStore, personal db.ScopedWrappedStore) (http.HandlerFunc, http.HandlerFunc, chan struct{}) {
 	active := make(chan struct{}, wrappedLiveConcurrency)
 	return wrappedHandler(legacy, nil, active, wrappedLiveTimeout),
-		wrappedHandler(nil, personal, active, wrappedLiveTimeout)
+		wrappedHandler(nil, personal, active, wrappedLiveTimeout), active
+}
+
+func personalWrappedTimezone(r *http.Request) (*time.Location, error) {
+	if tz := r.URL.Query().Get("tz"); tz != "" && cfg.ForceTZ() == nil {
+		if _, err := time.LoadLocation(tz); err != nil {
+			return nil, errors.New("invalid timezone")
+		}
+	}
+	return parseTZ(r), nil
+}
+
+func takeWrappedSlot(w http.ResponseWriter, active chan struct{}) bool {
+	select {
+	case active <- struct{}{}:
+		return true
+	default:
+		w.Header().Set("Retry-After", "5")
+		utils.WriteError(w, "Wrapped generation is busy. Try again shortly.", http.StatusTooManyRequests)
+		return false
+	}
 }
 
 func getWrappedHandler(store db.WrappedStore, timeout time.Duration) http.HandlerFunc {
@@ -33,6 +53,7 @@ func wrappedHandler(legacy db.WrappedStore, personal db.ScopedWrappedStore, acti
 	return func(w http.ResponseWriter, r *http.Request) {
 		var scope db.AnalyticsScope
 		mode := db.DurationEstimated
+		var loc *time.Location
 		if personal != nil {
 			var ok bool
 			scope, ok = analyticsQueryScope(w, r, "year", "tz", "rank_by", "duration_mode")
@@ -47,14 +68,15 @@ func wrappedHandler(legacy db.WrappedStore, personal db.ScopedWrappedStore, acti
 					return
 				}
 			}
-			if tz := query.Get("tz"); tz != "" && cfg.ForceTZ() == nil {
-				if _, err := time.LoadLocation(tz); err != nil {
-					utils.WriteError(w, "invalid timezone", http.StatusBadRequest)
-					return
-				}
+			var err error
+			loc, err = personalWrappedTimezone(r)
+			if err != nil {
+				utils.WriteError(w, err.Error(), http.StatusBadRequest)
+				return
 			}
+		} else {
+			loc = parseTZ(r)
 		}
-		loc := parseTZ(r)
 		now := time.Now().In(loc)
 		params := r.URL.Query()
 		year := now.Year()
@@ -76,14 +98,10 @@ func wrappedHandler(legacy db.WrappedStore, personal db.ScopedWrappedStore, acti
 			return
 		}
 
-		select {
-		case active <- struct{}{}:
-			defer func() { <-active }()
-		default:
-			w.Header().Set("Retry-After", "5")
-			utils.WriteError(w, "Wrapped generation is busy. Try again shortly.", http.StatusTooManyRequests)
+		if !takeWrappedSlot(w, active) {
 			return
 		}
+		defer func() { <-active }()
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 

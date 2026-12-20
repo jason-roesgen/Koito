@@ -8,29 +8,38 @@ import (
 )
 
 const WrappedArchiveVersion = 1
+const WrappedPersonalArchiveVersion = 2
+const WrappedPersonalSourceScope = "personal"
 const WrappedLegacySourceScope = "legacy_instance_all_recorded"
 
 var (
 	ErrWrappedArchiveQuota = errors.New("wrapped archive quota reached")
 	ErrWrappedEditionSize  = errors.New("wrapped edition exceeds size limit")
+	ErrWrappedPreviewQuota = errors.New("wrapped preview quota reached")
 )
 
 type WrappedEdition struct {
-	ID                 string        `json:"id"`
-	Name               string        `json:"name"`
-	GeneratedAt        time.Time     `json:"generated_at"`
-	ArchiveVersion     int           `json:"archive_version"`
-	AnnualSchema       int           `json:"annual_schema_version"`
-	ApplicationVersion string        `json:"application_version"`
-	Year               int           `json:"year"`
-	Timezone           string        `json:"timezone"`
-	CutoffExclusive    time.Time     `json:"cutoff_exclusive"`
-	ObservedThrough    time.Time     `json:"observed_through"`
-	Complete           bool          `json:"calendar_year_complete"`
-	RankBy             string        `json:"rank_by"`
-	SourceScope        string        `json:"source_scope"`
-	Totals             WrappedTotals `json:"totals"`
-	StorageBytes       int64         `json:"storage_bytes"`
+	ID                 string             `json:"id"`
+	Name               string             `json:"name"`
+	GeneratedAt        time.Time          `json:"generated_at"`
+	ArchiveVersion     int                `json:"archive_version"`
+	AnnualSchema       int                `json:"annual_schema_version"`
+	ApplicationVersion string             `json:"application_version"`
+	Year               int                `json:"year"`
+	Timezone           string             `json:"timezone"`
+	CutoffExclusive    time.Time          `json:"cutoff_exclusive"`
+	ObservedThrough    time.Time          `json:"observed_through"`
+	Complete           bool               `json:"calendar_year_complete"`
+	RankBy             string             `json:"rank_by"`
+	SourceScope        string             `json:"source_scope"`
+	Totals             WrappedTotals      `json:"totals"`
+	StorageBytes       int64              `json:"storage_bytes"`
+	SavedAt            *time.Time         `json:"saved_at,omitempty"`
+	Start              *time.Time         `json:"start,omitempty"`
+	EndExclusive       *time.Time         `json:"end_exclusive,omitempty"`
+	SelectedSources    *[]string          `json:"selected_sources,omitempty"`
+	DurationMode       DurationMode       `json:"duration_mode,omitempty"`
+	Duration           *DurationBreakdown `json:"duration,omitempty"`
 }
 
 type WrappedSourceCount struct {
@@ -39,10 +48,17 @@ type WrappedSourceCount struct {
 	EstimatedSeconds int64  `json:"estimated_seconds"`
 }
 
+type WrappedClassifiedSourceCount struct {
+	Source   string            `json:"source"`
+	Duration DurationBreakdown `json:"duration"`
+}
+
 type WrappedArchiveSources struct {
-	Scope          string               `json:"scope"`
-	BreakdownBasis string               `json:"breakdown_basis"`
-	Breakdown      []WrappedSourceCount `json:"breakdown"`
+	SelectedSources     *[]string                       `json:"selected_sources,omitempty"`
+	ClassifiedBreakdown *[]WrappedClassifiedSourceCount `json:"classified_breakdown,omitempty"`
+	Scope               string                          `json:"scope"`
+	BreakdownBasis      string                          `json:"breakdown_basis"`
+	Breakdown           []WrappedSourceCount            `json:"breakdown"`
 }
 
 type WrappedArchiveTrackMetadata struct {
@@ -90,6 +106,21 @@ type WrappedArchiveStore interface {
 	GetWrappedEdition(ctx context.Context, owner int32, id string) (*WrappedEditionDetail, error)
 	RenameWrappedEdition(ctx context.Context, owner int32, id, name string) error
 	DeleteWrappedEdition(ctx context.Context, owner int32, id string) error
+}
+
+type WrappedEditionPreview struct {
+	Reference string       `json:"reference"`
+	ExpiresAt time.Time    `json:"expires_at"`
+	Report    *WrappedYear `json:"report"`
+}
+
+type WrappedPersonalArchiveStore interface {
+	StageWrappedEdition(context.Context, WrappedGeneration, string) (*WrappedEditionPreview, error)
+	SaveWrappedPersonalEdition(context.Context, int32, string, string) (*WrappedEdition, bool, error)
+	ListWrappedPersonalEditions(context.Context, int32) ([]WrappedEdition, error)
+	GetWrappedPersonalEdition(context.Context, int32, string) (*WrappedEditionDetail, error)
+	DiscardWrappedEditionPreview(context.Context, int32, string) error
+	DeleteWrappedPersonalEdition(context.Context, int32, string) error
 }
 
 func (p WrappedPeriod) CutoffExclusive() time.Time {

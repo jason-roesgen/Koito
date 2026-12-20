@@ -117,7 +117,7 @@ func TestWrappedLegacyAndPersonalShareLiveLimit(t *testing.T) {
 		return ""
 	}, "test"))
 	store := &blockingWrappedStore{started: make(chan struct{}, 3), release: make(chan error, 3)}
-	legacy, personal := WrappedHandlers(store, store)
+	legacy, personal, _ := WrappedHandlers(store, store)
 	auth := context.WithValue(context.Background(), middleware.UserContextKey, &models.User{ID: 1})
 	first, second := serveWrapped(legacy, context.Background()), serveWrapped(personal, auth)
 	<-store.started

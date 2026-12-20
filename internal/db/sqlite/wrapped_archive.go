@@ -22,7 +22,7 @@ const (
 
 func (s *Sqlite) CreateWrappedEdition(ctx context.Context, owner int32, name, version string, period db.WrappedPeriod, rankBy string) (*db.WrappedEdition, error) {
 	var count int
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM wrapped_editions WHERE user_id=?", owner).Scan(&count); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM ("+wrappedSavedQuotaRows+")", owner, owner).Scan(&count); err != nil {
 		return nil, err
 	}
 	if count >= wrappedArchiveLimit {
@@ -54,11 +54,9 @@ func (s *Sqlite) CreateWrappedEdition(ctx context.Context, owner int32, name, ve
 	// statement so concurrent callers cannot each claim the last slot.
 	result, err := s.db.ExecContext(ctx, `
 		INSERT INTO wrapped_editions(id,user_id,name,created_at,info,payload)
-		SELECT ?,?,?,?,?,? FROM (
-		  SELECT COUNT(*) AS editions, COALESCE(SUM(length(payload)),0) AS bytes
-		  FROM wrapped_editions WHERE user_id=?
-		) WHERE editions < ? AND bytes + ? <= ?`,
-		edition.ID, owner, name, generated.UnixNano(), string(raw), payload, owner,
+		SELECT ?,?,?,?,?,? FROM (`+wrappedSavedQuotaSQL+`)
+		  WHERE editions < ? AND bytes + ? <= ?`,
+		edition.ID, owner, name, generated.UnixNano(), string(raw), payload, owner, owner,
 		wrappedArchiveLimit, len(payload), wrappedArchiveBytes)
 	if err != nil {
 		return nil, err
@@ -75,7 +73,7 @@ func (s *Sqlite) readWrappedSnapshot(ctx context.Context, period db.WrappedPerio
 		return db.WrappedArchiveSnapshot{}, err
 	}
 	defer tx.Rollback()
-	report, err := readWrappedYear(ctx, tx, period, rankBy, nil, db.DurationEstimated)
+	report, err := readWrappedYear(ctx, tx, period, rankBy, nil, db.DurationEstimated, nil)
 	if err != nil {
 		return db.WrappedArchiveSnapshot{}, err
 	}
@@ -83,7 +81,7 @@ func (s *Sqlite) readWrappedSnapshot(ctx context.Context, period db.WrappedPerio
 	if err := readWrappedSnapshotSources(ctx, tx, period, &snapshot.Sources); err != nil {
 		return db.WrappedArchiveSnapshot{}, err
 	}
-	if err := readWrappedSnapshotMetadata(ctx, tx, period, &snapshot.Metadata); err != nil {
+	if err := readWrappedSnapshotMetadata(ctx, tx, period, &snapshot.Metadata, nil); err != nil {
 		return db.WrappedArchiveSnapshot{}, err
 	}
 	return snapshot, tx.Commit()
@@ -109,7 +107,7 @@ func readWrappedSnapshotSources(ctx context.Context, tx *sql.Tx, period db.Wrapp
 	return rows.Err()
 }
 
-func readWrappedSnapshotMetadata(ctx context.Context, tx *sql.Tx, period db.WrappedPeriod, metadata *db.WrappedArchiveMetadata) error {
+func readWrappedSnapshotMetadata(ctx context.Context, tx *sql.Tx, period db.WrappedPeriod, metadata *db.WrappedArchiveMetadata, scope *db.AnalyticsScope) error {
 	if period.MetadataSource != "" {
 		var observed int64
 		err := tx.QueryRowContext(ctx, "SELECT observed_at FROM navidrome_metadata_sync WHERE source=?", period.MetadataSource).Scan(&observed)
@@ -120,12 +118,16 @@ func readWrappedSnapshotMetadata(ctx context.Context, tx *sql.Tx, period db.Wrap
 			return err
 		}
 	}
+	filter, args, err := evolutionEventFilter(scope, period.Start.Unix(), period.CutoffExclusive().Unix())
+	if err != nil {
+		return err
+	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT t.id, MAX(t.duration,0), COALESCE(m.external_id,''), COALESCE(m.album_id,''), m.metadata
-		FROM (SELECT DISTINCT track_id FROM listens WHERE listened_at>=? AND listened_at<?) l
+		FROM (SELECT DISTINCT l.track_id FROM listens l WHERE `+filter+`) l
 		JOIN tracks t ON t.id=l.track_id
 		LEFT JOIN navidrome_track_metadata m ON m.track_id=t.id AND m.source=?`,
-		period.Start.Unix(), period.CutoffExclusive().Unix(), period.MetadataSource)
+		append(args, period.MetadataSource)...)
 	if err != nil {
 		return err
 	}
@@ -244,6 +246,10 @@ func (s *Sqlite) GetWrappedEdition(ctx context.Context, owner int32, id string) 
 	if err != nil {
 		return nil, err
 	}
+	return decodeWrappedEdition(edition, payload)
+}
+
+func decodeWrappedEdition(edition db.WrappedEdition, payload []byte) (*db.WrappedEditionDetail, error) {
 	reader, err := gzip.NewReader(bytes.NewReader(payload))
 	if err != nil {
 		return nil, err

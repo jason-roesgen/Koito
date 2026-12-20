@@ -32,14 +32,14 @@ func (s *Sqlite) getWrappedYear(ctx context.Context, period db.WrappedPeriod, ra
 	}
 	defer tx.Rollback()
 
-	report, err := readWrappedYear(ctx, tx, period, rankBy, scope, mode)
+	report, err := readWrappedYear(ctx, tx, period, rankBy, scope, mode, nil)
 	if err != nil {
 		return nil, err
 	}
 	return report, tx.Commit()
 }
 
-func readWrappedYear(ctx context.Context, tx *sql.Tx, period db.WrappedPeriod, rankBy string, scope *db.AnalyticsScope, mode db.DurationMode) (*db.WrappedYear, error) {
+func readWrappedYear(ctx context.Context, tx *sql.Tx, period db.WrappedPeriod, rankBy string, scope *db.AnalyticsScope, mode db.DurationMode, sourceTotals map[string]*db.DurationAccumulator) (*db.WrappedYear, error) {
 	report := &db.WrappedYear{
 		SchemaVersion: db.WrappedSchemaVersion, Period: period, Dataset: "recorded",
 		DurationBasis: "catalog_duration_estimate", HistoryCoverage: "unknown", RankBy: rankBy,
@@ -59,7 +59,7 @@ func readWrappedYear(ctx context.Context, tx *sql.Tx, period db.WrappedPeriod, r
 	}
 	var durations *wrappedDurations
 	if scope != nil {
-		durations = &wrappedDurations{tracks: map[int32]*db.DurationAccumulator{}, releases: map[int32]int32{}}
+		durations = &wrappedDurations{tracks: map[int32]*db.DurationAccumulator{}, releases: map[int32]int32{}, sources: sourceTotals}
 		sources := scope.Sources()
 		report.Sources = &sources
 	}
@@ -118,7 +118,7 @@ func readWrappedYear(ctx context.Context, tx *sql.Tx, period db.WrappedPeriod, r
 		methods["wrapped_personal_scope"] = 1
 		methods["listening_duration_evidence"] = 1
 		report.Generation = &db.WrappedGenerationInfo{
-			Scope: "personal", CutoffExclusive: period.CutoffExclusive(), DurationMode: mode,
+			Scope: db.WrappedPersonalSourceScope, CutoffExclusive: period.CutoffExclusive(), DurationMode: mode,
 			ChapterTimeBasis: report.DurationBasis, Methodologies: methods,
 		}
 	}
@@ -141,8 +141,13 @@ func scanWrappedListens(ctx context.Context, tx *sql.Tx, report *db.WrappedYear,
 		return nil, nil, err
 	}
 	query := `SELECT l.track_id, t.release_id, t.duration, l.listened_at`
-	if durations != nil {
+	measuredEvidence := durations != nil
+	sourceEvidence := measuredEvidence && durations.sources != nil
+	if measuredEvidence {
 		query += ", l.measured_ms"
+	}
+	if sourceEvidence {
+		query += ", l.source"
 	}
 	rows, err := tx.QueryContext(ctx, query+` FROM listens l JOIN tracks t ON t.id = l.track_id WHERE `+filter, args...)
 	if err != nil {
@@ -153,16 +158,18 @@ func scanWrappedListens(ctx context.Context, tx *sql.Tx, report *db.WrappedYear,
 	tracks, albums := map[int32]wrappedCounts{}, map[int32]wrappedCounts{}
 	var days [367]bool
 	var measured sql.NullInt64
+	var source string
+	var track, album int32
+	var duration, at int64
+	columns := []any{&track, &album, &duration, &at}
+	if measuredEvidence {
+		columns = append(columns, &measured)
+	}
+	if sourceEvidence {
+		columns = append(columns, &source)
+	}
 	for rows.Next() {
-		var track, album int32
-		var duration, at int64
-		var err error
-		if durations == nil {
-			err = rows.Scan(&track, &album, &duration, &at)
-		} else {
-			err = rows.Scan(&track, &album, &duration, &at, &measured)
-		}
-		if err != nil {
+		if err := rows.Scan(columns...); err != nil {
 			return nil, nil, err
 		}
 		local := time.Unix(at, 0).In(period.Start.Location())
@@ -186,6 +193,16 @@ func scanWrappedListens(ctx context.Context, tx *sql.Tx, report *db.WrappedYear,
 			}
 			if err := durations.add(track, album, local.Hour(), seconds, playback); err != nil {
 				return nil, nil, err
+			}
+			if sourceEvidence {
+				item := durations.sources[source]
+				if item == nil {
+					item = new(db.DurationAccumulator)
+					durations.sources[source] = item
+				}
+				if err := item.Add(seconds, playback); err != nil {
+					return nil, nil, err
+				}
 			}
 		}
 		history.add(local, track, seconds)

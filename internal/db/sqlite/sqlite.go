@@ -47,6 +47,10 @@ func New() (*Sqlite, error) {
 		db.Close()
 		return nil, fmt.Errorf("sqlite.New: expire Spotify import plans: %w", err)
 	}
+	if err := store.pruneWrappedPreviews(context.Background()); err != nil {
+		store.Close(context.Background())
+		return nil, fmt.Errorf("sqlite.New: expire Wrapped previews: %w", err)
+	}
 	return store, nil
 }
 

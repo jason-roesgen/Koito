@@ -26,13 +26,7 @@ const wrappedArchiveCreateTimeout = 90 * time.Second
 func WrappedArchiveRoutes(router chi.Router, store db.WrappedArchiveStore, version string) {
 	createSlot := make(chan struct{}, 1)
 	router.Route("/wrapped/editions", func(r chi.Router) {
-		r.Use(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Cache-Control", "private, no-store")
-				w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-				next.ServeHTTP(w, r)
-			})
-		})
+		r.Use(wrappedArchiveHeaders)
 		r.Get("/", func(w http.ResponseWriter, r *http.Request) {
 			user := r.Context().Value(middleware.UserContextKey).(*models.User)
 			editions, err := store.ListWrappedEditions(r.Context(), user.ID)
@@ -120,6 +114,14 @@ func WrappedArchiveRoutes(router chi.Router, store db.WrappedArchiveStore, versi
 				})
 			})
 		})
+	})
+}
+
+func wrappedArchiveHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		next.ServeHTTP(w, r)
 	})
 }
 

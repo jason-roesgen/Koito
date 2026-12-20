@@ -163,6 +163,7 @@ type DB interface {
 	WrappedStore
 	ScopedWrappedStore
 	WrappedArchiveStore
+	WrappedPersonalArchiveStore
 	AlbumScoreStore
 	AchievementHistoryStore
 	WrappedSoundtrackStore

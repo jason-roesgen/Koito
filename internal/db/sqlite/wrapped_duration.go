@@ -13,6 +13,7 @@ type wrappedDurations struct {
 	hours    [24]db.DurationAccumulator
 	tracks   map[int32]*db.DurationAccumulator
 	releases map[int32]int32
+	sources  map[string]*db.DurationAccumulator
 }
 
 func (d *wrappedDurations) add(track, release int32, hour int, seconds int64, measured *int64) error {
