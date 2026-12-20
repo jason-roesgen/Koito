@@ -1,6 +1,6 @@
 # Koito JR roadmap
 
-Last updated 20 December 2026 · Integrated v0.5.0 Phase 6.2B CI passed
+Last updated 20 December 2026 · Phase 6.3A TEST publisher prepared locally
 
 Koito JR is my self-hosted Koito fork for exploring my listening history, mainly from Navidrome. This roadmap records where the project stands, what I’d like to add, and what each idea depends on. Version numbers are tentative. The scope is private listening analytics.
 
@@ -62,6 +62,7 @@ The separate Wrapped project can use the annual contract independently of the Ko
 - [x] Add compatibility tests for general JSON v1, annual Wrapped JSON v1 and archive v1.
 - [x] Rehearse v0.4.0 to v0.5.0 upgrade and backup-based rollback with disposable SQLite data on AMD64.
 - [x] Pass non-publishing AMD64 and native ARM64 CI on candidate `5374920` in [PR #19](https://github.com/jason-roesgen/Koito/pull/19). CI tested the matching Git tree in `0ea6860`.
+- [ ] Publish and verify the pre-merge ARM64 TEST candidate by digest under the dedicated package. The private publisher is prepared locally. Its remote setup and native execution are pending. [Phase 6.3A](docs/src/content/docs/guides/listening-sources-release-validation.md#phase-63a--dedicated-arm64-test-publisher)
 - [ ] After review and authorized merge, verify the exact tagged commit on native ARM64 before manually publishing the next approved, unused v0.5.0 prerelease. Retain source and digest evidence. The existing `v0.5.0-rc.1` remains immutable.
 - [x] Validate metadata sync and soundtrack against disposable Navidrome on AMD64. Benchmark 9,000 library tracks and 260,000 listens on desktop.
 - [ ] Use the published RC digest for the isolated Pi 4 rehearsal. Successful Pi validation is required before the final production release. If candidate code changes, validate a new RC. Measure Wrapped and export workloads on Pi-class hardware before claiming production performance.

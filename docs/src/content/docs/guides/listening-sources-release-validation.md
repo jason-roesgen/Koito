@@ -121,6 +121,34 @@ test "$observed" = "linux/arm64 $image_id $candidate $version"
 
 Supply only that digest to the isolated TEST procedure. This proposal requires no Git release tag or merge and leaves the release package and existing workflow alone. Registry writes and Pi access each require separate approval.
 
+### Phase 6.3A · Dedicated ARM64 TEST publisher
+
+On 20 December 2026 the authorized source remained `537492093811271a726e665f29cf93ae951087a5`, tree `a62687e081ac165e8450e8e21ef23e617955d8d3`. A live GitHub check confirmed the accepted feature ref and identical `0ea6860` PR merge tree. This host is AMD64 and Docker denied access to its socket. The existing Koito Actions publisher only accepts tagged `main` commits. PR #19's CI artifact contains evidence for an ephemeral image and cannot supply the authorized candidate image. No native build or registry push was performed during local preparation.
+
+The local implementation under `ops/koito-test-publisher` is a standalone template. A hosted run needs a separate private repository named `jason-roesgen/koito-test-publisher`. Its workflow uses a hosted native Linux ARM64 runner, checks out the pinned public Koito source separately, and uses that repository's ephemeral `GITHUB_TOKEN` to publish exclusively to the authorized TEST package. The image links the private publisher for package access and records the Koito source URL, exact revision and CI-only binary version separately. The accepted product SHA and version files stay unchanged. GitHub requires a manually triggered workflow to exist on its own default branch. [Manual dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) · [Hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) · [Package permissions](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
+
+#### Remote setup after review
+
+1. In GitHub, create an empty **private** repository `jason-roesgen/koito-test-publisher`. If it already exists, confirm ownership, trusted content and Actions settings before changing it. Keep repository permissions restricted. Do not give the new repository access to the production package.
+2. If `jason-roesgen/koito-test` already exists, check its visibility and authorized writers. Give only the private publisher the necessary write access in the TEST package's **Manage Actions access** settings. For a first publication, GitHub uses private visibility by default. Keep the TEST package private and ensure no other writer can race the guarded push. If authenticated GHCR does not explicitly return `MANIFEST_UNKNOWN` for the target, stop. A package-creation or permission limitation needs resolution in the TEST package before retrying. [Container Registry visibility](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+3. From an authenticated terminal, copy the reviewed template into a new checkout and push it only to the private publisher's default branch. For an empty repository:
+
+```bash
+set -euo pipefail
+koito=/home/jason/Projects/Koito-listening-sources
+publisher_dir=$(mktemp -d)
+git -C "$koito" archive HEAD:ops/koito-test-publisher | tar -xf - -C "$publisher_dir"
+git -C "$publisher_dir" init -b main
+git -C "$publisher_dir" add -- .github/workflows/publish.yml premiere_smoke.py registry.py test_registry.py
+git -C "$publisher_dir" commit -m 'ci: add dedicated Koito ARM64 TEST publisher'
+git -C "$publisher_dir" remote add origin git@github.com:jason-roesgen/koito-test-publisher.git
+git -C "$publisher_dir" push -u origin main
+```
+
+4. In that private repository's **Actions** tab, open **Publish immutable Koito ARM64 TEST candidate**, select `main`, and choose **Run workflow**. The workflow has no push trigger or free-form destination input. It will only run from the named repository and owner account. It checks native host and Docker architecture, builds the fixed Koito SHA, records base dependencies and image identity, tests the actual build, authenticates to GHCR, checks tag absence, pushes the single authorized SHA-specific tag, verifies the registry's manifest against the push and tested config ID, then pulls and repeats smoke tests by ARM64 digest. Capture the run URL and inspect `registry.json` and both smoke reports. If a failure occurs after push, retain the result and investigate the existing immutable digest before doing anything else.
+
+The new smoke checks enable Premiere Lock on the image's first startup with a blank synthetic volume, verify the Berlin timezone and the December 31 midnight default, check SQLite migration 020 and production packaging, then use a near-future schedule to observe the actual image lock and unlock against its server clock. They exercise protected live, personal, preview, saved, soundtrack and export/report responses, verify that earlier years remain accessible, and compare the saved snapshots after unlocking. The application clock and image contents are left intact. The approved candidate's existing injected-clock Go tests cover the exact December boundary and rollover. The HTTP rehearsal on the disposable AMD64 binary passed named-timezone startup, migration 020, protected routes, automatic scheduled unlock and snapshot comparison. Five offline TEST registry regressions and eight existing packaging tests passed, and the publisher YAML and shell blocks passed offline validation. Native pre- and post-publication smoke, registry authorization and tag availability, and the final immutable image reference are pending.
+
 ## Exact-image contract for later TEST and STAGING
 
 1. After approved merge, verify the intended merged `main` source and its required checks. Agree on an unused SemVer prerelease tag, such as `v0.5.0-rc.2` if available. Keep the existing prerelease immutable. The manual ARM64 workflow requires the new Git tag to resolve to the selected `main` source and derives the image tag as `jr-<git-tag>`. The workflow builds and smoke-tests that exact local image ID before pushing.
@@ -169,6 +197,14 @@ services:
 ```
 
 Use `docker compose -p koito-jr-test config --quiet` and `docker compose -p koito-jr-test config --images` to verify configuration and image selection before an approved start. Confirm the test dataset and mount through the running service's inspection. For access from another host use a separately approved private path to the loopback listener.
+
+### Phase 6.3B host inspection and first deployment, pending approval
+
+The December 18 inventory describes Pi 4 #2 as a 4 GB Raspberry Pi 4 with a 64-bit Raspberry Pi OS Lite installation, 64 GB SanDisk Extreme microSD, active cooling, Ethernet and a shared Anker PowerPort Speed 5. Its reported hostname is `pi-4-node2`, and no application services were reported. These details await a live, read-only check.
+
+1. Once the owner confirms the host and approves access, use the normal authenticated SSH route. On the host run `hostname`, `uname -m`, `getconf LONG_BIT`, `cat /etc/os-release`, `free -h`, `lsblk -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS,MODEL,TRAN`, `findmnt`, `df -h`, `df -i`, `ss -ltn`, `docker version`, `docker info --format '{{.DockerRootDir}}'`, `docker ps -a`, and `docker compose version`. When available, run `vcgencmd get_throttled` and `vcgencmd measure_temp`. Confirm the actual Docker storage filesystem, local path and port availability, active services and power and cooling condition.
+2. After a successful inspection and separate deployment approval, use the isolated Compose project `koito-jr-test`, service `koito`, default project network `koito-jr-test_default`, proposed loopback port `14110`, and distinct directories `/srv/koito-test/data`, `/srv/koito-test/config`, and `/srv/koito-test/backups`. Review the mount and permissions before creating any directories. Keep the Compose file and mode-0600 startup environment in the config directory. Generate a separate TEST password and API key locally. Source the immutable `ghcr.io/jason-roesgen/koito-test@sha256:…` reference from the accepted workflow evidence, then pull by digest and verify the image metadata. Use the existing Compose example and `docker compose -p koito-jr-test config --quiet` and `config --images` before an approved `docker compose -p koito-jr-test up -d`. Check mounts and the loopback binding, establish the login and verify health with synthetic history. Set `KOITO_WRAPPED_PREMIERE_LOCK=true`, `KOITO_WRAPPED_PREMIERE_TZ=Europe/Berlin`, and `KOITO_WRAPPED_PREMIERE_AT=12-31T00:00` before the first boot. Verify the status endpoint without requesting any real report. Keep experimental Spotify execution disabled for initial smoke.
+3. Budget at least **12 GiB usable free space** before proceeding. The microSD is a candidate for initial smoke after inspection. Evaluate a separately verified SSD mount for full import and recovery testing. Confirm ownership and contents of any attached drive before considering changes to storage. Preserve rollback backups separately and run the high-volume synthetic progression below only after the isolated first smoke passes.
 
 ### Physical storage and workload progression
 
