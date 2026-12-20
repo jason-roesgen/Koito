@@ -94,6 +94,18 @@ func newWrappedMemoryBuilder(report *db.WrappedYear, credits map[int32][]int32) 
 		selectedEnd = p.Start.AddDate(0, 0, days)
 		priorEnd = prior.AddDate(0, 0, days)
 	}
+	if report.Sources != nil {
+		loc := p.Start.Location()
+		startDate := db.ChartDate(p.Start)
+		priorDate := startDate.AddDate(-1, 0, 0)
+		prior = db.ChartBoundary(priorDate, loc)
+		recentStart = db.ChartBoundary(db.ChartDate(last).AddDate(0, 0, -89), loc)
+		if !p.Complete {
+			days := p.AsOf.In(loc).YearDay() - 1
+			selectedEnd = db.ChartBoundary(startDate.AddDate(0, 0, days), loc)
+			priorEnd = db.ChartBoundary(priorDate.AddDate(0, 0, days), loc)
+		}
+	}
 	builder := &wrappedMemoryBuilder{
 		period: p, end: end, recentStart: recentStart,
 		selectedEnd: selectedEnd, prior: prior, priorEnd: priorEnd, years: map[int]*memoryCounts{},

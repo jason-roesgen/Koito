@@ -161,6 +161,9 @@ func wrappedChartSeries(buckets []wrappedChartBucket, report *db.WrappedYear, cr
 		start := bucket.start.Format(time.DateOnly)
 		endYear, endMonth, endDay := bucket.end.Date()
 		end := time.Date(endYear, endMonth, endDay, 0, 0, 0, 0, period.Start.Location())
+		if report.Sources != nil {
+			end = db.ChartBoundary(bucket.end, period.Start.Location())
+		}
 		trackRows := wrappedChartRows(bucket.tracks, report.RankBy)
 		artistRows := wrappedChartRows(aggregateWrappedArtists(bucket.tracks, credits), report.RankBy)
 		trackTracker.add(start, trackRows, featuredTracks)

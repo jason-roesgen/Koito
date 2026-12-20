@@ -75,7 +75,7 @@ func (s *Sqlite) readWrappedSnapshot(ctx context.Context, period db.WrappedPerio
 		return db.WrappedArchiveSnapshot{}, err
 	}
 	defer tx.Rollback()
-	report, err := readWrappedYear(ctx, tx, period, rankBy)
+	report, err := readWrappedYear(ctx, tx, period, rankBy, nil, db.DurationEstimated)
 	if err != nil {
 		return db.WrappedArchiveSnapshot{}, err
 	}

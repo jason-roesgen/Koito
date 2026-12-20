@@ -27,6 +27,45 @@ func NewWrappedPeriod(year int, loc *time.Location, now time.Time) WrappedPeriod
 	}
 }
 
+// WrappedGeneration fixes the inputs to a personal live report before any reads.
+type WrappedGeneration struct {
+	Scope        AnalyticsScope
+	Period       WrappedPeriod
+	RankBy       string
+	DurationMode DurationMode
+}
+
+func NewWrappedGeneration(scope AnalyticsScope, year int, loc *time.Location, now time.Time, metadataSource, rankBy string, mode DurationMode) (WrappedGeneration, error) {
+	if loc == nil || year < 1 || year > now.In(loc).Year() {
+		return WrappedGeneration{}, ErrAnalyticsScope
+	}
+	period := NewWrappedPeriod(year, loc, now)
+	period.Start = ChartBoundary(time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC), loc)
+	period.EndExclusive = ChartBoundary(time.Date(year+1, 1, 1, 0, 0, 0, 0, time.UTC), loc)
+	period.Complete = !now.Before(period.EndExclusive)
+	period.MetadataSource = metadataSource
+	o := WrappedGeneration{Scope: scope, Period: period, RankBy: rankBy, DurationMode: mode}
+	return o, o.Validate()
+}
+
+func (o WrappedGeneration) Validate() error {
+	if o.Scope.Owner() <= 0 || o.Scope.Entity() != (AnalyticsEntity{}) ||
+		(o.RankBy != "plays" && o.RankBy != "time") || !o.DurationMode.Valid() ||
+		o.Period.Year < 1 || o.Period.Year > o.Period.CurrentYear ||
+		!o.Period.Start.Before(o.Period.CutoffExclusive()) {
+		return ErrAnalyticsScope
+	}
+	return nil
+}
+
+type WrappedGenerationInfo struct {
+	Scope            string         `json:"scope"`
+	CutoffExclusive  time.Time      `json:"cutoff_exclusive"`
+	DurationMode     DurationMode   `json:"duration_mode"`
+	ChapterTimeBasis string         `json:"chapter_time_basis"`
+	Methodologies    map[string]int `json:"methodologies"`
+}
+
 type WrappedTotals struct {
 	Plays                  int64 `json:"plays"`
 	EstimatedSeconds       int64 `json:"estimated_seconds"`
@@ -38,11 +77,12 @@ type WrappedTotals struct {
 }
 
 type WrappedRanking struct {
-	ID               int32  `json:"id"`
-	Name             string `json:"name"`
-	Image            string `json:"image"`
-	Plays            int64  `json:"plays"`
-	EstimatedSeconds int64  `json:"estimated_seconds"`
+	ID               int32              `json:"id"`
+	Name             string             `json:"name"`
+	Image            string             `json:"image"`
+	Plays            int64              `json:"plays"`
+	EstimatedSeconds int64              `json:"estimated_seconds"`
+	Duration         *DurationBreakdown `json:"duration,omitempty"`
 }
 
 type WrappedEvolution struct {
@@ -82,6 +122,10 @@ type WrappedAwards struct {
 }
 
 type WrappedYear struct {
+	Generation       *WrappedGenerationInfo       `json:"generation,omitempty"`
+	Sources          *[]string                    `json:"sources,omitempty"`
+	Duration         *DurationBreakdown           `json:"duration,omitempty"`
+	HourlyDuration   *[24]DurationBreakdown       `json:"hourly_duration,omitempty"`
 	Identity         WrappedIdentity              `json:"musical_identity"`
 	Profile          *MusicalProfile              `json:"musical_profile,omitempty"`
 	AlbumScores      *WrappedAlbumScores          `json:"album_scores,omitempty"`
@@ -105,4 +149,8 @@ type WrappedYear struct {
 
 type WrappedStore interface {
 	GetWrappedYear(context.Context, WrappedPeriod, string) (*WrappedYear, error)
+}
+
+type ScopedWrappedStore interface {
+	GetScopedWrappedYear(context.Context, WrappedGeneration) (*WrappedYear, error)
 }

@@ -13,11 +13,11 @@ import (
 
 var wrappedTiers = [...]string{"gold", "platinum", "diamond"}
 
-func loadWrappedHighlights(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, artists map[int32]wrappedCounts, credits map[int32][]int32) error {
+func loadWrappedHighlights(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, artists map[int32]wrappedCounts, credits map[int32][]int32, scope *db.AnalyticsScope) error {
 	period := report.Period
-	start, end := period.Start.Unix(), min(period.EndExclusive.Unix(), period.AsOf.Unix()+1)
+	start, end := period.Start.Unix(), period.CutoffExclusive().Unix()
 
-	metadata, err := loadWrappedEvolution(ctx, tx, report, period.Start.Location(), start, end)
+	metadata, err := loadWrappedEvolution(ctx, tx, report, period.Start.Location(), start, end, scope)
 	if err != nil {
 		return err
 	}
@@ -25,7 +25,7 @@ func loadWrappedHighlights(ctx context.Context, tx *sql.Tx, report *db.WrappedYe
 		db.CertificationPlays: newWrappedAwards(),
 		db.CertificationTime:  newWrappedAwards(),
 	}
-	if err := scanWrappedHistory(ctx, tx, report, start, end, artists, credits); err != nil {
+	if err := scanWrappedHistory(ctx, tx, report, start, end, artists, credits, scope); err != nil {
 		return err
 	}
 	awardTracks := map[int32]*models.SimpleTrack{}
@@ -70,10 +70,10 @@ func loadWrappedHighlights(ctx context.Context, tx *sql.Tx, report *db.WrappedYe
 	return nil
 }
 
-func loadWrappedEvolution(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, loc *time.Location, start, end int64) ([]*models.SimpleTrack, error) {
+func loadWrappedEvolution(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, loc *time.Location, start, end int64, scope *db.AnalyticsScope) ([]*models.SimpleTrack, error) {
 	result := &report.Evolution
 	result.RepeatMinimumPlays, result.DailyMinimumPlays = db.RepeatSessionMinimumPlays, db.DailyLoopMinimumPlays
-	opts := db.RepeatSessionOpts{}
+	opts := db.RepeatSessionOpts{Scope: scope}
 	runs, overview, err := scanRepeatRunsBetween(ctx, tx, opts, nil, start, end, func(run repeatRun) {
 		if run.count >= db.RepeatSessionMinimumPlays {
 			report.Identity.RepeatSessionPlays += run.count
@@ -104,7 +104,7 @@ func loadWrappedEvolution(ctx context.Context, tx *sql.Tx, report *db.WrappedYea
 		if best == nil || loop.plays > best.Plays || (loop.plays == best.Plays && loop.date < best.Date) {
 			detail.BiggestDay = &db.WrappedSongDay{Plays: loop.plays, Date: loop.date}
 		}
-	}, nil)
+	}, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -142,11 +142,19 @@ func newWrappedAwards() *db.WrappedAwards {
 }
 
 func scanWrappedHistory(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, start, end int64,
-	artists map[int32]wrappedCounts, credits map[int32][]int32,
+	artists map[int32]wrappedCounts, credits map[int32][]int32, scope *db.AnalyticsScope,
 ) error {
 	// Stream each track's history in order through the existing track/time
 	// index. The archive, memories and annual crossing dates share this pass.
-	rows, err := tx.QueryContext(ctx, achievementListensSQL, report.Period.AsOf.Unix()+1)
+	query, args := achievementListensSQL, []any{report.Period.AsOf.Unix() + 1}
+	if scope != nil {
+		filter, values, err := analyticsEventFilter(*scope, -1<<63, report.Period.AsOf.Unix())
+		if err != nil {
+			return err
+		}
+		query, args = achievementListensColumns+" JOIN "+achievementListensPredicate+filter+achievementListensOrder, values
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}

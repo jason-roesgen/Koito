@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gabehf/koito/engine/middleware"
 	"github.com/gabehf/koito/internal/cfg"
 	"github.com/gabehf/koito/internal/db"
+	"github.com/gabehf/koito/internal/models"
 	"github.com/stretchr/testify/require"
 )
 
@@ -101,4 +103,31 @@ func TestWrappedLiveGenerationReleasesSlotOnCancellationAndTimeout(t *testing.T)
 		<-store.started
 		require.Equal(t, http.StatusOK, <-code)
 	}
+}
+
+func (s *blockingWrappedStore) GetScopedWrappedYear(ctx context.Context, opts db.WrappedGeneration) (*db.WrappedYear, error) {
+	return s.GetWrappedYear(ctx, opts.Period, opts.RankBy)
+}
+
+func TestWrappedLegacyAndPersonalShareLiveLimit(t *testing.T) {
+	require.NoError(t, cfg.Load(func(key string) string {
+		if key == cfg.FORCE_TZ {
+			return "Europe/Berlin"
+		}
+		return ""
+	}, "test"))
+	store := &blockingWrappedStore{started: make(chan struct{}, 3), release: make(chan error, 3)}
+	legacy, personal := WrappedHandlers(store, store)
+	auth := context.WithValue(context.Background(), middleware.UserContextKey, &models.User{ID: 1})
+	first, second := serveWrapped(legacy, context.Background()), serveWrapped(personal, auth)
+	<-store.started
+	<-store.started
+	busy := httptest.NewRecorder()
+	personal.ServeHTTP(busy, httptest.NewRequest(http.MethodGet, "/?year=2024", nil).WithContext(auth))
+	require.Equal(t, http.StatusTooManyRequests, busy.Code)
+	require.Equal(t, "private, no-store", busy.Header().Get("Cache-Control"))
+	store.release <- nil
+	store.release <- nil
+	require.Equal(t, http.StatusOK, <-first)
+	require.Equal(t, http.StatusOK, <-second)
 }

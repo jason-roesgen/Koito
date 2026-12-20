@@ -15,20 +15,31 @@ type wrappedCounts struct {
 }
 
 func (s *Sqlite) GetWrappedYear(ctx context.Context, period db.WrappedPeriod, rankBy string) (*db.WrappedYear, error) {
+	return s.getWrappedYear(ctx, period, rankBy, nil, db.DurationEstimated)
+}
+
+func (s *Sqlite) GetScopedWrappedYear(ctx context.Context, opts db.WrappedGeneration) (*db.WrappedYear, error) {
+	if err := opts.Validate(); err != nil {
+		return nil, err
+	}
+	return s.getWrappedYear(ctx, opts.Period, opts.RankBy, &opts.Scope, opts.DurationMode)
+}
+
+func (s *Sqlite) getWrappedYear(ctx context.Context, period db.WrappedPeriod, rankBy string, scope *db.AnalyticsScope, mode db.DurationMode) (*db.WrappedYear, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 
-	report, err := readWrappedYear(ctx, tx, period, rankBy)
+	report, err := readWrappedYear(ctx, tx, period, rankBy, scope, mode)
 	if err != nil {
 		return nil, err
 	}
 	return report, tx.Commit()
 }
 
-func readWrappedYear(ctx context.Context, tx *sql.Tx, period db.WrappedPeriod, rankBy string) (*db.WrappedYear, error) {
+func readWrappedYear(ctx context.Context, tx *sql.Tx, period db.WrappedPeriod, rankBy string, scope *db.AnalyticsScope, mode db.DurationMode) (*db.WrappedYear, error) {
 	report := &db.WrappedYear{
 		SchemaVersion: db.WrappedSchemaVersion, Period: period, Dataset: "recorded",
 		DurationBasis: "catalog_duration_estimate", HistoryCoverage: "unknown", RankBy: rankBy,
@@ -46,7 +57,13 @@ func readWrappedYear(ctx context.Context, tx *sql.Tx, period db.WrappedPeriod, r
 			return nil, err
 		}
 	}
-	tracks, albums, err := scanWrappedListens(ctx, tx, report, &history, identity, musicalProfile)
+	var durations *wrappedDurations
+	if scope != nil {
+		durations = &wrappedDurations{tracks: map[int32]*db.DurationAccumulator{}, releases: map[int32]int32{}}
+		sources := scope.Sources()
+		report.Sources = &sources
+	}
+	tracks, albums, err := scanWrappedListens(ctx, tx, report, &history, identity, musicalProfile, scope, durations)
 	if err != nil {
 		return nil, err
 	}
@@ -66,11 +83,15 @@ func readWrappedYear(ctx context.Context, tx *sql.Tx, period db.WrappedPeriod, r
 	}
 	artists := aggregateWrappedArtists(tracks, credits)
 	report.Totals.UniqueTracks, report.Totals.UniqueArtists, report.Totals.UniqueAlbums = len(tracks), len(artists), len(albums)
-	report.Tracks = wrappedTopFive(tracks, rankBy)
-	report.Artists = wrappedTopFive(artists, rankBy)
-	report.Albums = wrappedTopFive(albums, rankBy)
+	if durations == nil {
+		report.Tracks = wrappedTopFive(tracks, rankBy)
+		report.Artists = wrappedTopFive(artists, rankBy)
+		report.Albums = wrappedTopFive(albums, rankBy)
+	} else if err := durations.finish(report, credits, mode); err != nil {
+		return nil, err
+	}
 	createWrappedSongDetails(report, history)
-	if err := loadWrappedHighlights(ctx, tx, report, artists, credits); err != nil {
+	if err := loadWrappedHighlights(ctx, tx, report, artists, credits, scope); err != nil {
 		return nil, err
 	}
 	if err := identity.finish(ctx, tx, report, tracks, artists, credits); err != nil {
@@ -92,6 +113,15 @@ func readWrappedYear(ctx context.Context, tx *sql.Tx, period db.WrappedPeriod, r
 		FROM releases r WHERE r.id = ?`); err != nil {
 		return nil, err
 	}
+	if durations != nil {
+		methods := db.WrappedMethodologies(report)
+		methods["wrapped_personal_scope"] = 1
+		methods["listening_duration_evidence"] = 1
+		report.Generation = &db.WrappedGenerationInfo{
+			Scope: "personal", CutoffExclusive: period.CutoffExclusive(), DurationMode: mode,
+			ChapterTimeBasis: report.DurationBasis, Methodologies: methods,
+		}
+	}
 	return report, nil
 }
 
@@ -102,14 +132,19 @@ func minTime(a, b time.Time) time.Time {
 	return b
 }
 
-func scanWrappedListens(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, history *wrappedChartHistory, identity *wrappedIdentityBuilder, musicalProfile *profile.Builder) (map[int32]wrappedCounts, map[int32]wrappedCounts, error) {
+func scanWrappedListens(ctx context.Context, tx *sql.Tx, report *db.WrappedYear, history *wrappedChartHistory, identity *wrappedIdentityBuilder, musicalProfile *profile.Builder, scope *db.AnalyticsScope, durations *wrappedDurations) (map[int32]wrappedCounts, map[int32]wrappedCounts, error) {
 	period, totals := report.Period, &report.Totals
 	bookends := &report.Bookends
 	end := period.CutoffExclusive().Unix()
-	rows, err := tx.QueryContext(ctx, `
-		SELECT l.track_id, t.release_id, t.duration, l.listened_at
-		FROM listens l JOIN tracks t ON t.id = l.track_id
-		WHERE l.listened_at >= ? AND l.listened_at < ?`, period.Start.Unix(), end)
+	filter, args, err := evolutionEventFilter(scope, period.Start.Unix(), end)
+	if err != nil {
+		return nil, nil, err
+	}
+	query := `SELECT l.track_id, t.release_id, t.duration, l.listened_at`
+	if durations != nil {
+		query += ", l.measured_ms"
+	}
+	rows, err := tx.QueryContext(ctx, query+` FROM listens l JOIN tracks t ON t.id = l.track_id WHERE `+filter, args...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -117,10 +152,17 @@ func scanWrappedListens(ctx context.Context, tx *sql.Tx, report *db.WrappedYear,
 
 	tracks, albums := map[int32]wrappedCounts{}, map[int32]wrappedCounts{}
 	var days [367]bool
+	var measured sql.NullInt64
 	for rows.Next() {
 		var track, album int32
 		var duration, at int64
-		if err := rows.Scan(&track, &album, &duration, &at); err != nil {
+		var err error
+		if durations == nil {
+			err = rows.Scan(&track, &album, &duration, &at)
+		} else {
+			err = rows.Scan(&track, &album, &duration, &at, &measured)
+		}
+		if err != nil {
 			return nil, nil, err
 		}
 		local := time.Unix(at, 0).In(period.Start.Location())
@@ -137,6 +179,15 @@ func scanWrappedListens(ctx context.Context, tx *sql.Tx, report *db.WrappedYear,
 			bookends.Last = &db.WrappedTrackMoment{TrackID: track, PlayedAt: stamp}
 		}
 		seconds := max(duration, 0)
+		if durations != nil {
+			var playback *int64
+			if measured.Valid {
+				playback = &measured.Int64
+			}
+			if err := durations.add(track, album, local.Hour(), seconds, playback); err != nil {
+				return nil, nil, err
+			}
+		}
 		history.add(local, track, seconds)
 		identity.add(local, track, seconds)
 		if musicalProfile != nil {

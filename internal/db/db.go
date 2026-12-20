@@ -161,6 +161,7 @@ type DB interface {
 	PortableHistoryStore
 	ListeningSourcesStore
 	WrappedStore
+	ScopedWrappedStore
 	WrappedArchiveStore
 	AlbumScoreStore
 	AchievementHistoryStore

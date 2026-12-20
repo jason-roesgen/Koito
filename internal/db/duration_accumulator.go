@@ -37,6 +37,21 @@ func (a *DurationAccumulator) Add(catalogSeconds int64, measuredMS *int64) error
 	return nil
 }
 
+// Merge combines disjoint events, or disjoint contributions to the same entity.
+func (a *DurationAccumulator) Merge(other *DurationAccumulator) error {
+	if other.events > math.MaxInt64-a.events || other.estimateSeconds > math.MaxInt64-a.estimateSeconds {
+		return errors.New("listening duration overflow")
+	}
+	a.events += other.events
+	a.measured += other.measured
+	a.estimated += other.estimated
+	a.fallback += other.fallback
+	a.estimateSeconds += other.estimateSeconds
+	a.fallbackSeconds += other.fallbackSeconds
+	a.measuredMS.Add(&a.measuredMS, &other.measuredMS)
+	return nil
+}
+
 func (a *DurationAccumulator) Breakdown() DurationBreakdown {
 	return NewDurationBreakdown(a.events, a.measured, a.estimated, a.fallback, a.estimateSeconds, a.fallbackSeconds, &a.measuredMS)
 }

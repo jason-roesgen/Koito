@@ -100,7 +100,7 @@ func (p WrappedPeriod) CutoffExclusive() time.Time {
 	return end
 }
 
-func NewWrappedArchiveSnapshot(report *WrappedYear) WrappedArchiveSnapshot {
+func WrappedMethodologies(report *WrappedYear) map[string]int {
 	methods := map[string]int{
 		"wrapped_annual": 1, "estimated_catalog_listening_time": 1, "certification_plays": 1, "certification_time": 1,
 		"repeat_sessions": 1, "daily_loops": 1, "historical_charts": 1,
@@ -118,8 +118,12 @@ func NewWrappedArchiveSnapshot(report *WrappedYear) WrappedArchiveSnapshot {
 		score := report.AlbumScores.Top[0]
 		methods[score.Methodology] = score.Revision
 	}
+	return methods
+}
+
+func NewWrappedArchiveSnapshot(report *WrappedYear) WrappedArchiveSnapshot {
 	return WrappedArchiveSnapshot{
-		Report: report, Methodologies: methods,
+		Report: report, Methodologies: WrappedMethodologies(report),
 		Thresholds: WrappedArchiveThresholds{
 			PlayStep: CertificationPlayStep, PlatinumPlayStep: certificationPlatinumPlays, DiamondPlayStep: certificationDiamondPlays,
 			GoldTimeSeconds: listeningTimeTargets[0].Seconds, PlatinumTimeSeconds: listeningTimeTargets[1].Seconds,
