@@ -1,6 +1,8 @@
 package engine_test
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -19,11 +21,11 @@ import (
 )
 
 func BenchmarkAnalyticsMixedHTTP(b *testing.B) {
-	benchmarkAnalyticsMixedHTTP(b, false, false)
+	benchmarkAnalyticsMixedHTTP(b, false, false, false)
 }
 
 func BenchmarkAnalyticsMixedWithChartsHTTP(b *testing.B) {
-	benchmarkAnalyticsMixedHTTP(b, true, false)
+	benchmarkAnalyticsMixedHTTP(b, true, false, false)
 }
 
 const analyticsMetadataFixtureUser = "analytics-fixture"
@@ -32,10 +34,17 @@ func BenchmarkAnalyticsFinalMixedHTTP(b *testing.B) {
 	if enabled, _, _, _ := cfg.NavidromeMetadataConfig(); !enabled {
 		b.Skip("run with KOITO_TEST_ANALYTICS_METADATA=1")
 	}
-	benchmarkAnalyticsMixedHTTP(b, true, true)
+	benchmarkAnalyticsMixedHTTP(b, true, true, false)
 }
 
-func benchmarkAnalyticsMixedHTTP(b *testing.B, includeCharts, final bool) {
+func BenchmarkWrappedFinalMixedHTTP(b *testing.B) {
+	if enabled, _, _, _ := cfg.NavidromeMetadataConfig(); !enabled {
+		b.Skip("run with KOITO_TEST_ANALYTICS_METADATA=1")
+	}
+	benchmarkAnalyticsMixedHTTP(b, true, true, true)
+}
+
+func benchmarkAnalyticsMixedHTTP(b *testing.B, includeCharts, final, wrapped bool) {
 	ctx := b.Context()
 	session, err := store.SaveSession(ctx, 1, time.Now().Add(time.Hour), false)
 	require.NoError(b, err)
@@ -151,7 +160,7 @@ func benchmarkAnalyticsMixedHTTP(b *testing.B, includeCharts, final bool) {
 	// with the other page workers and the single FIFO scrobble writer.
 	for b.Loop() {
 		start := make(chan struct{})
-		errs := make(chan error, len(work)+1)
+		errs := make(chan error, len(work)+3)
 		pageTimes := make([][]time.Duration, len(work))
 		readTimes := make([][][]time.Duration, len(work))
 		var submissionTimes []time.Duration
@@ -172,6 +181,26 @@ func benchmarkAnalyticsMixedHTTP(b *testing.B, includeCharts, final bool) {
 					}
 					pageTimes[i] = append(pageTimes[i], time.Since(wall))
 				}
+			})
+		}
+		var archiveTimes []string
+		var liveTime time.Duration
+		if wrapped {
+			readers.Go(func() {
+				<-start
+				var err error
+				archiveTimes, err = wrappedArchiveBenchmarkFlow(ctx, client, session.ID.String())
+				if err != nil {
+					errs <- err
+				}
+			})
+			readers.Go(func() {
+				<-start
+				code, elapsed, err := request(http.MethodGet, acceptanceAPI+"wrapped?year=2021&tz=UTC&rank_by=time&duration_mode=hybrid"+source, "")
+				if err != nil || code != http.StatusOK {
+					errs <- fmt.Errorf("live Wrapped: HTTP %d (%v)", code, err)
+				}
+				liveTime = elapsed
 			})
 		}
 		retryable := 0
@@ -206,6 +235,15 @@ func benchmarkAnalyticsMixedHTTP(b *testing.B, includeCharts, final bool) {
 		for err := range errs {
 			require.NoError(b, err)
 		}
+		if wrapped {
+			b.Logf("mixed Wrapped: live %s; %s", liveTime, strings.Join(archiveTimes, "; "))
+			var integrity string
+			require.NoError(b, store.QueryRow("PRAGMA integrity_check").Scan(&integrity))
+			require.Equal(b, "ok", integrity)
+			violations, err := store.Count("SELECT COUNT(*) FROM pragma_foreign_key_check")
+			require.NoError(b, err)
+			require.Zero(b, violations)
+		}
 		require.Len(b, submissionTimes, submissions)
 		count, err := store.Count(`SELECT COUNT(DISTINCT listened_at) FROM listens
 			WHERE user_id=1 AND source='navidrome' AND ingestion='listenbrainz' AND listened_at BETWEEN 1650000000 AND 1650000039`)
@@ -228,4 +266,116 @@ func benchmarkAnalyticsMixedHTTP(b *testing.B, includeCharts, final bool) {
 		b.Logf("mixed writes: %d acknowledged and persisted exactly once; p50 %s; p95 %s; max %s; %d HTTP 503 responses",
 			submissions, submissionTimes[19], submissionTimes[37], submissionTimes[39], retryable)
 	}
+}
+
+func wrappedArchiveBenchmarkFlow(ctx context.Context, client *http.Client, session string) ([]string, error) {
+	const path = "/apis/web/v1/wrapped/personal-editions"
+	type result struct {
+		label    string
+		status   int
+		body     []byte
+		location string
+		elapsed  time.Duration
+		err      error
+	}
+	request := func(label, method, endpoint, body string, minimal bool) (out result) {
+		out.label = label
+		req, err := http.NewRequestWithContext(ctx, method, host()+endpoint, strings.NewReader(body))
+		if err != nil {
+			out.err = err
+			return
+		}
+		req.AddCookie(&http.Cookie{Name: "koito_session", Value: session})
+		req.Header.Set("Content-Type", "application/json")
+		if minimal {
+			req.Header.Set("Prefer", "return=minimal")
+		}
+		started := time.Now()
+		res, err := client.Do(req)
+		if err != nil {
+			out.err = err
+			return
+		}
+		defer res.Body.Close()
+		out.status = res.StatusCode
+		out.location = res.Header.Get("Location")
+		out.body, out.err = io.ReadAll(res.Body)
+		out.elapsed = time.Since(started)
+		return
+	}
+	var timings []string
+	check := func(res result, status int) error {
+		if res.err != nil || res.status != status {
+			return fmt.Errorf("%s: HTTP %d, want %d (%v): %.300s", res.label, res.status, status, res.err, res.body)
+		}
+		timings = append(timings, fmt.Sprintf("%s %s (%d B)", res.label, res.elapsed, len(res.body)))
+		return nil
+	}
+	staged := request("stage", http.MethodPost, path+"/preview?tz=UTC",
+		`{"year":2021,"sources":["navidrome","spotify"],"rank_by":"time","duration_mode":"hybrid"}`, true)
+	if err := check(staged, http.StatusCreated); err != nil {
+		return nil, err
+	}
+	if len(staged.body) != 0 || !strings.HasPrefix(staged.location, path+"/preview/") {
+		return nil, fmt.Errorf("invalid staged preview location or response")
+	}
+	review := request("preview load", http.MethodGet, staged.location, "", false)
+	if err := check(review, http.StatusOK); err != nil {
+		return nil, err
+	}
+	var preview struct {
+		Reference string          `json:"reference"`
+		Report    json.RawMessage `json:"report"`
+	}
+	if err := json.Unmarshal(review.body, &preview); err != nil {
+		return nil, err
+	}
+	payload := fmt.Sprintf(`{"reference":%q,"name":"Mixed benchmark"}`, preview.Reference)
+	concurrent := make(chan result, 2)
+	for range 2 {
+		go func() { concurrent <- request("save", http.MethodPost, path, payload, false) }()
+	}
+	first, second := <-concurrent, <-concurrent
+	if first.status == http.StatusOK {
+		first, second = second, first
+	}
+	if err := check(first, http.StatusCreated); err != nil {
+		return nil, err
+	}
+	if err := check(second, http.StatusOK); err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(first.body, second.body) {
+		return nil, fmt.Errorf("concurrent saves returned different manifests")
+	}
+	list := request("list", http.MethodGet, path, "", false)
+	if err := check(list, http.StatusOK); err != nil {
+		return nil, err
+	}
+	var manifests []db.WrappedEdition
+	if err := json.Unmarshal(list.body, &manifests); err != nil {
+		return nil, err
+	}
+	if len(manifests) != 1 || manifests[0].ID != preview.Reference {
+		return nil, fmt.Errorf("saved archive list does not contain exactly the reviewed edition")
+	}
+	detail := request("edition load", http.MethodGet, first.location, "", false)
+	if err := check(detail, http.StatusOK); err != nil {
+		return nil, err
+	}
+	var edition struct {
+		Snapshot struct {
+			Report json.RawMessage `json:"report"`
+		} `json:"snapshot"`
+	}
+	if err := json.Unmarshal(detail.body, &edition); err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(preview.Report, edition.Snapshot.Report) {
+		return nil, fmt.Errorf("loaded edition report differs from the reviewed report")
+	}
+	if err := check(request("delete", http.MethodDelete, first.location, "", false), http.StatusNoContent); err != nil {
+		return nil, err
+	}
+	return timings, nil
 }
