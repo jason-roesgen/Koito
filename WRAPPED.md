@@ -237,7 +237,7 @@ Before importing the complete Spotify history beginning in 2019 into production,
 
 ## Phase 5 source-aware Wrapped readiness
 
-Phase 4.6B completed desktop acceptance. Phase 5 follows four checkpoints for scoped live generation, edition persistence, Studio and presentation, and independent acceptance. Phase 5.1 completes the scoped live API locally. Phase 5.2 adds personal edition persistence and a development preview. Phase 5.3 integrates personal previews and both archive formats with Studio, presentation and exports. Phase 5.4 will independently accept the integrated workflow.
+Phase 4.6B completed desktop acceptance. Phase 5 follows four checkpoints for scoped live generation, edition persistence, Studio and presentation, and independent acceptance. Phase 5.1 completes the scoped live API locally. Phase 5.2 adds personal edition persistence and a development preview. Phase 5.3 integrates personal previews and both archive formats with Studio, presentation and exports. Phase 5.4 completed independent desktop acceptance on 20 December 2026.
 
 - The live `/apis/web/v1/wrapped` route builds schema v1 from `GetWrappedYear`. Its transaction scans the annual period for totals, rankings, Profile and Album Score input, then runs earlier-history readers for discovery, careers and certification crossing stories. Studio and exports consume that report. The live route keeps its existing instance-wide contract.
 - The annual window begins at local 1 January and excludes the next local 1 January. Current-year data are bounded by the exact recorded-second cutoff and forced timezone rules. Lifetime reads used by historical stories include earlier events through the same cutoff. They need the same ownership/source predicate as the annual pass.
@@ -273,6 +273,7 @@ All routes below are under `/apis/web/v1/wrapped/personal-editions`, require a s
 | Operation | Request and result |
 | --- | --- |
 | Preview | `POST /preview?tz=Europe%2FBerlin` takes JSON `year`, `sources`, `duration_mode` and `rank_by`. It returns the report, reference and expiry. An omitted or empty source list selects personal all-recorded. |
+| Reopen | `GET /preview/{id}` returns the same staged report to its owner during the review window. |
 | Save | `POST /` takes only JSON `reference` and `name`. The first promotion returns 201. A replay after the commit returns 200 with the existing edition and original name. |
 | Inspect | `GET /` lists saved manifests. `GET /{id}` returns the full immutable archive, including the report and evidence. Download the JSON for inspection. |
 | Discard | `DELETE /preview/{id}` removes an unsaved preview. If a concurrent save has already promoted it, discard returns 404 and leaves the saved edition available. |
@@ -329,7 +330,46 @@ The independent acceptance reran owner, source-union, cutoff, exact-duration and
 
 **Desktop timings.** On the same Ryzen 7 5800X with the 260,000-event and 9,000-track tmpfs SQLite fixture, the two-iteration benchmark measured 1.56 s for backend staging, 0.83 ms for save, 8.75 ms for staged preview loading, 0.11 ms for listing two saved editions and 3.81 ms for loading a saved edition. Peak benchmark subprocess RSS was 119.2 MiB, including fixture construction and all cases. This excludes browser rendering and network transfer. Chromium’s purposely delayed small-fixture check took about 1.95 s end to end with an injected 1.8 s response delay. The smaller synthetic demo opened a combined-source hybrid preview in 0.82 s including Chromium and the test driver. It downloaded the portrait PNG in 0.22 s and the 59-image ZIP in 4.4 s (67,253,615 bytes). These single-run browser measurements use fictional history and local artwork. Browser performance on a 260,000-event report and on a Pi 4 remains unmeasured.
 
-Phase 5.4 should independently reconcile live, staged, saved, annual JSON and image results across source and duration combinations. Include overlapping navigation, canceled and lost responses, large browser payloads, current artwork and soundtrack failures, and repeatable production-build browser checks. Native ARM64, exact-image testing on isolated Pi 4 storage and the production release gates remain open. Phase 5.3 uses migration 020 and portable history v4 without a schema change.
+### Phase 5.4 · Independent desktop acceptance
+
+**Completed 20 December 2026.** Phase 5.1 generation and Phase 5.2 archive tests reran against disposable databases. The fixtures verified owner-derived all-recorded and source unions, measured zero and missing duration, over-catalog playback, collaborations, Berlin’s repeated DST hour, Kathmandu’s civil-year boundary, recorded chronology, and exclusive annual cutoffs. Phase 4 comparisons covered overview, hourly evidence, rankings, the certification timeline, and fractional Musical Profile weighting. The scoped Album Score fixture remained revision 1 with the expected score of 87.5. Dashboard milestone definitions remain on their existing Phase 4 contract. Wrapped has no independent dashboard milestone total. Historical charts retain their catalog time metrics.
+
+The archive checks verified owner-bound preview reads and mutations, replay-safe concurrent promotion, retry after losing the first save response, independent previews and same-configuration editions, expiry, quota and deletion behavior, and saved bytes after history and catalog changes. The migration 020 rehearsal verified that an existing archive v1 payload is unchanged after upgrade, the schema-019 backup still opens separately, and integrity and foreign-key checks pass. Portable v4 protects listening history. A consistent full SQLite backup also preserves saved Wrapped archives.
+
+Phase 5.3 verification used both the synthetic demo and the production bundle against a fresh SQLite database. The demo verified delayed generation with edited controls, legacy and personal archive navigation, all 33 chapters, keyboard and reduced-motion navigation, synthetic soundtrack continuity, transport and mute controls, retry after an injected 503, global preference independence, and explicit deletion. The production bundle independently reconciled 67,840 annual events in a 260,000-event database, including track, album and artist ranks, 33,920 known playback measurements, active metadata chapters and exact duration. The opened presentation and client exports read the bound report. Current artwork and soundtrack availability remain separate from the saved statistics.
+
+Acceptance corrected measured and hybrid rank labels on artist cards and static export captions. Studio now asks for `Prefer: return=minimal` on personal preview creation. The server returns HTTP 201 with an owner-scoped preview `Location` and an empty body. A normal POST still includes the report. Personal presentation and playground request `GET /wrapped/personal-editions/{id}?view=report` under the web API prefix for the saved manifest and exact report. Full archive JSON retains its shape and evidence. This reduces the saved-presentation transfer in the large fixture from approximately 2.38 MB to 206 KB. Legacy v1 and annual JSON v1 remain compatible. No migration was added.
+
+PNG inspection covered the selected-method Totals card, annual artist rankings and collectible, estimated historical charts, Album Score, and certification exports. The selected-duration labels and partial measured coverage were visible. The browser harness also captured the painted Totals text, verified source and cutoff labels, validated the portrait dimensions of every ZIP entry, checked filenames and CRCs, and compared the rendered annual total with the reviewed report.
+
+#### Large report in production Chromium
+
+Linux AMD64, Ryzen 7 5800X, local disposable SQLite, 9,000 tracks and 260,000 recorded events. Each viewport generated and saved an independent edition of the same completed historical year. The stage request time includes backend generation and staging plus loopback overhead. Preview-ready, saved Studio, presentation-ready and chapter timings include browser navigation and polling to detect the rendered view. Times are single samples.
+
+| Observation | Desktop 1440 × 960 | Emulated mobile 390 × 850 |
+|---|---:|---:|
+| Generation and staging HTTP | 1.24 s | 1.42 s |
+| Frozen preview GET | 17.9 ms, 205,137 B | 21.7 ms, 205,137 B |
+| Studio preview visible | 1.31 s | 1.48 s |
+| Save through reopened Studio | 82 ms | 96 ms |
+| Saved edition GET for Studio | 26.8 ms, 2,375,942 B | 28.3 ms, 2,375,943 B |
+| Presentation report GET | 20.3 ms, 206,131 B | 18.2 ms, 206,132 B |
+| Presentation visible | 55 ms | 59 ms |
+| Keyboard chapter change | 22 ms | 22 ms |
+| Archive manifest list | 1.7–8.4 ms | 1.5–8.5 ms |
+| Totals PNG | 90 ms, 924,827 B | 84 ms, 924,827 B |
+| Collection ZIP | 2.61 s, 49,538,167 B | 2.68 s, 49,538,167 B |
+| Chrome DevTools JavaScript heap after export | 8.2 MiB | 8.1 MiB |
+
+Each production ZIP contained 47 distinct valid portrait PNGs. The benchmark backend reached 96.6 MiB peak RSS including fixture loading and metadata sync. The JavaScript heap sample excludes browser and renderer native allocations, decoded images held outside the JavaScript heap, and peak memory during export. Viewport emulation uses desktop CPU and storage. These timings do not establish mobile-device or Pi performance.
+
+```sh
+(cd client && corepack yarn build)
+go build -o /tmp/koito-wrapped-check ./cmd/api
+PYTHONDONTWRITEBYTECODE=1 python3 .github/scripts/test_wrapped_browser.py /tmp/koito-wrapped-check --artifacts /tmp/koito-wrapped-browser-artifacts
+```
+
+The full Go suite, focused race suites, 54 frontend tests, TypeScript, production build and Git whitespace checks passed. Existing Node dependency deprecation and synthetic development hydration warnings remain documented. Actual Navidrome playback remains a Phase 6 test. [Mixed desktop workload and release-validation plan](ANALYTICS_SCOPE.md#phase-54--final-desktop-acceptance)
 
 ## Spotify history and data quality
 

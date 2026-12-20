@@ -1,6 +1,6 @@
 # Source-aware analytics
 
-Last updated 20 December 2026 · Phase 5.3 Wrapped Studio and presentation integration.
+Last updated 20 December 2026 · Phase 5.4 final Wrapped desktop acceptance.
 
 Phase 4.1 adds a personal dashboard overview, activity calendar and listening history and preserves the existing instance-wide dashboard as the default. It requires no schema migration. The existing migration 019 and portable history v4 remain in use.
 
@@ -330,8 +330,45 @@ The private `/apis/web/v1/analytics/wrapped` endpoint reuses session-derived own
 
 ## Phase 5.2 · Saved personal Wrapped editions
 
-The staged preview uses the Phase 5.1 scope and freezes its exact report, source breakdown, measured coverage and metadata in the same SQLite snapshot. A session-bound save promotes the staged row without rerunning analytics. Personal editions use archive v2 in their own table, and legacy APIs retain archive v1. Migration 020 leaves portable history v4 and prior archive payloads intact. The preview API and disposable browser fixture exercise persistence; The normal Studio integrates this API in Phase 5.3. [Archive binding, migration, verification and timings](WRAPPED.md#phase-52--personal-edition-persistence)
+The staged preview uses the Phase 5.1 scope and freezes its exact report, source breakdown, measured coverage and metadata in the same SQLite snapshot. A session-bound save promotes the staged row without rerunning analytics. Personal editions use archive v2 in their own table, and legacy APIs retain archive v1. Migration 020 leaves portable history v4 and prior archive payloads intact. The preview API and disposable browser fixture exercise persistence. The normal Studio integrates this API in Phase 5.3. [Archive binding, migration, verification and timings](WRAPPED.md#phase-52--personal-edition-persistence)
 
 ## Phase 5.3 · Wrapped Studio and presentation
 
-Studio fixes its own explicit year, scope, duration and ranking when it generates a preview. The owner-bound staged report is used throughout review, presentation, exports and saving. Global source and duration preferences can change without changing the preview or any opened edition. Legacy live reports remain instance-wide. Saved v1 and v2 editions retain their original provenance and use distinct routes over stable IDs. Annual charts, historical song distributions, award thresholds, Profile and Album Score keep their established metrics. The selected duration method applies to annual totals and top rankings with coverage labels. Phase 5.4 independent acceptance and native ARM64 validation remain open. [Studio lifecycle, chapter definitions and measurements](WRAPPED.md#phase-53--studio-and-presentation-integration)
+Studio fixes its own explicit year, scope, duration and ranking when it generates a preview. The owner-bound staged report is used throughout review, presentation, exports and saving. Global source and duration preferences can change without changing the preview or any opened edition. Legacy live reports remain instance-wide. Saved v1 and v2 editions retain their original provenance and use distinct routes over stable IDs. Annual charts, historical song distributions, award thresholds, Profile and Album Score keep their established metrics. The selected duration method applies to annual totals and top rankings with coverage labels. Phase 5.4 completed desktop acceptance. Native ARM64 validation remains open. [Studio lifecycle, chapter definitions and measurements](WRAPPED.md#phase-53--studio-and-presentation-integration)
+
+## Phase 5.4 · Final desktop acceptance
+
+Personal Wrapped reconciled with the accepted Phase 4 overview, hourly, rankings, certification timeline, Profile and Album Score definitions. The production Chromium run independently checked the source-filtered annual dataset and saved report. The reviewed preview, archive and presentation show the same scope and cutoff after global preferences change. Historical charts and the existing chart-based stories retain catalog estimates. No dashboard milestone formula changed. [Browser, archive and export evidence](WRAPPED.md#phase-54--independent-desktop-acceptance)
+
+The mixed benchmark reused the 260,000-event, 9,000-track Phase 4 workload on Linux AMD64 with a Ryzen 7 5800X and a disposable SQLite database in the test environment. It ran live personal Wrapped plus one staged/save/load/delete flow alongside dashboard, entity, ranking, Rewind, Evolution, Charts, Hall of Fame and Musical Profile requests. The two simultaneous saves returned 201 and 200 for the same manifest. The saved report matched the reviewed bytes and the final list contained one edition before explicit deletion.
+
+| Mixed operation | Result |
+|---|---:|
+| Live Wrapped | 2.88 s |
+| Personal staging | 3.28 s |
+| Preview GET | 14.6 ms |
+| Concurrent promotion responses | 4.49 ms and 4.60 ms |
+| Manifest list and full edition GET | 0.37 ms and 11.82 ms |
+| Entire dashboard page flow | 1.07–2.10 s |
+| Historical page flow | 1.06–1.76 s |
+| Charts page flow | 0.96–1.84 s |
+| Musical Profile page flow | 0.98–1.57 s |
+| Scrobble acknowledgement p50 / p95 / max | 133 / 217 / 304 ms |
+| Peak process RSS | 226.4 MiB |
+
+All 40 acknowledgements corresponded to exactly 40 stored events with distinct submission timestamps. There were zero HTTP 503 responses and no logged SQLite busy or locked failures. SQLite returned integrity `ok` and zero foreign-key violations. A separate deterministic HTTP test held both generation slots and verified that the personal live and preview paths return 429 and `Retry-After: 5` under pressure. The mixed test did not instrument lock-wait time, simulate real Navidrome retry behavior, or run the restore maintenance window under this load.
+
+```sh
+KOITO_TEST_ANALYTICS_METADATA=1 go test ./engine -run '^$' -bench '^BenchmarkWrappedFinalMixedHTTP$' -benchtime=1x -v
+```
+
+### Phase 6 release-validation plan
+
+1. **Candidate CI.** Review the exact candidate commit, run the required CI checks including the fork’s non-publishing native ARM64 Docker smoke, and retain source and workflow evidence. An authorized RC can be published after candidate CI passes. Identify the OCI digest and native ARM64 platform, and test that exact image before final release.
+2. **Isolated Raspberry Pi TEST.** Use a separate config directory, volume, port and disposable database or an explicitly approved data copy. Confirm source commit and digest on the Pi. Check free space and peak DB, WAL and staging growth on the actual storage medium. Measure ingestion, analytics and Wrapped together. Run representative Spotify preview, import and atomic portable recovery with storage and contention monitoring. Use a maintenance window for Apply and verify recorded responses and stored events.
+3. **Navidrome interoperability.** Verify actual ListenBrainz retry behavior during writer contention and confirm that failures can be reconciled without duplicate events. Independently test authentic soundtrack search, stream playback, track changes and unavailable recordings against an authorized TEST Navidrome library. Synthetic playback supplies no evidence about those deployments.
+4. **Upgrade and rollback.** Rehearse migration from the supported source versions on isolated storage. Verify event counts and identities, source classification, credentials, archive v1/v2, and SQLite integrity and foreign keys. Check that a full SQLite backup preserves archives. Rehearse backup-based rollback to a separate path and keep the migrated database for reconciliation. Portable v4 transfers listening history within its documented scope.
+5. **Spotify opt-in.** Keep experimental execution disabled by default. After TEST safety, storage and rollback checks pass, request separate authorization for the real Spotify archive. Run a dry preview using the proven owner/account and eligibility policy, reconcile decisions, record a backup and estimated space, and only then run an explicitly approved execution. Reconcile committed events and repeat-import behavior.
+6. **STAGING and production approval.** Validate auth, source-specific results, scrobbling, Wrapped and operating recovery in STAGING with the same candidate digest. Record disk and concurrency results. Obtain approval before tagging the final release, publishing or deploying to production. If the image changes after validation, test the replacement candidate digest.
+
+The separate Wrapped Soundtrack Cue Points branch remains an optional feature outside this candidate. Its local commits `521513b` and `c847161` would need a future integration and compatibility checkpoint if selected. Existing soundtrack behavior stays in the release plan. [Candidate operator procedure](docs/src/content/docs/guides/release-candidate-testing.md) · [Versioning](VERSIONING.md)
