@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { wrappedDurationCoverage, wrappedDurationLabel, wrappedSourceLabel, wrappedWholeMinutes } from "./wrappedMetric.ts";
+import { wrappedDurationCoverage, wrappedDurationLabel, wrappedRankingMethod, wrappedSourceLabel, wrappedWholeMinutes } from "./wrappedMetric.ts";
 
 test("Wrapped distinguishes missing evidence from an observed zero and keeps exact minute rounding", () => {
   assert.equal(wrappedWholeMinutes(null), "Unavailable");
@@ -19,4 +19,11 @@ test("Wrapped labels sources and distinguishes partial measurements from hybrid 
   assert.match(wrappedDurationCoverage({ ...coverage, mode: "measured" }), /Playback measured for 1 of 4 plays/);
   assert.match(wrappedDurationCoverage({ ...coverage, mode: "measured", measured_events: 0 }), /No measured playback/);
   assert.match(wrappedDurationCoverage({ ...coverage, mode: "hybrid" }), /1 measured · 2 estimated · 1 unavailable/);
+});
+
+test("annual rankings identify their selected time method while historical charts keep estimates", () => {
+  assert.equal(wrappedRankingMethod("time", "measured"), "measured listening time");
+  assert.equal(wrappedRankingMethod("time", "hybrid"), "hybrid listening time");
+  assert.equal(wrappedRankingMethod("time"), "estimated listening time");
+  assert.equal(wrappedRankingMethod("plays", "hybrid"), "plays");
 });

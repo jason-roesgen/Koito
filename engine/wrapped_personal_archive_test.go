@@ -49,6 +49,29 @@ func TestWrappedPersonalEditionHTTP(t *testing.T) {
 	request("POST", path+"/preview", first, `{"year":2024,"owner":2}`, 400)
 	request("POST", path+"/preview", first, `{"year":2024,"sources":["made-up"]}`, 400)
 	request("POST", path+"/preview", first, `{"year":2024,"duration_mode":"not-a-mode"}`, 400)
+	minimal, err := http.NewRequestWithContext(t.Context(), "POST", host()+path+"/preview?tz=UTC", strings.NewReader(requestPreview))
+	require.NoError(t, err)
+	minimal.AddCookie(&http.Cookie{Name: "koito_session", Value: first})
+	minimal.Header.Set("Content-Type", "application/json")
+	minimal.Header.Set("Prefer", "return=minimal")
+	response, err := http.DefaultClient.Do(minimal)
+	require.NoError(t, err)
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, response.Body.Close())
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, response.StatusCode)
+	require.Empty(t, body)
+	require.Equal(t, "return=minimal", response.Header.Get("Preference-Applied"))
+	location := response.Header.Get("Location")
+	require.True(t, strings.HasPrefix(location, path+"/preview/"))
+	request("GET", location, second, "", 404)
+	var reopened db.WrappedEditionPreview
+	require.NoError(t, json.Unmarshal(request("GET", location, first, "", 200), &reopened))
+	require.Equal(t, location, path+"/preview/"+reopened.Reference)
+	require.Equal(t, "0", *reopened.Report.Duration.SelectedMS)
+	request("GET", path+"/preview/not-a-reference", first, "", 404)
+	request("DELETE", location, first, "", 204)
+
 	var preview db.WrappedEditionPreview
 	generated := request("POST", path+"/preview?tz=UTC", first, requestPreview, 201)
 	require.NoError(t, json.Unmarshal(generated, &preview))
@@ -87,6 +110,18 @@ func TestWrappedPersonalEditionHTTP(t *testing.T) {
 	require.NoError(t, json.Unmarshal(detail.Snapshot, &snapshot))
 	require.Equal(t, preview.Report, snapshot.Report)
 	require.Equal(t, 2, detail.Edition.ArchiveVersion)
+	projection := path + "/" + preview.Reference + "?view=report"
+	request("GET", projection, second, "", 404)
+	var presentation struct {
+		Edition db.WrappedEdition `json:"edition"`
+		Report  *db.WrappedYear   `json:"report"`
+	}
+	projected := request("GET", projection, first, "", 200)
+	require.NoError(t, json.Unmarshal(projected, &presentation))
+	require.Equal(t, detail.Edition, presentation.Edition)
+	require.Equal(t, preview.Report, presentation.Report)
+	require.NotContains(t, string(projected), `"snapshot"`)
+
 	require.JSONEq(t, "[]", string(request("GET", path, second, "", 200)))
 	request("GET", path+"/"+preview.Reference, second, "", 404)
 	request("DELETE", path+"/"+preview.Reference, second, "", 404)

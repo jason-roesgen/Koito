@@ -60,7 +60,7 @@ export function syntheticWrappedArchive(
     }
   }
 
-  return async (path: string, params: URLSearchParams, request: IncomingMessage, send: (value: unknown, status?: number) => void) => {
+  return async (path: string, params: URLSearchParams, request: IncomingMessage, send: (value: unknown, status?: number, headers?: Record<string, string>) => void) => {
     seed();
     for (const [id, staged] of previews) if (Date.now() >= staged.expires) previews.delete(id);
     const [, collection, operation, reference] = path.split("/");
@@ -75,6 +75,9 @@ export function syntheticWrappedArchive(
       send({ reference: staged.detail.edition.id, expires_at: new Date(staged.expires).toISOString(), report: staged.detail.snapshot.report }, status);
     if (request.method === "GET") {
       if (preview) return review ? sendPreview(review) : missing();
+      if (personal && saved && params.get("view") === "report") {
+        return send({ edition: saved.edition, report: saved.snapshot.report });
+      }
       return send(saved ?? [...editions.values()].reverse().map(entry => entry.edition)
         .filter(edition => edition.archive_version === (personal ? 2 : 1)));
     }
@@ -108,6 +111,10 @@ export function syntheticWrappedArchive(
         const detail = build(report, "");
         const staged = { detail, expires: Date.now() + 600_000 };
         previews.set(detail.edition.id, staged);
+        if (request.headers.prefer === "return=minimal") return send(undefined, 201, {
+          Location: `/apis/web/v1/wrapped/personal-editions/preview/${detail.edition.id}`,
+          "Preference-Applied": "return=minimal",
+        });
         return sendPreview(staged, 201);
       }
       const name = typeof body.name === "string" ? body.name.trim() : "";

@@ -847,7 +847,13 @@ export function demoDataPlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const url = new URL(req.url ?? "/", "http://localhost");
-        const send = (body: unknown, status = 200) => { res.statusCode = status; res.setHeader("Content-Type", "application/json"); res.setHeader("Cache-Control", "no-store"); res.end(JSON.stringify(body)); };
+        const send = (body: unknown, status = 200, headers?: Record<string, string>) => {
+          res.statusCode = status;
+          res.setHeader("Content-Type", "application/json");
+          res.setHeader("Cache-Control", "no-store");
+          for (const [name, value] of Object.entries(headers ?? {})) res.setHeader(name, value);
+          res.end(JSON.stringify(body));
+        };
         if (url.pathname === "/apis/spotify-history/accounts") {
           return req.method === "GET" ? send(spotifyDemoAccounts) : send({ error: "Synthetic demo is read-only." }, 403);
         }

@@ -42,11 +42,15 @@ export class WrappedArchiveRequestError extends Error {
   }
 }
 
+async function throwArchiveFailure(response: Response): Promise<never> {
+  const body = await response.json().catch(() => null);
+  throw new WrappedArchiveRequestError(body?.error || "Wrapped archive request failed.", response.status);
+}
+
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const result = await fetch(url, { ...options, cache: "no-store" });
   if (!result.ok) {
-    const body = await result.json().catch(() => null);
-    throw new WrappedArchiveRequestError(body?.error || "Wrapped archive request failed.", result.status);
+    await throwArchiveFailure(result);
   }
   return result.status === 204 ? undefined as T : await result.json() as T;
 }
@@ -61,6 +65,23 @@ function post<T>(url: string, payload: object, signal?: AbortSignal) {
 
 export function previewPersonalWrapped(options: PersonalWrappedOptions, timezone: string, signal?: AbortSignal) {
   return post<PersonalWrappedPreview>(`${personalEditionPath}/preview?${new URLSearchParams({ tz: timezone })}`, options, signal);
+}
+
+// Studio loads the report once through the owner-bound preview URL.
+export async function stagePersonalWrapped(options: PersonalWrappedOptions, timezone: string, signal?: AbortSignal) {
+  const response = await fetch(`${personalEditionPath}/preview?${new URLSearchParams({ tz: timezone })}`, {
+    method: "POST", signal, cache: "no-store",
+    headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+    body: JSON.stringify(options),
+  });
+  if (!response.ok) await throwArchiveFailure(response);
+  const location = response.headers.get("Location");
+  const reference = location?.split("/").at(-1);
+  if (!reference || location !== personalPreviewURL(reference) ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(reference)) {
+    throw new WrappedArchiveRequestError("The server did not return a preview reference.", 502);
+  }
+  return reference;
 }
 
 export function savePersonalWrapped(reference: string, name: string, signal?: AbortSignal) {

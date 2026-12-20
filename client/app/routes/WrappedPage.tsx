@@ -432,7 +432,7 @@ function chapterSoundtrack(data: WrappedYear, theme: string, selection: ExportSe
 }
 
 export default function WrappedPage() {
-  const { report, saved, preview } = useLoaderData<typeof clientLoader>();
+  const { report, edition, preview } = useLoaderData<typeof clientLoader>();
   const navigation = useNavigation();
   const [params] = useSearchParams();
   const { period } = report;
@@ -443,27 +443,27 @@ export default function WrappedPage() {
         <div>
           <h1 className="wrapped-brand">Koito Wrapped</h1>
           <p className="wrapped-caption">
-            {saved ? `Saved edition · ${saved.edition.name}` : preview ? "Reviewed personal preview" : period.calendar_year_complete ? "Live recap" : "Live preview"}
+            {edition ? `Saved edition · ${edition.name}` : preview ? "Reviewed personal preview" : period.calendar_year_complete ? "Live recap" : "Live preview"}
             {" · "}{period.calendar_year_complete ? "Full calendar year" : "Year in progress"} · {period.timezone} · {report.dataset === "synthetic" ? "Synthetic history" : "Recorded history"}
           </p>
         </div>
         {report.generation ? <p className="wrapped-caption">Cutoff {new Intl.DateTimeFormat(undefined, {
           dateStyle: "medium", timeStyle: "medium", timeZone: period.timezone,
         }).format(new Date(report.generation.cutoff_exclusive))} (exclusive)</p> :
-        saved ? <Link className="wrapped-action" to={`/wrapped${wrappedViewQuery(report)}`}>Open live recap</Link> :
+        edition ? <Link className="wrapped-action" to={`/wrapped${wrappedViewQuery(report)}`}>Open live recap</Link> :
         <Form method="get" className="wrapped-controls" key={`${period.year}:${report.rank_by}`}>
           <label>Year <input name="year" type="number" min={1} max={period.current_year} required defaultValue={period.year} /></label>
           <label>Rank by <select name="rank_by" defaultValue={report.rank_by}><option value="plays">Plays</option><option value="time">Listening time</option></select></label>
           <button type="submit" className="wrapped-action" disabled={navigation.state !== "idle"}>Go</button>
         </Form>}
-        <Link className="wrapped-action" to={`/wrapped/studio${wrappedViewQuery(report, saved?.edition, undefined, preview)}`}>Wrapped Studio</Link>
+        <Link className="wrapped-action" to={`/wrapped/studio${wrappedViewQuery(report, edition, undefined, preview)}`}>Wrapped Studio</Link>
       </header>
-      <Presentation key={`${saved?.edition.id ?? preview?.reference ?? period.year}:${report.rank_by}:${chapter ?? ""}`} data={report} initialChapter={chapter} />
+      <Presentation key={`${edition?.id ?? preview?.reference ?? period.year}:${report.rank_by}:${chapter ?? ""}`} data={report} initialChapter={chapter} />
       <div className="wrapped-footer">
         <p className="wrapped-caption">{report.generation
           ? "Historical charts and song timelines use catalog estimates for time. Certifications, Musical Profile and Album Score keep their own rules."
           : "Totals reflect the listens recorded in Koito. Historical coverage can be incomplete."}</p>
-        <button type="button" className="wrapped-action" onClick={() => downloadWrappedJSON(report, wrappedJSONName(report, saved?.edition))}><ArrowDownToLine size={17} /> Download annual JSON</button>
+        <button type="button" className="wrapped-action" onClick={() => downloadWrappedJSON(report, wrappedJSONName(report, edition))}><ArrowDownToLine size={17} /> Download annual JSON</button>
       </div>
     </main>
   );

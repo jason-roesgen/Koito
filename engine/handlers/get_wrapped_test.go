@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/gabehf/koito/internal/cfg"
 	"github.com/gabehf/koito/internal/db"
 	"github.com/gabehf/koito/internal/models"
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
 )
 
@@ -109,7 +111,20 @@ func (s *blockingWrappedStore) GetScopedWrappedYear(ctx context.Context, opts db
 	return s.GetWrappedYear(ctx, opts.Period, opts.RankBy)
 }
 
-func TestWrappedLegacyAndPersonalShareLiveLimit(t *testing.T) {
+type blockingWrappedArchive struct {
+	db.WrappedPersonalArchiveStore
+	generation *blockingWrappedStore
+}
+
+func (s blockingWrappedArchive) StageWrappedEdition(ctx context.Context, opts db.WrappedGeneration, _ string) (*db.WrappedEditionPreview, error) {
+	report, err := s.generation.GetScopedWrappedYear(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &db.WrappedEditionPreview{Reference: "2faef7bd-a78b-45fa-bf08-d561f1c158cb", Report: report}, nil
+}
+
+func TestWrappedLegacyPersonalAndPreviewShareLiveLimit(t *testing.T) {
 	require.NoError(t, cfg.Load(func(key string) string {
 		if key == cfg.FORCE_TZ {
 			return "Europe/Berlin"
@@ -117,17 +132,30 @@ func TestWrappedLegacyAndPersonalShareLiveLimit(t *testing.T) {
 		return ""
 	}, "test"))
 	store := &blockingWrappedStore{started: make(chan struct{}, 3), release: make(chan error, 3)}
-	legacy, personal, _ := WrappedHandlers(store, store)
+	legacy, personal, active := WrappedHandlers(store, store)
+	archive := chi.NewRouter()
+	WrappedPersonalEditionRoutes(archive, blockingWrappedArchive{generation: store}, "test", active)
 	auth := context.WithValue(context.Background(), middleware.UserContextKey, &models.User{ID: 1})
-	first, second := serveWrapped(legacy, context.Background()), serveWrapped(personal, auth)
+	stage := func() *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/wrapped/personal-editions/preview?tz=UTC", strings.NewReader(`{"year":2024}`))
+		archive.ServeHTTP(response, req.WithContext(auth))
+		return response
+	}
+	first := serveWrapped(legacy, context.Background())
+	second := make(chan int, 1)
+	go func() { second <- stage().Code }()
 	<-store.started
 	<-store.started
 	busy := httptest.NewRecorder()
 	personal.ServeHTTP(busy, httptest.NewRequest(http.MethodGet, "/?year=2024", nil).WithContext(auth))
-	require.Equal(t, http.StatusTooManyRequests, busy.Code)
-	require.Equal(t, "private, no-store", busy.Header().Get("Cache-Control"))
+	for _, response := range []*httptest.ResponseRecorder{busy, stage()} {
+		require.Equal(t, http.StatusTooManyRequests, response.Code)
+		require.Equal(t, "private, no-store", response.Header().Get("Cache-Control"))
+		require.Equal(t, "5", response.Header().Get("Retry-After"))
+	}
 	store.release <- nil
 	store.release <- nil
 	require.Equal(t, http.StatusOK, <-first)
-	require.Equal(t, http.StatusOK, <-second)
+	require.Equal(t, http.StatusCreated, <-second)
 }

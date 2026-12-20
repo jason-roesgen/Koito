@@ -1,5 +1,5 @@
 import { formatListeningDuration } from "~/utils/formatListeningDuration";
-import { wrappedDurationCoverage, wrappedDurationLabel } from "~/utils/wrappedMetric";
+import { wrappedDurationCoverage, wrappedDurationLabel, wrappedRankingMethod } from "~/utils/wrappedMetric";
 import { useState } from "react";
 import { Link } from "react-router";
 import { Music } from "lucide-react";
@@ -26,7 +26,7 @@ export function SongReveal({ track, rank, story, report }: {
         {track.image ? <img alt="" src={track.image} /> : <Music aria-hidden="true" />}
       </div>
       <div className="wrapped-song-copy">
-        <p className="wrapped-song-placement">#{rank} by {report.rank_by === "time" ? (track.duration ? wrappedDurationLabel(track.duration).toLowerCase() : "estimated listening time") : "plays"}</p>
+        <p className="wrapped-song-placement">#{rank} by {wrappedRankingMethod(report.rank_by, report.generation?.duration_mode)}</p>
         <h2 className="wrapped-song-title" id="wrapped-chapter-title"><Link to={`/track/${track.id}`}>{track.name}</Link></h2>
         <p className="wrapped-song-story">{story.headline}</p>
         <p className="wrapped-song-evidence">{story.evidence}</p>

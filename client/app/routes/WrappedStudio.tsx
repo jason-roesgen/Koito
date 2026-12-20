@@ -4,7 +4,7 @@ import { data, Form, Link, redirect, useActionData, useFetcher, useLoaderData, u
 import type { WrappedYear } from "api/wrapped";
 import { analyticsChoice, analyticsChoices, durationLabels, durationModes, readDurationMode } from "api/analytics";
 import { browserTimezone, downloadWrappedJSON, editionPath, isPersonalEdition, loadWrappedView, wrappedEditionQuery, wrappedJSONName, wrappedViewQuery, type WrappedEdition, type WrappedView } from "api/wrappedArchive";
-import { deletePersonalWrapped, discardPersonalWrappedPreview, listPersonalWrapped, previewPersonalWrapped, savePersonalWrapped,
+import { deletePersonalWrapped, discardPersonalWrappedPreview, listPersonalWrapped, stagePersonalWrapped, savePersonalWrapped,
   WrappedArchiveRequestError } from "api/wrappedPersonalArchive";
 import { formatListeningDuration } from "~/utils/formatListeningDuration";
 import { wrappedDurationCoverage, wrappedDurationLabel, wrappedSourceLabel } from "~/utils/wrappedMetric";
@@ -18,7 +18,7 @@ async function studioView(request: Request) {
   const params = new URL(request.url).searchParams;
   if (!["year", "rank_by", "edition", "preview", "archive"].some(key => params.has(key))) return {};
   try {
-    return { view: await loadWrappedView(request) };
+    return { view: await loadWrappedView(request, true) };
   } catch (error) {
     if (request.signal.aborted) throw error;
     const message = error instanceof Response ? await error.text() : "Couldn’t open this Wrapped recap.";
@@ -63,10 +63,10 @@ export async function clientAction({ request }: ActionFunctionArgs) {
         }
         if (choice.id === "legacy") return redirect(`?${new URLSearchParams({ year: String(year), rank_by: rank })}`);
         if (!mode) return fail("Choose a listening-time method.", 400);
-        const preview = await previewPersonalWrapped({ year, rank_by: rank, sources: [...choice.sources], duration_mode: mode }, browserTimezone(), request.signal);
+        const reference = await stagePersonalWrapped({ year, rank_by: rank, sources: [...choice.sources], duration_mode: mode }, browserTimezone(), request.signal);
         // Keep the previous preview until its replacement has been generated successfully.
         if (id) await discardPersonalWrappedPreview(id, request.signal).catch(() => {});
-        return redirect(`?${new URLSearchParams({ preview: preview.reference })}`);
+        return redirect(`?${new URLSearchParams({ preview: reference })}`);
       }
       if (intent === "save-personal") {
         const edition = await savePersonalWrapped(id, String(form.get("name") ?? ""), request.signal);

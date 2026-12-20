@@ -24,12 +24,12 @@ export type WrappedEditionDetail = {
 export const editionPath = "/apis/web/v1/wrapped/editions";
 export const browserTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
-export type WrappedView = { report: WrappedYear; saved?: WrappedEditionDetail; preview?: PersonalWrappedPreview };
+export type WrappedView = { report: WrappedYear; edition?: WrappedEdition; saved?: WrappedEditionDetail; preview?: PersonalWrappedPreview };
 
 export const isPersonalEdition = (edition: WrappedEdition): edition is PersonalWrappedEdition =>
   edition.archive_version === 2;
 
-export async function loadWrappedView(request: Request): Promise<WrappedView> {
+export async function loadWrappedView(request: Request, includeArchive = false): Promise<WrappedView> {
   const params = new URL(request.url).searchParams;
   const edition = params.get("edition");
   const previewID = params.get("preview");
@@ -51,15 +51,18 @@ export async function loadWrappedView(request: Request): Promise<WrappedView> {
   }
   if (edition) {
     const personal = archiveVersion === "2";
-    const path = personal ? personalEditionURL(edition) : `${editionPath}/${encodeURIComponent(edition)}`;
+    const reportOnly = personal && !includeArchive;
+    const path = personal ? personalEditionURL(edition) + (reportOnly ? "?view=report" : "")
+      : `${editionPath}/${encodeURIComponent(edition)}`;
     const response = await fetch(path, options);
     if (!response.ok) throw new Response("Couldn’t open this saved edition.", { status: response.status });
-    const saved: WrappedEditionDetail = await response.json();
-    if (saved.edition.archive_version !== (personal ? 2 : 1) || saved.snapshot.report.schema_version !== 1 ||
-        (personal && saved.snapshot.report.generation?.scope !== "personal")) {
+    const value: WrappedEditionDetail | { edition: WrappedEdition; report: WrappedYear } = await response.json();
+    const report = "snapshot" in value ? value.snapshot.report : value.report;
+    if (value.edition.archive_version !== (personal ? 2 : 1) || report?.schema_version !== 1 ||
+        (personal && report.generation?.scope !== "personal")) {
       throw new Response("This edition requires a newer Wrapped reader.", { status: 422 });
     }
-    return { report: saved.snapshot.report, saved };
+    return { report, edition: value.edition, saved: includeArchive && "snapshot" in value ? value : undefined };
   }
   const query = new URLSearchParams({ tz: browserTimezone() });
   for (const key of ["year", "rank_by"]) {

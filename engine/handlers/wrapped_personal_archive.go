@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -72,6 +73,13 @@ func WrappedPersonalEditionRoutes(router chi.Router, store db.WrappedPersonalArc
 			case err != nil:
 				writeWrappedArchiveError(w, r, err)
 			default:
+				w.Header().Set("Location", wrappedPersonalPath+"/preview/"+preview.Reference)
+				w.Header().Add("Vary", "Prefer")
+				if r.Header.Get("Prefer") == "return=minimal" {
+					w.Header().Set("Preference-Applied", "return=minimal")
+					w.WriteHeader(http.StatusCreated)
+					return
+				}
 				utils.WriteJSON(w, http.StatusCreated, preview)
 			}
 		})
@@ -139,10 +147,29 @@ func WrappedPersonalEditionRoutes(router chi.Router, store db.WrappedPersonalArc
 			r.Get("/", func(w http.ResponseWriter, r *http.Request) {
 				withWrappedEdition(w, r, func(owner int32, id string) error {
 					edition, err := store.GetWrappedPersonalEdition(r.Context(), owner, id)
-					if err == nil {
-						utils.WriteJSON(w, http.StatusOK, edition)
+					if err != nil {
+						return err
 					}
-					return err
+					if r.URL.Query().Get("view") == "report" {
+						// The presentation needs the frozen report, without the frozen catalog
+						// evidence included in an archive download.
+						var snapshot struct {
+							Report json.RawMessage `json:"report"`
+						}
+						if err := json.Unmarshal(edition.Snapshot, &snapshot); err != nil {
+							return err
+						}
+						if len(snapshot.Report) == 0 {
+							return errors.New("missing Wrapped archive report")
+						}
+						utils.WriteJSON(w, http.StatusOK, struct {
+							Edition db.WrappedEdition `json:"edition"`
+							Report  json.RawMessage   `json:"report"`
+						}{Edition: edition.Edition, Report: snapshot.Report})
+						return nil
+					}
+					utils.WriteJSON(w, http.StatusOK, edition)
+					return nil
 				})
 			})
 			r.Delete("/", func(w http.ResponseWriter, r *http.Request) {

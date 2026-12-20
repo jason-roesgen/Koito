@@ -1,5 +1,5 @@
 import { formatListeningDuration } from "./formatListeningDuration";
-import { wrappedDurationCoverage, wrappedDurationLabel, wrappedWholeMinutes } from "./wrappedMetric";
+import { wrappedDurationCoverage, wrappedDurationLabel, wrappedRankingMethod, wrappedWholeMinutes } from "./wrappedMetric";
 import { measure, profileNumber, profileShare, type ProfileSection } from "api/musicalProfile";
 import { profileChapterSelection, profileWorldKeys, type ProfileChapter } from "../components/wrapped/MusicalWorld";
 import { identityMonth, identityPercent, identityValue, type IdentityPattern } from "../components/wrapped/Identity";
@@ -67,7 +67,7 @@ function artistScene(report: WrappedYear, card: WrappedArtistCard, back: boolean
   ];
   return {
     theme: `collectible-${finish}`, name: `artist-${card.rank}-${back ? "reverse" : "front"}`,
-    title: artist.name, lead: back ? `Recorded through ${date(cutoff)}` : `Personal rank #${card.rank} by ${report.rank_by === "time" ? "estimated listening time" : "plays"}`,
+    title: artist.name, lead: back ? `Recorded through ${date(cutoff)}` : `Personal rank #${card.rank} by ${wrappedRankingMethod(report.rank_by, report.generation?.duration_mode)}`,
     artwork: back ? undefined : artist.image, lines,
   };
 }
@@ -201,7 +201,8 @@ export function wrappedScene(report: WrappedYear, chapter: ExportChapter, storie
     case "track":
     case "artist":
     case "album":
-      return { ...scene, lines: ranking(chapter.theme === "track" ? tracks : chapter.theme === "artist" ? artists : albums) };
+      return { ...scene, lead: `Ranked by ${wrappedRankingMethod(report.rank_by, report.generation?.duration_mode)}`,
+        lines: ranking(chapter.theme === "track" ? tracks : chapter.theme === "artist" ? artists : albums) };
     case "artist-collection": {
       const card = memories.artist_cards.find(row => row.artist_id === selection.artistID) ?? memories.artist_cards.at(-1);
       return card ? artistScene(report, card, Boolean(selection.back)) : scene;
@@ -221,7 +222,7 @@ export function wrappedScene(report: WrappedYear, chapter: ExportChapter, storie
       const frame = charts.periods.find(item => item.start === selection.chartStart) ?? [...charts.periods].reverse().find(item => item.tracks.length || item.artists.length);
       const kind = selection.chartKind ?? "tracks";
       const catalog = kind === "tracks" ? trackCatalog : report.historical_charts.artist_catalog;
-      return { ...scene, lead: frame ? `${frequency === "monthly" ? "Month" : "Week"} of ${frame.start} · ${kind === "tracks" ? "Songs" : "Artists"}${frame.partial ? " · in progress" : ""}` : "No chart", lines: frame?.[kind].map((row, i) => ({
+      return { ...scene, lead: frame ? `${frequency === "monthly" ? "Month" : "Week"} of ${frame.start} · ${kind === "tracks" ? "Songs" : "Artists"}${frame.partial ? " · in progress" : ""} · ${wrappedRankingMethod(report.rank_by)}` : "No chart", lines: frame?.[kind].map((row, i) => ({
         label: `#${i + 1} ${catalog[row.id]?.name ?? "Unknown"}`, value: report.rank_by === "time" ? duration(row.estimated_seconds) : plays(row.plays), image: catalog[row.id]?.image,
       })) ?? [] };
     }
@@ -315,7 +316,8 @@ export function wrappedScene(report: WrappedYear, chapter: ExportChapter, storie
       ] };
     case "summary-awards":
       return { ...scene, title: `Your ${period.year} awards`, lead: `${plays(totals.plays)} · ${report.duration ? `${counts[1].value} (${counts[1].label.toLowerCase()})` : `${duration(totals.estimated_seconds)} estimated`}`,
-        artwork: tracks[0]?.image, lines: [...awardLines("plays"), ...awardLines("time")], monthly: [monthlyAwards("plays"), monthlyAwards("time")] };
+        artwork: tracks[0]?.image, note: report.duration && wrappedDurationCoverage(report.duration),
+        lines: [...awardLines("plays"), ...awardLines("time")], monthly: [monthlyAwards("plays"), monthlyAwards("time")] };
     default:
       return scene;
   }

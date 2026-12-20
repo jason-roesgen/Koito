@@ -1,4 +1,4 @@
-import { wrappedDurationLabel, wrappedWholeMinutes } from "~/utils/wrappedMetric";
+import { wrappedDurationLabel, wrappedRankingMethod, wrappedWholeMinutes } from "~/utils/wrappedMetric";
 import { useState, type CSSProperties } from "react";
 import { AudioLines, ChevronLeft, ChevronRight, Disc3, RotateCcw, Shield, Sparkles } from "lucide-react";
 import { Link, useLoaderData, type LoaderFunctionArgs } from "react-router";
@@ -56,7 +56,7 @@ function scenesFor(report: WrappedYear): Record<Chapter, Scene> {
     intro: { label: "Koito Wrapped", title: "A year in rotation", number: String(report.period.year),
       art: song?.image, note: totals.plays ? "The music you came back to." : "This year has no recorded plays." },
     song: { label: "Top song", title: song?.name ?? "No song ranked", number: song ? "#1" : undefined,
-      note: song ? `${number(song.plays)} plays · ${report.rank_by === "time" ? "Ranked by listening time" : "Ranked by plays"}` : undefined,
+      note: song ? `${number(song.plays)} plays · Ranked by ${wrappedRankingMethod(report.rank_by, report.generation?.duration_mode)}` : undefined,
       art: song?.image, ranking: songs.slice(1, 4) },
     totals: { label: "Listening totals", title: "Time in rotation", number: number(totals.plays), note: "Recorded plays",
       figures: [{ label: "Active days", value: number(totals.active_days) },
@@ -96,7 +96,7 @@ function Rhythm({ report, chapter }: { report: WrappedYear; chapter: Chapter }) 
 }
 
 export default function WrappedPlayground() {
-  const { report, saved, preview } = useLoaderData<typeof clientLoader>();
+  const { report, edition, preview } = useLoaderData<typeof clientLoader>();
   const [direction, setDirection] = useState<typeof directions[number]["id"]>("cosmic");
   const [chapterIndex, setChapter] = useState(0);
   const [revision, replay] = useState(0);
@@ -106,10 +106,10 @@ export default function WrappedPlayground() {
   const scene = scenesFor(report)[chapter.id];
   const track = report.top_tracks[0];
   const move = (offset: number) => setChapter(index => (index + offset + chapters.length) % chapters.length);
-  const studio = `/wrapped/studio${wrappedViewQuery(report, saved?.edition, undefined, preview)}`;
+  const studio = `/wrapped/studio${wrappedViewQuery(report, edition, undefined, preview)}`;
   return <main className="playground">
     <header className="playground-header">
-      <div><h1>Wrapped playground</h1><p>{report.period.year} · {saved ? saved.edition.name : preview ? "Reviewed personal preview" : report.dataset === "synthetic" ? "Synthetic recap" : "Live recap"}</p></div>
+      <div><h1>Wrapped playground</h1><p>{report.period.year} · {edition ? edition.name : preview ? "Reviewed personal preview" : report.dataset === "synthetic" ? "Synthetic recap" : "Live recap"}</p></div>
       <Link to={studio}>Back to Studio</Link>
     </header>
     <nav aria-label="Visual directions" className="playground-directions">

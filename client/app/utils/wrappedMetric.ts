@@ -1,4 +1,4 @@
-import type { AnalyticsSource, DurationBreakdown } from "api/analytics";
+import type { AnalyticsSource, DurationBreakdown, DurationMode } from "api/analytics";
 
 const sourceNames: Record<AnalyticsSource, string> = {
   navidrome: "Navidrome", spotify: "Spotify", unknown: "Unclassified",
@@ -26,4 +26,10 @@ export function wrappedDurationCoverage(duration: DurationBreakdown) {
 
 export function wrappedWholeMinutes(ms: string | null) {
   return ms === null ? "Unavailable" : `${(BigInt(ms) / 60_000n).toLocaleString()} min`;
+}
+
+export function wrappedRankingMethod(rank: "plays" | "time", mode?: DurationMode) {
+  if (rank === "plays") return "plays";
+  if (mode === "measured") return "measured listening time";
+  return mode === "hybrid" ? "hybrid listening time" : "estimated listening time";
 }

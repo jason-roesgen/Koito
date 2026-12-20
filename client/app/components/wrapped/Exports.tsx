@@ -33,8 +33,8 @@ export function WrappedExports({ report, chapters, current, stories, selection, 
     setProgress("Rendering…");
     const year = report.period.year;
     const prefix = `koito-wrapped-${year}-${shape}`;
-    const provenance = report.generation ? `${wrappedSourceLabel(report.sources ?? [])} · Through ${new Intl.DateTimeFormat(undefined, {
-      dateStyle: "medium", timeStyle: "short", timeZone: report.period.timezone,
+    const provenance = report.generation ? `${wrappedSourceLabel(report.sources ?? [])} · Cutoff ${new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium", timeStyle: "medium", timeZone: report.period.timezone,
     }).format(new Date(report.generation.cutoff_exclusive))} (exclusive)` : undefined;
     const cache = zip ? createWrappedArtworkCache(job.signal) : undefined;
     try {
