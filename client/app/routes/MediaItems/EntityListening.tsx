@@ -58,10 +58,7 @@ export function useEntityDetail(kind: AnalyticsEntityKind, id: number) {
   return { active, report, ranking, period, setPeriod, analytics };
 }
 
-export function EntityStats({ detail, instanceWide }: {
-  detail: ReturnType<typeof useEntityDetail>;
-  instanceWide?: string;
-}) {
+export function EntityStats({ detail }: { detail: ReturnType<typeof useEntityDetail> }) {
   const { analytics, report, period, setPeriod } = detail;
   if (!analytics.ready) return <p role="status">Loading analytics preferences…</p>;
   const data = report.data;
@@ -92,7 +89,6 @@ export function EntityStats({ detail, instanceWide }: {
           {!data.duration.events && <p>No listens match this source and period.</p>}
         </div>
       )}
-      {instanceWide && <p className="text-sm text-(--color-fg-secondary)">{instanceWide}</p>}
     </section>
   );
 }

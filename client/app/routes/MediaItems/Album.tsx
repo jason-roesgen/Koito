@@ -46,7 +46,7 @@ export default function Album() {
         }
         return r;
       }}
-      listeningStats={personal ? <EntityStats detail={detail} instanceWide="Album Score uses instance-wide listening history." /> : undefined}
+      listeningStats={personal ? <EntityStats detail={detail} /> : undefined}
       subContent={
         <>
           {album.artists.length > 0 && !album.is_various_artists && (

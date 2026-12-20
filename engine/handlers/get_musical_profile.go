@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/gabehf/koito/internal/cfg"
@@ -99,27 +98,31 @@ func profilePeriod(q url.Values, now time.Time) (db.ProfilePeriod, error) {
 	p := db.ProfilePeriod{End: now.Truncate(time.Second).Add(time.Second), Timezone: loc}
 	parse := func(layout, key string) (time.Time, error) {
 		raw := q.Get(key)
-		at, err := time.ParseInLocation(layout, raw, loc)
-		if err != nil || !strings.EqualFold(at.Format(layout), raw) || at.Year() < 1 || at.Year() > now.Year() {
+		at, err := time.Parse(layout, raw)
+		if err != nil || at.Format(layout) != raw || at.Year() < 1 || at.Year() > now.Year() {
 			return time.Time{}, errors.New("invalid profile calendar date")
 		}
 		return at, nil
 	}
-	var end time.Time
+	var start, end time.Time
 	var err error
 	switch q.Get("range") {
 	case "", "all":
 		return p, nil
 	case "year":
-		p.Start, err = parse("2006", "year")
-		end = p.Start.AddDate(1, 0, 0)
+		start, err = parse("2006", "year")
+		end = start.AddDate(1, 0, 0)
 	case "month":
-		p.Start, err = parse("2006-01", "month")
-		end = p.Start.AddDate(0, 1, 0)
+		start, err = parse("2006-01", "month")
+		end = start.AddDate(0, 1, 0)
 	case "custom":
-		p.Start, err = parse(time.DateOnly, "from")
+		start, err = parse(time.DateOnly, "from")
 		if err == nil {
 			end, err = parse(time.DateOnly, "to")
+			if err == nil && (!db.ChartDate(analyticsCivilStart(start, loc)).Equal(start) ||
+				!db.ChartDate(analyticsCivilStart(end, loc)).Equal(end)) {
+				return p, errors.New("invalid profile calendar date")
+			}
 			end = end.AddDate(0, 0, 1)
 		}
 	default:
@@ -128,8 +131,9 @@ func profilePeriod(q url.Values, now time.Time) (db.ProfilePeriod, error) {
 	if err != nil {
 		return p, err
 	}
-	if end.Before(p.End) {
-		p.End = end
+	p.Start = analyticsCivilStart(start, loc)
+	if boundary := analyticsCivilStart(end, loc); boundary.Before(p.End) {
+		p.End = boundary
 	}
 	if !p.Start.Before(p.End) {
 		return p, errors.New("profile date range is empty or reversed")
