@@ -37,7 +37,7 @@ LOCKED = dict(KOITO_WRAPPED_PREMIERE_LOCK="true", KOITO_WRAPPED_PREMIERE_TZ="Eur
 
 
 @contextmanager
-def workspace(root):
+def workspace(root, *, fresh_fork=False):
     for path in (root, root/"baseline", root/"control", root/"rehearsal", root/"scratch"):
         info = p.directory(path).stat()
         require(info.st_uid == os.getuid() and not info.st_mode & 0o077 and
@@ -45,7 +45,7 @@ def workspace(root):
     fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        require(not any((root/"rehearsal").iterdir()))
+        require(fresh_fork or not any((root/"rehearsal").iterdir()))
         with tempfile.TemporaryDirectory(dir=root/"scratch") as private:
             previous = os.environ.get("SQLITE_TMPDIR")
             os.environ["SQLITE_TMPDIR"] = private
@@ -302,7 +302,7 @@ FACTS = ("listened_at", "listened_at_nanos", "client", "ingestion", "measured_ms
          "replay_namespace", "external_key", "portable_recording_evidence", "spotify_timestamp_evidence")
 
 
-def compare_events(src, dst, matches):
+def compare_events(src, dst, matches, record_pair=None):
     # Both immutable stores have already been checked for a single owner.
     timeline, by_id, claims, markers = [], {}, set(), set()
     for row in dst.execute("SELECT * FROM listens"):
@@ -352,7 +352,10 @@ def compare_events(src, dst, matches):
                     earlier, role = (row, kind) if t < when else (dest, other)
                     if role == "offline" or earlier["listened_at_nanos"] is not None:
                         continue
-                if dest["track_id"] not in matches[track]:
+                plausible = dest["track_id"] in matches[track]
+                if record_pair is not None:
+                    record_pair(row, dest, kind, other, edge, plausible)
+                if not plausible:
                     flags.add("time only")
                     continue
                 paired.add(event)

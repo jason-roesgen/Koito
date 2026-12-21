@@ -1,6 +1,7 @@
 """Only generated identities and temporary databases. No desktop or SSH inputs."""
 import contextlib
 import io
+import json
 from pathlib import Path
 import sqlite3
 import sys
@@ -9,6 +10,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import reconcile as c
+import restore_rehearsal as restore_checks
 
 
 def exercise(case, bundle):
@@ -33,6 +35,7 @@ def exercise(case, bundle):
             INSERT INTO artist_aliases VALUES(10,'PRIVATE','test',1);
             INSERT INTO releases(id) VALUES(10);
             INSERT INTO release_aliases VALUES(10,'PRIVATE','test',1);
+            INSERT INTO artist_releases VALUES(10,10,1);
             INSERT INTO tracks(id,release_id) VALUES(10,10);
             INSERT INTO track_aliases VALUES(10,'PRIVATE','test',1);
             INSERT INTO artist_tracks VALUES(10,10,1);
@@ -75,6 +78,52 @@ def exercise(case, bundle):
             c.migration_check(original, changed)
     with case.assertRaises(c.d.Stop):
         c.control(root, root/"scratch", original, dict(sha256="wrong"))
+    def restore(confirmation, env=case.env):
+        return run_terminal(env, [HERE/"run.sh", "restore-rehearsal"], [
+            (b"bundle directory (hidden, absolute or ~/ path, no quotes): ", bytes(bundle)),
+            (b"Type RESTORE DISPOSABLE", confirmation)])
+
+    case.assertIn("Cancelled before restore", restore(b"NO"))
+    case.assertFalse(list((root/"rehearsal").iterdir()))
+    out = restore(b"RESTORE DISPOSABLE")
+    case.assertIn("identical replay added no events", out)
+    case.assertNotRegex(out, r"PRIVATE|spotify:track:|15778368|Traceback|1201")
+    case.assertNotIn(str(case.home), out)
+    case.assertEqual(c.p.inventory(bundle), original_inventory)
+    case.assertEqual(sha, c.i.checksum(original))
+    case.assertEqual(digest, c.i.checksum(control))
+    case.assertFalse(list((root/"scratch").iterdir()))
+    fork, = (root/"rehearsal").iterdir()
+    ledger = json.loads((fork/"overlaps.json").read_bytes())
+    case.assertEqual(ledger["policy"], "unfiltered-review-only")
+    case.assertTrue(any("candidate" in pair["reasons"] for pair in ledger["pairs"]))
+    with c.p.immutable(fork/"koito.db") as db:
+        case.assertEqual(db.execute("SELECT count(*) FROM listens WHERE source='unknown'").fetchone()[0], 1)
+        case.assertEqual(db.execute("SELECT count(DISTINCT track_id) FROM listens WHERE source='spotify'").fetchone()[0], 2)
+        case.assertTrue(db.execute("SELECT 1 FROM listens WHERE track_id=10 AND source='spotify'").fetchone())
+        case.assertFalse(db.execute("SELECT 1 FROM listens WHERE user_id<>17").fetchone())
+    # A legacy catalog duration cannot be replaced with Spotify playback time.
+    # Exercise the genuine pinned conflict on another wholly synthetic control.
+    other = case.home/"duration-case"
+    other.mkdir()
+    workspace = other/c.WORK
+    workspace.mkdir(mode=0o700)
+    for name in ("baseline", "control", "scratch", "rehearsal"):
+        (workspace/name).mkdir(mode=0o700)
+    variant = workspace/"baseline/koito.db"
+    c.p.copy_file(original, variant)
+    with contextlib.closing(sqlite3.connect(variant)) as db:
+        db.execute("UPDATE tracks SET duration=213")
+        db.commit()
+    variant.chmod(0o400)
+    c.r.store(variant.parent/"verified.json", dict(sha256=c.i.checksum(variant), schema=4, image="synthetic"))
+    env = dict(case.env, HOME=str(other))
+    run_terminal(env, [HERE/"run.sh", "reconcile"], [
+        (b"bundle directory (hidden, absolute or ~/ path, no quotes): ", bytes(bundle))])
+    with case.assertRaisesRegex(RuntimeError, "conflicting catalog duration"):
+        restore(b"RESTORE DISPOSABLE", env)
+    case.assertFalse(list((workspace/"rehearsal").iterdir()))
+    case.assertFalse(list((workspace/"scratch").iterdir()))
 
 
 def row(event, second, *, nanos=0, track=1, **values):
@@ -97,6 +146,47 @@ def events(rows):
 
 
 class Comparison(unittest.TestCase):
+    def test_restored_evidence_and_scoped_aggregation(self):
+        spotify = row(2, 102, source="spotify", measured_ms=12345,
+                      spotify_timestamp_evidence='{"offline_unix_ms":1000}')
+        with contextlib.closing(events([row(1, 100), spotify])) as db:
+            db.executescript("""
+                ALTER TABLE listens ADD COLUMN user_id INTEGER DEFAULT 17;
+                ALTER TABLE listens ADD COLUMN provenance TEXT DEFAULT 'unclassified';
+                UPDATE listens SET provenance='import_format' WHERE event_id=2;
+                CREATE TABLE users(id INTEGER);
+                INSERT INTO users VALUES(17);
+                ATTACH ':memory:' AS prior;
+                ATTACH ':memory:' AS incoming;
+                CREATE TABLE prior.users AS SELECT * FROM users;
+                CREATE TABLE prior.listens AS SELECT * FROM main.listens WHERE event_id=1;
+                CREATE TABLE incoming.listens AS SELECT * FROM main.listens WHERE event_id=2;
+                UPDATE incoming.listens SET user_id=1;
+            """)
+            self.assertEqual(restore_checks.check_events(db, 1, 0), {1: 1})
+            for change in ("measured_ms=NULL", "spotify_timestamp_evidence=NULL", "user_id=1",
+                           "listened_at_nanos=NULL", "replay_namespace='other'", "source='unknown'",
+                           "portable_recording_evidence='other'", "portable_origin='other'"):
+                db.execute("UPDATE listens SET " + change + " WHERE event_id=2")
+                with self.assertRaises(c.d.Stop):
+                    restore_checks.check_events(db, 1, 0)
+                db.rollback()
+            db.execute("UPDATE listens SET source='navidrome' WHERE event_id=1")
+            with self.assertRaises(c.d.Stop):
+                restore_checks.check_events(db, 1, 0)
+
+    def test_fragment_signals_count_entities_once(self):
+        with contextlib.closing(sqlite3.connect(":memory:")) as db:
+            db.execute("ATTACH ':memory:' AS prior")
+            for kind in ("artist", "release"):
+                db.executescript(f"""
+                    CREATE TABLE prior.{kind}s(id INTEGER);
+                    INSERT INTO prior.{kind}s VALUES(1);
+                    CREATE TABLE {kind}_aliases({kind}_id INTEGER,alias TEXT);
+                    INSERT INTO {kind}_aliases VALUES(1,'PRIVATE'),(2,'Private'),(2,' private '),(3,'Other');
+                """)
+                self.assertEqual(restore_checks.fragments(db, kind), 1)
+
     def compare(self, incoming, destination):
         with contextlib.closing(events(incoming)) as src, contextlib.closing(events(destination)) as dst, \
                 contextlib.redirect_stdout(io.StringIO()):
