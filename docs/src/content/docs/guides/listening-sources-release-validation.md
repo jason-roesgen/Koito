@@ -200,14 +200,73 @@ DEV stays on the desktop. TEST uses Raspberry Pi 4 #2. STAGING and PROD are sepa
 
 Use a unique Compose project such as `koito-jr-test`, a dedicated empty data mount at `/etc/koito`, and a private test network or loopback publication. Choose a verified free host port. Set independent login and API credentials, enable the login gate, disable unattended startup imports during fixture testing, and leave `KOITO_EXPERIMENTAL_SPOTIFY_IMPORT` unset or false. Start with restart policy `"no"` so failed starts and recovery signals are visible. Use an approved durable restart policy only after recovery and health behavior are verified. Keep the container image and backup paths separate, and inspect the running container's mounts and port before ingesting. Use fresh accounts and synthetic data. Provision a TEST-only connection and verify no production ingestion routes, tokens, mounts or database copies are in use.
 
-For later approved TEST deployment, create the project in a dedicated directory. Supply an absolute writable data path, a free host port and a verified ARM64 digest. Set the initial username and password locally in a mode-0600 `koito-test.env`. Its bootstrap credentials are only needed for the initial setup.
+### Phase 6.3B host inspection and deployment preparation
+
+Read-only inspection on 21 December 2026 confirmed the approved SSH endpoint as `pi-4-node-02`, Raspberry Pi 4 Model B Rev 1.5.
+
+| Area | Observed on Pi 4 #2 |
+|---|---|
+| OS and CPU | Debian GNU/Linux 13 (Trixie), kernel `6.18.60+rpt-rpi-v8` on `aarch64`, 64-bit `arm64` userspace. Four Cortex-A72 cores, reported range 600–1800 MHz. |
+| Memory and swap | 3.7 GiB RAM visible, with 3.5 GiB available at inspection. 2 GiB zram swap active, with no usage. |
+| Docker and access | Docker CLI, daemon, Compose and containerd services were absent. Neither the system nor user Docker socket was present. No `docker` group or existing Docker data directory was found. Docker version, daemon architecture, access, containers and networks are unavailable at this checkpoint. |
+| Listening ports | TCP 22 on IPv4 and IPv6. TCP 14110 had no listener. UDP listeners were on 5353, 546, 52013 and 57476 at the time of inspection. |
+| Storage | One 59.5 GiB SD device (`mmcblk0`, product `SN64G`). The 59 GiB ext4 root at `/` had 52 GiB free and 3.61 million free inodes. The vfat boot volume at `/boot/firmware` had 430 MiB free. `/srv`, `/opt`, `/mnt` and `/media` are on root, and `/tmp` is a 1.9 GiB tmpfs. No SSD was visible. |
+| Application paths | `/srv/koito-test` is available for provisioning. No Koito directories were found in the inspected application paths. The top-level `/srv` is root-owned. |
+| Thermal and storage health | 39.9 °C and `get_throttled=0x0` at idle. The readable current-boot kernel journal had no matching SD, ext4, I/O or undervoltage warnings. No SD wear counters or drive-health utility were available. Card endurance and loaded thermals remain unverified. |
+
+The microSD meets the capacity and inode requirements for startup and small synthetic smoke testing. Its 52 GiB free exceeds the 12 GiB campaign planning floor. Use an approved USB 3 SSD for sustained import, restore and recovery writes, and keep a verified backup on separate media. Mount the SSD at a verified location and update the data and scratch bind paths before a heavy run. Confirm Docker's actual data root once installed.
+
+On 21 December 2026, the owner approved Docker provisioning and deployment. A fresh SSH session confirmed the Pi identity, ARM64 Debian 13, 52 GiB free and no TCP listener on 14110. The authorized SSH account requires an interactive sudo password. No host changes, image pull, deployment or physical smoke ran. The APT key fingerprint, signed Trixie release metadata and SHA-256 of its stable ARM64 package index were verified on the workstation.
+
+GitHub reported PR #19 open and unmerged, with head `e06183ffb0515b27c18e8f473fd99359c52ea8fe` on the fork and base `main`. Compared with accepted source `537492093811271a726e665f29cf93ae951087a5`, the PR head adds release documentation and the isolated publisher workflow template, registry guard and Premiere smoke tooling under `ops/koito-test-publisher`. The app, migrations, production workflows, Dockerfile and build context rules are identical to the accepted source. Local commit `3ee7c10` follows the PR head and adds digest acceptance evidence to the roadmap and this guide. Use the accepted ARM64 digest for this checkpoint. [PR #19](https://github.com/jason-roesgen/Koito/pull/19)
+
+#### Docker provisioning on Pi 4 #2
+
+The reviewed installer is `ops/koito-test-pi/install-docker.sh`. From the repository root on the workstation, use the approved OpenSSH agent to copy it to Pi #2, then run it from an interactive SSH terminal so sudo can prompt locally. The installer verifies the official key and signed release, selects Docker Engine and the newest available official Compose 2.x plugin, and stops if the APT simulation proposes removals or upgrades of installed packages. It provisions the system Docker socket for use through sudo. Adding a user to the `docker` group would grant root-equivalent Docker access. [Docker Engine installation on Debian](https://docs.docker.com/engine/install/debian/) · [Docker access and permissions](https://docs.docker.com/engine/install/linux-postinstall/#manage-docker-as-a-non-root-user)
+
+```bash
+scp -o StrictHostKeyChecking=yes -o UpdateHostKeys=no \
+  ops/koito-test-pi/install-docker.sh jason@192.168.178.55:koito-install-docker.sh
+ssh -t -o StrictHostKeyChecking=yes -o UpdateHostKeys=no jason@192.168.178.55 \
+  'bash ~/koito-install-docker.sh'
+```
+
+Before pulling the TEST image, require Engine 28.0.0 or newer, a native Linux ARM64 daemon, expected cgroup resource controls, and free space on the actual Docker storage filesystem. Docker Engine 29 on fresh installations can store image data under `/var/lib/containerd`; check that filesystem alongside Docker's data root. Confirm the proposed port and container and network names are still available. [Docker daemon data directory](https://docs.docker.com/engine/daemon/#daemon-data-directory)
+
+#### Isolated TEST Compose plan
+
+Use Docker Engine 28.0.0 or newer for this loopback-published configuration. On older engines, pause and agree on a verified isolation plan before publishing the port. Reserve port 14110 for TEST and keep it out of reverse proxy and router configurations. Use an empty, TEST-only data directory. If heavier testing moves to SSD, keep the same protections and point the bind paths at the verified SSD mount. Use a separate verified backup destination for recovery from media failure. [Docker localhost publishing](https://docs.docker.com/engine/network/port-publishing/)
+
+After approval, verify that `/srv/koito-test` is available for TEST and provision the directories using the approved operator account:
+
+```bash
+set -euo pipefail
+test ! -e /srv/koito-test
+test ! -L /srv/koito-test
+sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" /srv/koito-test
+install -d -m 0700 /srv/koito-test/{config,data,scratch,backups}
+cd /srv/koito-test/config
+(umask 077; set -o noclobber; {
+  printf 'KOITO_DEFAULT_USERNAME=koito-test-synthetic\nKOITO_DEFAULT_PASSWORD='
+  openssl rand -hex 24
+} > koito-test.env)
+chmod 0600 koito-test.env
+```
+
+Save the following as `/srv/koito-test/config/compose.yaml`. The 2-vCPU, 1 GiB RAM and 1 GiB combined RAM-plus-swap budget is an initial smoke limit. Revisit it using measured Pi headroom before large jobs.
 
 ```yaml
+name: koito-jr-test
 services:
   koito:
-    image: "${KOITO_TEST_IMAGE:?Set the approved ARM64 digest reference}"
+    container_name: koito-jr-test-koito
+    image: ghcr.io/jason-roesgen/koito-test@sha256:bcf896392fe456fb5c06b27b45b9f9e245c5f16369647c1152144fe67d1b9f90
     platform: linux/arm64
+    pull_policy: never
     restart: "no"
+    cpus: 2.0
+    mem_limit: 1g
+    memswap_limit: 1g
     env_file: ./koito-test.env
     environment:
       KOITO_BIND_ADDR: "0.0.0.0"
@@ -215,30 +274,153 @@ services:
       KOITO_LISTEN_PORT: "4110"
       KOITO_LOGIN_GATE: "true"
       KOITO_SKIP_IMPORT: "true"
-      KOITO_EXPERIMENTAL_SPOTIFY_IMPORT: "${KOITO_TEST_SPOTIFY_EXECUTION:-false}"
+      KOITO_DISABLE_MUSICBRAINZ: "true"
+      KOITO_DISABLE_DEEZER: "true"
+      KOITO_DISABLE_COVER_ART_ARCHIVE: "true"
+      KOITO_ENABLE_LBZ_RELAY: "false"
+      KOITO_NAVIDROME_METADATA: "false"
+      KOITO_WRAPPED_SOUNDTRACK: "false"
+      KOITO_WRAPPED_PREMIERE_LOCK: "true"
+      KOITO_WRAPPED_PREMIERE_TZ: Europe/Berlin
+      KOITO_WRAPPED_PREMIERE_AT: "12-31T00:00"
+      KOITO_EXPERIMENTAL_SPOTIFY_IMPORT: "false"
+      TMPDIR: /var/koito-test-scratch
+      SQLITE_TMPDIR: /var/koito-test-scratch
     ports:
-      - "127.0.0.1:${KOITO_TEST_PORT:?Choose a free loopback port}:4110"
+      - "127.0.0.1:14110:4110"
     volumes:
       - type: bind
-        source: "${KOITO_TEST_DATA:?Use a new dedicated absolute directory}"
+        source: /srv/koito-test/data
         target: /etc/koito
         bind:
           create_host_path: false
+      - type: bind
+        source: /srv/koito-test/scratch
+        target: /var/koito-test-scratch
+        bind:
+          create_host_path: false
+    networks: [default]
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+networks:
+  default:
+    name: koito-jr-test_default
+    driver: bridge
 ```
 
-Use `docker compose -p koito-jr-test config --quiet` and `docker compose -p koito-jr-test config --images` to verify configuration and image selection before an approved start. Confirm the test dataset and mount through the running service's inspection. For access from another host use a separately approved private path to the loopback listener.
+#### Private GHCR pull and first startup
 
-### Phase 6.3B host inspection and first deployment, pending approval
+Use an already authorized registry credential or a short-lived personal access token **(classic)** with only `read:packages`, owned by a GitHub account that can read the private TEST package. The package stays private. Enter the token at the hidden terminal prompt on Pi #2. The temporary Docker config is removed when the pull block exits. [GitHub Container Registry authentication](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry) · [Docker password input](https://docs.docker.com/reference/cli/docker/login/#provide-a-password-using-stdin---password-stdin)
 
-The December 18 inventory describes Pi 4 #2 as a 4 GB Raspberry Pi 4 with a 64-bit Raspberry Pi OS Lite installation, 64 GB SanDisk Extreme microSD, active cooling, Ethernet and a shared Anker PowerPort Speed 5. Its reported hostname is `pi-4-node2`, and no application services were reported. These details await a live, read-only check.
+```bash
+set -euo pipefail
+cd /srv/koito-test/config
+sudo -v
+docker_cli=(sudo -n docker --host unix:///var/run/docker.sock)
+compose=("${docker_cli[@]}" compose --project-name koito-jr-test --file compose.yaml)
+"${compose[@]}" config --quiet
+image=ghcr.io/jason-roesgen/koito-test@sha256:bcf896392fe456fb5c06b27b45b9f9e245c5f16369647c1152144fe67d1b9f90
+test "$("${compose[@]}" config --images)" = "$image"
+existing_data=$(find /srv/koito-test/data -mindepth 1 -maxdepth 1 -print -quit)
+test -z "$existing_data"
+live_ports=$(ss -H -ltn 'sport = :14110')
+test -z "$live_ports"
+containers=$("${docker_cli[@]}" ps -a --format '{{.Names}}')
+networks=$("${docker_cli[@]}" network ls --format '{{.Name}}')
+if grep -Fxq koito-jr-test-koito <<< "$containers" || grep -Fxq koito-jr-test_default <<< "$networks"; then
+  printf '%s\n' 'The planned TEST container or network name is already in use.' >&2
+  exit 1
+fi
+(
+  set +x
+  umask 077
+  auth_dir=$(mktemp -d)
+  trap 'unlink "$auth_dir/config.json"; rmdir "$auth_dir"' EXIT
+  printf '%s\n' '{"auths":{"ghcr.io":{}}}' > "$auth_dir/config.json"
+  read -r -p 'Authorized GitHub username: ' gh_user
+  read -r -s -p 'GHCR read token: ' gh_token
+  printf '\n'
+  printf '%s' "$gh_token" | "${docker_cli[@]}" --config "$auth_dir" login ghcr.io -u "$gh_user" --password-stdin
+  unset gh_token
+  "${docker_cli[@]}" --config "$auth_dir" pull --platform linux/arm64 "$image"
+  "${docker_cli[@]}" --config "$auth_dir" logout ghcr.io
+)
+"${docker_cli[@]}" image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | grep -Fx "$image"
+observed=$("${docker_cli[@]}" image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.opencontainers.image.version"}}' "$image")
+test "$observed" = 'linux/arm64 sha256:3bb9efa75078d3d72ce849410cf2aaeddc4a471b7b4be360954d99b216dfa474 537492093811271a726e665f29cf93ae951087a5 ci-arm64-537492093811'
+"${compose[@]}" up -d --no-build --pull never
+bound_port=$("${docker_cli[@]}" port koito-jr-test-koito 4110/tcp)
+if [[ "$bound_port" != 127.0.0.1:14110 ]]; then
+  "${compose[@]}" stop koito
+  exit 1
+fi
+"${docker_cli[@]}" inspect --format '{{range .Mounts}}{{println .Source .Destination}}{{end}}{{range $name, $network := .NetworkSettings.Networks}}{{println $name}}{{end}}' koito-jr-test-koito
+curl --noproxy '*' -fsS --retry 10 --retry-connrefused http://127.0.0.1:14110/apis/web/v1/health
+curl --noproxy '*' -fsS http://127.0.0.1:14110/apis/web/v1/wrapped/premiere
+"${docker_cli[@]}" logs --tail 100 koito-jr-test-koito 2>&1 | grep -F 'Koito ci-arm64-537492093811'
+```
 
-1. Once the owner confirms the host and approves access, use the normal authenticated SSH route. On the host run `hostname`, `uname -m`, `getconf LONG_BIT`, `cat /etc/os-release`, `free -h`, `lsblk -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS,MODEL,TRAN`, `findmnt`, `df -h`, `df -i`, `ss -ltn`, `docker version`, `docker info --format '{{.DockerRootDir}}'`, `docker ps -a`, and `docker compose version`. When available, run `vcgencmd get_throttled` and `vcgencmd measure_temp`. Confirm the actual Docker storage filesystem, local path and port availability, active services and power and cooling condition.
-2. After a successful inspection and separate deployment approval, use the isolated Compose project `koito-jr-test`, service `koito`, default project network `koito-jr-test_default`, proposed loopback port `14110`, and distinct directories `/srv/koito-test/data`, `/srv/koito-test/config`, and `/srv/koito-test/backups`. Review the mount and permissions before creating any directories. Keep the Compose file and mode-0600 startup environment in the config directory. Generate a separate TEST password and API key locally. Use the exact ARM64 reference from [workflow #1 acceptance](#workflow-1-acceptance). Pull by digest using authorized TEST package read access and verify the image metadata against the recorded config ID, revision and version. Use the existing Compose example and `docker compose -p koito-jr-test config --quiet` and `config --images` before an approved `docker compose -p koito-jr-test up -d`. Check mounts and the loopback binding, establish the login and verify health with synthetic history. Set `KOITO_WRAPPED_PREMIERE_LOCK=true`, `KOITO_WRAPPED_PREMIERE_TZ=Europe/Berlin`, and `KOITO_WRAPPED_PREMIERE_AT=12-31T00:00` before the first boot. Verify the status endpoint without requesting any real report. Keep experimental Spotify execution disabled for initial smoke.
-3. Budget at least **12 GiB usable free space** before proceeding. The microSD is a candidate for initial smoke after inspection. Evaluate a separately verified SSD mount for full import and recovery testing. Confirm ownership and contents of any attached drive before considering changes to storage. Preserve rollback backups separately and run the high-volume synthetic progression below only after the isolated first smoke passes.
+Require the port output to be exactly `127.0.0.1:14110` and confirm only the planned mounts and network. Verify failed access to port 14110 over the Pi's LAN address from the workstation. Open a separate terminal on the workstation and keep the tunnel running while using `http://127.0.0.1:14110`:
+
+```bash
+ssh -N -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:14110:127.0.0.1:14110 jason@192.168.178.55
+```
+
+Sign in as `koito-test-synthetic` with the locally generated password. Use the account's API-key settings to generate a TEST-only ingestion key and label it `Synthetic TEST scrobbles`. Keep passwords, cookie jars and keys local. Send synthetic fixture events only to this tunnel. Leave production integrations disconnected.
+
+#### Smoke, logs and recovery
+
+1. Save a stopped copy and verify applied Goose migration 020, `wrapped_personal_editions`, SQLite integrity and foreign keys before adding load. For Premiere, check the timing-only status against the server clock in Europe/Berlin. Before the boundary, confirm the countdown on Wrapped, Studio and Playground, HTTP 423 with `Cache-Control: private, no-store` on protected current-year routes, and access to a synthetic past year without current-year Time Machine data. Use a distinct synthetic fixture for a near-future boundary after the annual premiere, without changing the host clock. The publisher's `premiere_smoke.py` and the accepted source's `.github/scripts/docker_smoke.py` document the HTTP probes. Preserve the baseline December schedule and keep every fixture synthetic.
+2. Submit one small fixture through `/apis/listenbrainz/1/submit-listens`. Reconcile counts and replay, then generate a historical personal Wrapped edition, retry saving the same preview, and verify archive and report data after restart. Check the portable history v4 export separately from the SQLite archive backup.
+3. Before scaling, record `sudo docker stats --no-stream koito-jr-test-koito`, host memory and swap, temperature and `vcgencmd get_throttled`, disk headroom, WAL growth and cgroup limits. Use `sudo docker compose -p koito-jr-test logs --tail 100 koito` from the config directory and review logs locally. On a failed start, capture exit and OOM state, keep the failed data and stop the project service. Avoid full container or Compose dumps because they can include credentials.
+4. Only after explicit synthetic execution approval, set `KOITO_EXPERIMENTAL_SPOTIFY_IMPORT: "true"` in the TEST Compose file and recreate the service with `sudo docker compose -p koito-jr-test up -d --no-build --pull never`. Preview first and execute the reviewed fixture plan. Restore `"false"` and recreate once the rehearsal ends. Follow the workload progression below for the large import, portable restore, upgrade and rollback.
+
+For the stopped backup and SQLite checks, use an approved local terminal on Pi #2. The archive includes private TEST config, data and any SQLite sidecars.
+
+```bash
+set -euo pipefail
+umask 077
+cd /srv/koito-test/config
+sudo docker compose -p koito-jr-test stop koito
+backup=$(mktemp -d /srv/koito-test/backups/snapshot.XXXXXXXX)
+sudo tar -C /srv/koito-test -cf - config data > "$backup/koito-test.tar"
+(cd "$backup" && sha256sum koito-test.tar > SHA256SUMS && sha256sum -c SHA256SUMS)
+mkdir "$backup/check"
+tar -xf "$backup/koito-test.tar" -C "$backup/check" data
+python3 - "$backup/check/data/koito.db" <<'PY_SQL'
+import sqlite3
+import sys
+from pathlib import Path
+
+with sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True) as db:
+    assert db.execute('SELECT version_id, is_applied FROM goose_db_version ORDER BY id DESC LIMIT 1').fetchone() == (20, 1)
+    assert db.execute("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name='wrapped_personal_editions'").fetchone() == (1,)
+    assert db.execute('PRAGMA integrity_check').fetchall() == [('ok',)]
+    assert db.execute('PRAGMA foreign_key_check').fetchone() is None
+PY_SQL
+```
+
+Record the image digest with the backup and retain the verified archive on separate approved storage. From `/srv/koito-test/config`, restart the unchanged TEST baseline with `sudo docker compose -p koito-jr-test up -d --no-build --pull never` or remove only this project’s containers and bridge with `sudo docker compose -p koito-jr-test down`. The TEST data, scratch, local backup files and pulled image persist. For a recovery drill, unpack a verified archive to a fresh path, use a distinct project and free loopback port if running both, and validate login, counts and archives against the compatible digest. For an upgrade rollback, use the matching pre-upgrade backup and its separately approved prior digest on the restored path. Keep the failed or newer dataset available for reconciliation.
 
 ### Physical storage and workload progression
 
+Phase 6.4 should start after the isolated startup and small physical smoke pass. Run the 5,000-observation reviewed Spotify fixture first, then the mixed synthetic load. Move sustained import, restore, upgrade and recovery tests to approved SSD-backed storage and verify a backup on a separate device before running the larger fixtures. Keep the million-observation workload outside Phase 6.3B.
+
 Treat sizes below as desktop artifacts. Peak observations can occur at different instants. Sum them conservatively when budgeting shared storage, then measure actual allocations on the Pi.
+
+| Workload | Storage decision |
+|---|---|
+| Initial startup | Allow for the image pull and unpack on the Docker filesystem, fresh SQLite migration and the capped container logs. Check both Docker's storage and the data mount. |
+| Synthetic smoke | The existing microSD is a candidate for the small disposable fixture if the live check confirms free blocks and inodes, stable power and no observed storage errors. Sample WAL growth and keep the first backup off-card where possible. |
+| Large Spotify execution | Use an approved USB 3 SSD with a Linux filesystem such as ext4 for the archive, data and scratch. The writer needs the source input, plan and index state, DB and temporary allocations at the same time. |
+| SQLite WAL | Budget DB and peak WAL together on the data filesystem. Measure allocated WAL and free blocks during import, mixed reads and restore, including while readers delay checkpoints. |
+| Portable v4 export and restore | Budget both exports, upload staging, restore scratch and the distinct destination DB and WAL. Verify the destination mount before writing. |
+| Upgrade and recovery | Allow simultaneous space for the source, verified backup, upgrade or failed copy and a fresh restored copy. Run recovery using synthetic data and separate mounts. |
+| Backup retention | Keep a verified copy on a separate approved physical device or backup destination. A same-device copy is useful for a drill and remains exposed to media failure. |
 
 | Component | Measured artifact or allocation |
 |---|---:|
