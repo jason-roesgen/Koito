@@ -250,11 +250,15 @@ def terminal(env, directory, diagnostic=False):
                (b"Minimum seconds: ", b"30")]
     if diagnostic:
         prompts = [(b"Enter to skip: ", os.fsencode(directory))]
+    command = ([sys.executable, "-I", "-S", "-B", HERE / "diagnose.py"] if diagnostic
+               else [HERE / "run.sh", "review"])
+    return run_terminal(env, command, prompts)
+
+
+def run_terminal(env, command, prompts):
     pid, fd = pty.fork()
     if not pid:
-        if diagnostic:
-            os.execve(sys.executable, [sys.executable, "-I", "-S", "-B", HERE / "diagnose.py"], env)
-        os.execve(HERE / "run.sh", ["run.sh", "review"], env)
+        os.execve(command[0], command, env)
     output = b""
     try:
         while True:

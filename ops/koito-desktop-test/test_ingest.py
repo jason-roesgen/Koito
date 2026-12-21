@@ -29,6 +29,7 @@ class IngestTests(unittest.TestCase):
         env = dict(os.environ, HOME=str(self.home))
         for key in ("GOPATH", "GOCACHE"):
             env[key] = subprocess.check_output(["go", "env", key], text=True).strip()
+        self.env = env
         result = subprocess.run([HERE / "run.sh", "prepare"], env=env, capture_output=True,
                                 text=True, check=True)
         build = Path(result.stdout.strip().split()[-1])
@@ -67,6 +68,50 @@ class IngestTests(unittest.TestCase):
     def state(self):
         with contextlib.closing(sqlite3.connect(self.path)) as db:
             return db.execute("SELECT state,committed,excluded FROM spotify_executions").fetchone()
+
+    def test_preserve(self):
+        import preserve
+        from test_review import run_terminal
+
+        self.fixture()
+        self.assertTrue(i.prepare(self.home))
+        with patch("builtins.input", return_value="IMPORT DESKTOP TEST"), patch("sys.stdin", io.StringIO()):
+            i.run(self.work)
+        parent = self.home / "private backup"
+        parent.mkdir(mode=0o700)
+        with contextlib.closing(sqlite3.connect(self.path)) as db:
+            # Leave a committed page in a synthetic WAL. The copied database must include it.
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA wal_autocheckpoint=0")
+            db.execute("PRAGMA user_version=97")
+            self.assertTrue(self.path.with_name("koito.db-wal").stat().st_size)
+            frozen = {p: p.read_bytes() for folder in (self.home / d.STATE, self.work, self.directory)
+                      for p in folder.rglob("*") if p.is_file()}
+            out = run_terminal(self.env, [HERE / "run.sh", "preserve"], [
+                (b"verified/ directory (hidden, absolute or ~/ path, no quotes): ", os.fsencode(self.directory)),
+                (b"backup parent (hidden, absolute or ~/ path, no quotes): ", os.fsencode(parent))])
+            self.assertIn("TEST stayed stopped", out)
+            self.assertTrue(all(p.read_bytes() == data for p, data in frozen.items()))
+        bundle, = parent.iterdir()
+        checked = run_terminal(self.env, [HERE / "run.sh", "verify-preservation"], [
+            (b"bundle directory (hidden, absolute or ~/ path, no quotes): ", os.fsencode(bundle))])
+        self.assertIn("TEST stayed stopped", checked)
+        self.assertNotIn(str(self.home), out + checked)
+        self.assertNotRegex(out + checked, "PRIVATE|spotify:track:|1578836800|Traceback")
+        with preserve.immutable(bundle / "committed/data/koito.db") as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 97)
+        # Compare the standalone export with the pinned authenticated endpoint on
+        # the disposable source only. No restore or destination access.
+        server = i.ImportServer(self.work, d.metadata(self.work/"identity.json")["password"], "unused")
+        with server:
+            self.assertEqual(server.export()[0], (bundle / preserve.STREAM).read_bytes())
+        for name in ("committed/deferrals.json", preserve.STREAM, "verified/manifest.json"):
+            path = bundle / name
+            saved = path.read_bytes()
+            path.write_bytes(saved + b"x")
+            with self.assertRaises(d.Stop):
+                preserve.verify(bundle)
+            path.write_bytes(saved)
 
     def test_partition_resume_and_recover(self):
         self.fixture()

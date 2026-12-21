@@ -59,9 +59,9 @@ def metadata(path):
         return json.loads(f.read(8193))
 
 
-def snapshot(base):
+def snapshot(base, extra=("identity.json", "review.json")):
     # Immutable SQLite ignores WAL. Never use that mode for an uncheckpointed database.
-    names = ("identity.json", "review.json", "data/koito.db", "data/koito.db-wal",
+    names = (*extra, "data/koito.db", "data/koito.db-wal",
              "data/koito.db-shm", "data/koito.db-journal")
     result = {}
     for name in names:
@@ -74,8 +74,7 @@ def snapshot(base):
 
 
 @contextlib.contextmanager
-def stopped_database(home):
-    base = home / STATE
+def locked_database(base, extra):
     for folder in (base, base / "data"):
         info = folder.lstat()
         require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077)
@@ -83,23 +82,16 @@ def stopped_database(home):
     try:
         # Same lock as review.py. No API startup, pruning or refresh of an expired plan.
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        before = snapshot(base)
-        identity = metadata(base / "identity.json")
-        review = metadata(base / "review.json")
-        require(identity["source"] == SOURCE and identity["scope"] == review["scope"]
-                and identity["manifest"] == review["manifest"] and review["approved"] is False
-                and review["policy"] == POLICY and review["cross_source"] == "not assessed"
-                and re.fullmatch("[0-9a-f]{64}", review["manifest"])
-                and re.fullmatch("[0-9a-f]{32}", review["scope"]))
+        before = snapshot(base, extra)
         with contextlib.ExitStack() as stack:
             path = base / "data/koito.db"
             options = "?mode=ro&immutable=1"
             if before.get("data/koito.db-wal", (0, 0))[1]:
                 # Isolate SQLite's WAL index creation from every original file.
-                tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=home, prefix=".koito-audit-")))
+                tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=base.parent, prefix=".koito-audit-")))
                 for src in (path, path.with_name("koito.db-wal")):
                     shutil.copyfile(src, tmp / src.name)
-                require(snapshot(base) == before)
+                require(snapshot(base, extra) == before)
                 path = tmp / "koito.db"
                 options = "?mode=ro"
             db = stack.enter_context(contextlib.closing(sqlite3.connect(path.as_uri() + options, uri=True)))
@@ -107,10 +99,24 @@ def stopped_database(home):
             db.execute("PRAGMA temp_store=MEMORY")
             db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")
-            yield db, review
-        require(snapshot(base) == before)
+            yield db
+        require(snapshot(base, extra) == before)
     finally:
         os.close(lock)
+
+
+@contextlib.contextmanager
+def stopped_database(home):
+    base = home / STATE
+    with locked_database(base, ("identity.json", "review.json")) as db:
+        identity = metadata(base / "identity.json")
+        review = metadata(base / "review.json")
+        require(identity["source"] == SOURCE and identity["scope"] == review["scope"]
+                and identity["manifest"] == review["manifest"] and review["approved"] is False
+                and review["policy"] == POLICY and review["cross_source"] == "not assessed"
+                and re.fullmatch("[0-9a-f]{64}", review["manifest"])
+                and re.fullmatch("[0-9a-f]{32}", review["scope"]))
+        yield db, review
 
 
 def validate(db, review):
