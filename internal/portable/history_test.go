@@ -34,3 +34,15 @@ func TestRejectDuplicatePortableFields(t *testing.T) {
 		})
 	}
 }
+
+func TestCatalogDurationRepresentation(t *testing.T) {
+	for _, field := range []string{"", `,"duration_seconds":0`, `,"duration_seconds":null`} {
+		var item Catalog
+		require.NoError(t, decode([]byte(`{"kind":"track","ref":"1"`+field+`}`), &item))
+		require.Zero(t, item.Duration)
+	}
+	for _, value := range []string{"1.5", `"123"`} {
+		var item Catalog
+		require.Error(t, decode([]byte(`{"duration_seconds":`+value+`}`), &item))
+	}
+}

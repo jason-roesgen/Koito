@@ -442,7 +442,7 @@ func matchPortableEntity(ctx context.Context, tx *sql.Tx, e portableEntity, item
 	}
 	defer rows.Close()
 	var match int64
-	var detailsConflict bool
+	var detailsConflict, checkIdentity bool
 	for rows.Next() {
 		candidate, err := e.scan(rows)
 		if err != nil {
@@ -453,7 +453,11 @@ func matchPortableEntity(ctx context.Context, tx *sql.Tx, e portableEntity, item
 			// the name, primary credit, or identity of the catalog entry.
 			return a.Name == b.Name && a.Primary == b.Primary
 		}) && slices.Equal(candidate.Credits, item.Credits)
-		if !sameCatalog || candidate.Duration != item.Duration || candidate.Various != item.Various {
+		// An omitted catalog length decodes as zero. It carries no evidence
+		// against a known destination length. Never reverse this rule, round a
+		// difference or infer catalog length from event playback.
+		keepLength := e.kind == "track" && item.Duration == 0 && candidate.Duration > 0
+		if !sameCatalog || (candidate.Duration != item.Duration && !keepLength) || candidate.Various != item.Various {
 			if item.MBID != nil {
 				return 0, fmt.Errorf("%w: %s MusicBrainz ID has different catalog details", portable.ErrConflict, e.kind)
 			}
@@ -464,12 +468,32 @@ func matchPortableEntity(ctx context.Context, tx *sql.Tx, e portableEntity, item
 			return 0, fmt.Errorf("%w: multiple exact %s matches", portable.ErrConflict, e.kind)
 		}
 		match = candidate.Ref
+		checkIdentity = keepLength && item.MBID == nil
 	}
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
 	if match == 0 && detailsConflict {
 		return 0, fmt.Errorf("%w: matching %s has different catalog details", portable.ErrConflict, e.kind)
+	}
+	if checkIdentity {
+		// The exact, unique match above must also have meaningful identities.
+		// Two empty alias/credit sets or an anonymous release are insufficient.
+		var identified bool
+		err := tx.QueryRowContext(ctx, `SELECT
+			EXISTS (SELECT 1 FROM track_aliases WHERE track_id=?1 AND is_primary AND trim(alias)<>'')
+			AND EXISTS (SELECT 1 FROM artist_tracks c JOIN artists a ON a.id=c.artist_id
+				WHERE c.track_id=?1 AND c.is_primary AND (a.musicbrainz_id IS NOT NULL OR EXISTS
+					(SELECT 1 FROM artist_aliases WHERE artist_id=a.id AND is_primary AND trim(alias)<>'')))
+			AND EXISTS (SELECT 1 FROM releases r WHERE r.id=?2 AND (r.musicbrainz_id IS NOT NULL OR EXISTS
+				(SELECT 1 FROM release_aliases WHERE release_id=r.id AND is_primary AND trim(alias)<>'')))`,
+			match, item.Album).Scan(&identified)
+		if err != nil {
+			return 0, err
+		}
+		if !identified {
+			return 0, fmt.Errorf("%w: insufficient track identity for unknown duration", portable.ErrConflict)
+		}
 	}
 	return match, nil
 }
