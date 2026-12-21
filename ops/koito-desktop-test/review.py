@@ -85,7 +85,7 @@ def audio_bytes(directory, item):
     return data
 
 
-def verify(directory):
+def verified_manifest(directory):
     require(directory.is_absolute() and directory.resolve(strict=True) == directory)
     audio = directory / "audio"
     require(audio.is_dir() and not audio.is_symlink())
@@ -108,6 +108,11 @@ def verify(directory):
     # Check the complete set before parsing any JSON history or starting the API.
     for item in files:
         audio_bytes(directory, item)
+    return sha(raw), files
+
+
+def verify(directory):
+    manifest, files = verified_manifest(directory)
     progress = Progress("Validating canonical files")
     rows = 0
     for index, item in enumerate(files, 1):
@@ -120,7 +125,7 @@ def verify(directory):
         require(rows <= sanitizer.MAX_ROWS, "The verified set exceeds the draft limit.")
         del parsed
         progress.update(index, len(files))
-    return sha(raw), files
+    return manifest, files
 
 
 def store(path, value):

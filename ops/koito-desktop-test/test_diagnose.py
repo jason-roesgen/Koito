@@ -74,25 +74,56 @@ class DiagnosticTests(unittest.TestCase):
                             offline=marker))))
 
     def signals(self):
-        return "\n".join(d.signals(self.db, "example"))
+        groups, events = d.screen(self.db, "example")
+        return "\n".join(label for key, label in (d.CATALOG | d.EVENTS).items()
+                         if any(bits & d.BITS[key] for bits in [*groups.values(), *events.values()]))
 
     def cli(self, ok=True):
         before = {p: p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
         result = subprocess.run([sys.executable, "-I", "-S", "-B", HERE / "diagnose.py"],
-                                env={"HOME": str(self.home)}, text=True, capture_output=True)
+                                env={"HOME": str(self.home)}, stdin=subprocess.DEVNULL, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0 if ok else 1)
         self.assertEqual(before, {p: p.read_bytes() for p in self.home.rglob("*") if p.is_file()})
-        self.assertNotRegex(result.stdout + result.stderr, r"[0-9]|PRIVATE|example|Traceback|OTHER")
+        redacted = result.stdout + result.stderr
+        for band in d.BANDS:
+            redacted = redacted.replace(band, "")
+        self.assertNotRegex(redacted, r"[0-9]|PRIVATE|example|Traceback|OTHER")
         if not ok:
             self.assertNotIn("Structural review signals", result.stdout)
         return result.stdout
+
+    def test_band_boundaries(self):
+        for n, index in [(0,0),(1,1),(9,1),(10,2),(99,2),(100,3),(999,3),(1000,4),(4999,4),(5000,5)]:
+            self.assertEqual(d.band(n, 100000), d.BANDS[index])
+        self.assertEqual(d.band(0, 0), "None")
+        with self.assertRaises(d.Stop):
+            d.band(101, 100)
+
+    def test_union_and_group_impact(self):
+        self.add(2, 100, offline=100000)
+        self.add(3, 230, candidate="B", evidence="B")
+        for i in range(4, 51):
+            self.add(i, i*90, group=2, candidate=str(i), evidence=str(i))
+        self.db.execute("UPDATE spotify_plan_groups SET flags=2, album=recording,title=recording")
+        output = "\n".join(d.prevalence(self.db, "example", 50))
+        for key in ["Proposed direct holds", "Additional observations in those groups",
+                    "Any caution signal, counted once", "Same recording and exact exported instant"]:
+            self.assertIn(key+" · "+d.BANDS[4], output)
+        self.assertIn("Whole-group hold footprint · "+d.BANDS[5], output)
+
+    def test_interval_marks_both_ends_without_touching(self):
+        self.add(2, 130, candidate="B", evidence="B")
+        self.add(3, 159, candidate="C", evidence="C")
+        self.add(4, 159, candidate="D", evidence="D")
+        _, events = d.screen(self.db, "example")
+        self.assertEqual(sum(bool(bits & d.BITS["interval"]) for bits in events.values()), 3)
 
     def test_expired_and_eligibility(self):
         out = self.cli()
         for field in ["Expired plan", "Missing measurement", "Explicit zero", "below policy",
                       "Inconsistent catalog", "Missing album", "Catalog creation"]:
             self.assertIn(field, out)
-        self.assertNotIn("near another", out)
+        self.assertIn("near another observation via offline evidence · None", out)
         with d.stopped_database(self.home) as (db, _), self.assertRaises(sqlite3.OperationalError):
             db.execute("INSERT INTO tracks VALUES(1)")
 

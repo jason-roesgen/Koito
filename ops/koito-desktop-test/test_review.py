@@ -17,6 +17,7 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import review as r
+import diagnose as d
 
 NATIVE = "--native" in sys.argv
 if NATIVE:
@@ -37,7 +38,14 @@ class ReviewTests(unittest.TestCase):
                     "reason_end": "trackdone", "ip_addr": "192.0.2.8"}
         self.original = self.home / "private-example.zip"
         with zipfile.ZipFile(self.original, "w") as archive:
-            first = json.dumps([self.row, self.row | {"ms_played": 0}])
+            first = json.dumps([self.row, self.row | {"ms_played": 0},
+                                self.row | {"ms_played": 29999},
+                                self.row | {"ms_played": None},
+                                self.row | {"ms_played": 1200, "reason_end": "other"},
+                                self.row | {"episode_name": "SYNTHETIC-PRIVATE"},
+                                self.row | {"spotify_track_uri": "spotify:local:synthetic"},
+                                self.row | {"master_metadata_track_name": " "},
+                                self.row | {"ms_played": 30000, "reason_end": "other"}])
             archive.writestr("Streaming_History_Audio_a.json", first)
             archive.writestr("Streaming_History_Audio_b.json", first)
             archive.writestr("Streaming_History_Audio_c.json", json.dumps([
@@ -61,6 +69,34 @@ class ReviewTests(unittest.TestCase):
             r.audio_bytes(self.directory, files[0])
         with patch.object(r.sanitizer, "parse", side_effect=AssertionError), self.assertRaises(r.Stop):
             self.verify()
+
+    def test_completion_policy_binds_to_exact_review(self):
+        manifest, files = self.verify()
+        summary = {"manifest": manifest, "plan": "fixture"}
+        counts = {item["output_sha256"]: item["records"] for item in files}
+        counts_a, counts_c = counts
+        report = {"detected": sum(counts.values()), "excluded": dict(
+            below_minimum=2, zero_duration=2, missing_duration=1, unsupported_media=2, missing_metadata=1)}
+        with contextlib.closing(sqlite3.connect(":memory:")) as db:
+            db.executescript("""
+                CREATE TABLE spotify_plan_files(plan,digest,record_count);
+                CREATE TABLE spotify_plan_groups(id,plan);
+                INSERT INTO spotify_plan_groups VALUES(1,'fixture');
+                CREATE TABLE spotify_plan_occurrences(group_id,file_digest,ordinal);
+            """)
+            db.executemany("INSERT INTO spotify_plan_files VALUES('fixture',?,?)", counts.items())
+            db.executemany("INSERT INTO spotify_plan_occurrences VALUES(1,?,?)",
+                           [(counts_a,1), (counts_a,9), (counts_c,1), (counts_c,3)])
+            results = d.completion(db, summary, report, self.directory)
+            self.assertIn("Additional eligible under completed_or_minimum", "\n".join(results))
+            with self.assertRaises(d.Stop):
+                d.completion(db, summary | {"manifest": "0" * 64}, report, self.directory)
+            db.execute("UPDATE spotify_plan_occurrences SET ordinal=8 WHERE ordinal=9")
+            with self.assertRaises(d.Stop):
+                d.completion(db, summary, report, self.directory)
+            self.first.write_bytes(b"tampered")
+            with self.assertRaises(r.Stop):
+                d.completion(db, summary, report, self.directory)
 
     def test_manifest_rejections(self):
         raw = self.manifest.read_bytes()
@@ -193,20 +229,31 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(state.stat().st_mode & 0o777, 0o700)
             self.assertEqual((state / "identity.json").stat().st_mode & 0o777, 0o600)
             saved = {p: p.read_bytes() for p in state.rglob("*") if p.is_file()}
-            diagnostic = subprocess.run([sys.executable, "-I", "-S", "-B", HERE / "diagnose.py"],
-                                        env=env, capture_output=True, text=True, check=True)
-            self.assertEqual(diagnostic.stderr, "")
-            self.assertNotRegex(diagnostic.stdout, r"[0-9]|SYNTHETIC|spotify:|Traceback")
-            self.assertIn("Identical importer evidence across files", diagnostic.stdout)
-            self.assertIn("Same recording near another observation via offline", diagnostic.stdout)
+            diagnostic = terminal(env, self.directory, diagnostic=True)
+            safe = diagnostic
+            for band in d.BANDS:
+                safe = safe.replace(band, "")
+            self.assertNotRegex(safe, r"[0-9]|SYNTHETIC|spotify:|Traceback")
+            self.assertNotIn(str(self.home), diagnostic)
+            self.assertIn("Identical importer evidence across files · " + d.BANDS[5], diagnostic)
+            self.assertIn("Same recording near another observation via offline evidence · " + d.BANDS[5], diagnostic)
+            self.assertIn("Additional eligible under completed_or_minimum · " + d.BANDS[5], diagnostic)
+            for category in ("positive subthreshold", "zero", "missing"):
+                self.assertIn(f"marked with {category} measurement · " + d.BANDS[5], diagnostic)
+            self.assertIn("Marked but still invalid or unsupported · " + d.BANDS[5], diagnostic)
+            self.assertTrue(all(path.read_bytes() == data for path, data in before.items()))
             self.assertEqual(saved, {p: p.read_bytes() for p in state.rglob("*") if p.is_file()})
 
 
-def terminal(env, directory):
+def terminal(env, directory, diagnostic=False):
     prompts = [(b"no quotes): ", os.fsencode(directory)), (b"Enter to cancel: ", b"minimum"),
                (b"Minimum seconds: ", b"30")]
+    if diagnostic:
+        prompts = [(b"Enter to skip: ", os.fsencode(directory))]
     pid, fd = pty.fork()
     if not pid:
+        if diagnostic:
+            os.execve(sys.executable, [sys.executable, "-I", "-S", "-B", HERE / "diagnose.py"], env)
         os.execve(HERE / "run.sh", ["run.sh", "review"], env)
     output = b""
     try:

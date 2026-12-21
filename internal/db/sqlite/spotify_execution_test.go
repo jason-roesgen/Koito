@@ -280,3 +280,62 @@ func TestSpotifyExecutionChangedEligibilityKeepsExactOccurrences(t *testing.T) {
 	require.EqualValues(t, 1, final.Replayed)
 	require.Zero(t, final.Excluded)
 }
+
+func TestSpotifyExecutionExcludedGroupNeedsNewPlan(t *testing.T) {
+	s := portableFixture(t)
+	ctx := t.Context()
+	scope, err := s.CreateSpotifyAccount(ctx, 1, "Synthetic scope")
+	require.NoError(t, err)
+	first := strings.Replace(strings.Trim(spotifyPreviewRepeat, "[]"), "1000,", "30000,", 1)
+	second := strings.NewReplacer(strings.Repeat("A", 22), strings.Repeat("B", 22),
+		"Song", "Other", "00:00:00", "00:05:00").Replace(first)
+	raw := "[" + first + "," + second + "]"
+	policy := spotifyhistory.Policy{Mode: "minimum", MinimumMS: 30000}
+	prepare := func() spotifyhistory.Plan {
+		return prepareSpotifyPlanPolicyFixture(t, s, 1, scope.ID, policy, raw)
+	}
+	run := func(plan spotifyhistory.Plan, deferred string) spotifyhistory.Execution {
+		page, err := s.ListSpotifyPlanGroups(ctx, 1, plan.ID, 0)
+		require.NoError(t, err)
+		require.Len(t, page.Groups, 2)
+		for _, group := range page.Groups {
+			action := "new_recording"
+			if group.Title == "Other" {
+				action = deferred
+			} else if group.Flags&spotifyhistory.ReviewPossibleReplay != 0 {
+				action = "replay"
+			}
+			plan, err = s.DecideSpotifyPlanGroup(ctx, 1, plan.ID, group.ID,
+				spotifyhistory.Decision{Revision: plan.Revision, Action: action})
+			require.NoError(t, err)
+		}
+		plan = approveExecutionFixture(t, s, plan, 1)
+		lease, err := s.ClaimSpotifyExecution(ctx, 1, plan.ID, plan.Revision)
+		require.NoError(t, err)
+		s.RunSpotifyExecution(ctx, plan.ID, lease)
+		status, err := s.GetSpotifyExecution(ctx, 1, plan.ID)
+		require.NoError(t, err)
+		require.Equal(t, spotifyhistory.ExecutionCompleted, status.State)
+		return status
+	}
+	initial := prepare()
+	_, err = s.ChallengeSpotifyPlan(ctx, 1, initial.ID, initial.Revision)
+	require.Error(t, err)
+	partial := run(initial, "exclude")
+	require.EqualValues(t, 1, partial.Committed)
+	require.EqualValues(t, 1, partial.Excluded)
+	require.Zero(t, partial.Pending)
+	next := prepare()
+	require.NotEqual(t, initial.ID, next.ID)
+	var unchanged int
+	err = s.db.QueryRow(`SELECT count(*) FROM spotify_plan_occurrences a
+		JOIN spotify_plan_groups ga ON ga.id=a.group_id
+		JOIN spotify_plan_occurrences b USING(file_digest,ordinal,occurrence_id,portable_origin)
+		JOIN spotify_plan_groups gb ON gb.id=b.group_id WHERE ga.plan=? AND gb.plan=?`,
+		initial.ID, next.ID).Scan(&unchanged)
+	require.NoError(t, err)
+	require.Equal(t, 2, unchanged)
+	final := run(next, "new_recording")
+	require.EqualValues(t, 1, final.Committed)
+	require.EqualValues(t, 1, final.Replayed)
+}
