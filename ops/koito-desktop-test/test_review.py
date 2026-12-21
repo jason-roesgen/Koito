@@ -192,6 +192,14 @@ class ReviewTests(unittest.TestCase):
             self.assertTrue(all(path.read_bytes() == data for path, data in before.items()))
             self.assertEqual(state.stat().st_mode & 0o777, 0o700)
             self.assertEqual((state / "identity.json").stat().st_mode & 0o777, 0o600)
+            saved = {p: p.read_bytes() for p in state.rglob("*") if p.is_file()}
+            diagnostic = subprocess.run([sys.executable, "-I", "-S", "-B", HERE / "diagnose.py"],
+                                        env=env, capture_output=True, text=True, check=True)
+            self.assertEqual(diagnostic.stderr, "")
+            self.assertNotRegex(diagnostic.stdout, r"[0-9]|SYNTHETIC|spotify:|Traceback")
+            self.assertIn("Identical importer evidence across files", diagnostic.stdout)
+            self.assertIn("Same recording near another observation via offline", diagnostic.stdout)
+            self.assertEqual(saved, {p: p.read_bytes() for p in state.rglob("*") if p.is_file()})
 
 
 def terminal(env, directory):
