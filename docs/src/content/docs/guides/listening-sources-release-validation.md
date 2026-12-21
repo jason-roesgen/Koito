@@ -315,6 +315,8 @@ networks:
 
 Use an already authorized registry credential or a short-lived personal access token **(classic)** with only `read:packages`, owned by a GitHub account that can read the private TEST package. The package stays private. Enter the token at the hidden terminal prompt on Pi #2. The temporary Docker config is removed when the pull block exits. [GitHub Container Registry authentication](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry) · [Docker password input](https://docs.docker.com/reference/cli/docker/login/#provide-a-password-using-stdin---password-stdin)
 
+The first digest pull and logout succeeded on Pi #2. Startup stopped before creating `/srv/koito-test` because Docker 29's containerd image store reports the manifest digest as the image ID. The original publisher ZIP was rechecked. The before and after smoke records and registry evidence agree on the OCI config digest. The corrected check verifies both digests using the local image store and verifies the running container's selected manifest. If the accepted image is already present, reuse it and skip registry login and pull. [Moby image inspection implementation](https://github.com/moby/moby/blob/master/daemon/containerd/image_inspect.go)
+
 ```bash
 set -euo pipefail
 cd /srv/koito-test/config
@@ -334,24 +336,43 @@ if grep -Fxq koito-jr-test-koito <<< "$containers" || grep -Fxq koito-jr-test_de
   printf '%s\n' 'The planned TEST container or network name is already in use.' >&2
   exit 1
 fi
-(
-  set +x
-  umask 077
-  auth_dir=$(mktemp -d)
-  trap 'unlink "$auth_dir/config.json"; rmdir "$auth_dir"' EXIT
-  printf '%s\n' '{"auths":{"ghcr.io":{}}}' > "$auth_dir/config.json"
-  read -r -p 'Authorized GitHub username: ' gh_user
-  read -r -s -p 'GHCR read token: ' gh_token
-  printf '\n'
-  printf '%s' "$gh_token" | "${docker_cli[@]}" --config "$auth_dir" login ghcr.io -u "$gh_user" --password-stdin
-  unset gh_token
-  "${docker_cli[@]}" --config "$auth_dir" pull --platform linux/arm64 "$image"
-  "${docker_cli[@]}" --config "$auth_dir" logout ghcr.io
-)
+if ! "${docker_cli[@]}" image inspect --format '{{.Id}}' "$image" >/dev/null 2>&1; then
+  (
+    set +x
+    umask 077
+    auth_dir=$(mktemp -d)
+    trap 'unlink "$auth_dir/config.json"; rmdir "$auth_dir"' EXIT
+    printf '%s\n' '{"auths":{"ghcr.io":{}}}' > "$auth_dir/config.json"
+    read -r -p 'Authorized GitHub username: ' gh_user
+    read -r -s -p 'GHCR read token: ' gh_token
+    printf '\n'
+    printf '%s' "$gh_token" | "${docker_cli[@]}" --config "$auth_dir" login ghcr.io -u "$gh_user" --password-stdin
+    unset gh_token
+    "${docker_cli[@]}" --config "$auth_dir" pull --platform linux/arm64 "$image"
+    "${docker_cli[@]}" --config "$auth_dir" logout ghcr.io
+  )
+fi
 "${docker_cli[@]}" image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | grep -Fx "$image"
-observed=$("${docker_cli[@]}" image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.opencontainers.image.version"}}' "$image")
-test "$observed" = 'linux/arm64 sha256:3bb9efa75078d3d72ce849410cf2aaeddc4a471b7b4be360954d99b216dfa474 537492093811271a726e665f29cf93ae951087a5 ci-arm64-537492093811'
+manifest_digest=${image##*@}
+config_digest=sha256:3bb9efa75078d3d72ce849410cf2aaeddc4a471b7b4be360954d99b216dfa474
+observed=$("${docker_cli[@]}" image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}} {{.Descriptor.Digest}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.opencontainers.image.version"}}' "$image")
+test "$observed" = "linux/arm64 $manifest_digest $manifest_digest 537492093811271a726e665f29cf93ae951087a5 ci-arm64-537492093811"
+ctr_content=(sudo -n ctr --address /run/containerd/containerd.sock --namespace moby content get)
+"${ctr_content[@]}" "$manifest_digest" | python3 -c '
+import hashlib, json, sys
+manifest, config = sys.argv[1:]
+raw = sys.stdin.buffer.read()
+if "sha256:" + hashlib.sha256(raw).hexdigest() != manifest or json.loads(raw)["config"]["digest"] != config:
+    sys.exit("Local manifest or its OCI config digest differs from publisher evidence.")
+' "$manifest_digest" "$config_digest"
+config_hash=$("${ctr_content[@]}" "$config_digest" | sha256sum)
+test "${config_hash%% *}" = "${config_digest#sha256:}"
 "${compose[@]}" up -d --no-build --pull never
+running=$("${docker_cli[@]}" container inspect --format '{{.State.Running}} {{.Image}} {{.ImageManifestDescriptor.Digest}}' koito-jr-test-koito)
+if [[ "$running" != "true $manifest_digest $manifest_digest" ]]; then
+  "${compose[@]}" stop koito
+  exit 1
+fi
 bound_port=$("${docker_cli[@]}" port koito-jr-test-koito 4110/tcp)
 if [[ "$bound_port" != 127.0.0.1:14110 ]]; then
   "${compose[@]}" stop koito
