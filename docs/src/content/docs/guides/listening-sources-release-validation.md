@@ -551,7 +551,7 @@ Configure Wrapped’s TEST Subsonic integration separately. Verify unique record
 
 ## Phase 6.4 desktop archive readiness
 
-**Ready for separately authorized offline inspection only.** On 21 December 2026, a synthetic native AMD64 rehearsal passed on Arch Linux. No personal archive or destination data was used. Keep real Wrapped unopened and ungenerated, including older editions. Never use early open. Premiere Lock protects recap endpoints. Ordinary dashboards, review groups, analytics, logs, exports, database access and saved files can still reveal personal information. Use the offline checks below and keep real-data review output restricted to structural flags and pass/fail decisions.
+**Ready for owner-run offline preparation only.** On 21 December 2026, a synthetic native AMD64 rehearsal passed on Arch Linux. No personal archive or destination data was used. Keep real Wrapped unopened and ungenerated, including older editions. Never use early open. Premiere Lock protects recap endpoints. Ordinary dashboards, review groups, analytics, logs, exports, database access and saved files can still reveal personal information. Use the offline checks below and keep real-data review output restricted to structural flags and pass/fail decisions.
 
 ### Candidate and isolation
 
@@ -568,39 +568,46 @@ The first command creates and removes disposable synthetic instances. The second
 
 This host ran Go 1.27.5 and libvips 8.19.0. The installed headers lack `vips7compat.h`. A build-local header maps bimg’s legacy debug call to the installed `vips_object_print_all`. No system headers, modules or candidate sources are patched. This test covers listening history. Image processing was outside its scope. The temporary environment under `/tmp` is disposable. Before any real staging, agree a durable, access-restricted desktop location outside the checkout for data, WAL, scratch, exports and backups. Check free space, available RAM, storage encryption, retention and the maintenance window. Keep private history off shared, synced and memory-backed scratch.
 
-### First private inspection
+### Phase 6.4.1 owner-run offline sanitization
 
-1. Obtain explicit authorization for **inspection only**. The owner confirms the export is their own Extended Streaming History for one Spotify account, identifies whether any of it was previously imported and whether exact original files or sanitized derivatives were used. No password, Spotify login, music examples or upload is needed. Resolve mixed-owner archives before proceeding.
-2. Keep the original unchanged. Run the following locally. Paste the absolute path without quotes at the hidden prompt. Use the original ZIP or a single audio JSON. ZIP inspection selects regular `Streaming_History_Audio*.json` members without extracting files to disk. Other members stay outside the audio scope. Confirm coverage privately if the export uses other names, includes video, or spans multiple packages. Do not treat an individual file as approval for a complete archive.
+The owner confirmed this is a single-owner export with no prior Koito import. **The owner runs the sanitizer outside Codex.** No archive, file path, manifest, example records or screenshots are needed in chat. This replaces the earlier Go inspection and sanitization commands for private files. The earlier synthetic API exercise remains useful for staged import and transfer testing. Keep the service stopped during sanitization.
+
+Run this single command in a private Arch Linux terminal. The standalone script requires only Python 3 and its standard library. It runs without Git, Go, Koito, databases, network access or telemetry. Isolated mode and disabled site initialization avoid loading local project modules, user startup customizations or third-party packages.
 
 ```bash
-cd /home/jason/Projects/Koito-listening-sources
-./ops/koito-desktop-test/run.sh inspect
+python3 -I -S -B /home/jason/Projects/Koito-listening-sources/ops/koito-desktop-test/sanitize_spotify.py
 ```
 
-3. Stop after this command. The inspector reads the selected input locally, runs the pinned parser and compares a minimized representation in memory. It starts no server, uploads nothing and writes no listener data. Successful output contains only the following flags. A generic STOP indicates unsupported data, a staging limit or ambiguity. Keep paths, content, checksums, filenames, dates and personal statistics private.
+Enter a local absolute path or a path starting with `~/` at the hidden prompt, without quotes or shell escaping. Choose one owner-only ZIP or one audio JSON array. Use a private, non-synced home filesystem with enough free space. The input is opened read-only. The tool rejects symlink inputs. It checks the original file digest again before publishing output.
 
-| Flag | Review |
+- ZIP mode reads regular `Streaming_History_Audio*.json` and legacy `endsong.json` or `endsong_N.json` members in archive order. It never extracts member paths. Other members, including video and account data, are outside the selection. Check coverage privately if exports use different names. Run individual audio JSON files separately if needed. Preserve the resulting directories separately.
+- Success prints only a generated `~/koito-sanitized-…/verified/` location. The `audio/` subdirectory holds one generically named JSON file per selected member. The adjacent private `manifest.json` records the serialization profile, generated names and original-member and output SHA-256 digests. Only audio files are candidates for future staging. Preserve the manifest locally. Never publish it or share the sanitized files. Private music metadata, chronology and reasons remain sensitive.
+- The program verifies every saved byte, reparses the result and checks the exact retained key set, types and values at every original position. It preserves exclusions, repeated observations, JSON nulls, omitted values, numeric spelling and file boundaries. Identical input files stay separate in the output, even though Koito treats exact copies as repeated uploads. Different originals collapsing to one output digest stop the entire operation. No silent merging or artificial changes to make files distinct.
+- A schema stop reports only safe field identifiers when available. Unknown fields, duplicate or case-aliased keys, unexpected types, invalid timestamps or unsafe ZIP entries require review. Share at most the field names. Never send values. Failed processing publishes no verified set. Disregard any `.incomplete` directory after abrupt termination.
+- The utility enforces the staged file and row bounds conservatively. Koito allows 128 files, 16 MiB per file, 2 GiB total input, 128 KiB per record and 1.2 million observations per draft. A later private staging check must also verify the 512 MiB internal spool, 30-minute draft lifetime and combined limits across separate runs. The portable restore upload limit is 1 GiB. Do not split or reorder files automatically.
+
+#### Field review for profile v1
+
+| Decision | Fields and reason |
 |---|---|
-| `unused_fields_present` | An allowlist can remove unrelated fields such as IP, username, device, platform and location. The retained history is still sensitive. |
-| `row_review_required` | Review invalid rows, unsupported media, missing catalog or measurement evidence or unusual offline values privately. A clear flag cannot certify deduplication. |
-| `offline_evidence_present` | Preserve exported time and offline evidence independently. |
-| `identical_files_present` | The draft treats byte-identical files as repeats. Review the intended file set before any upload. |
+| Keep chronology | Preserve `ts` including original offset and up to nine fractional digits. It is the authoritative exported stream end. Preserve nullable `offline` and the exact numeric `offline_timestamp` token. Validated seconds and milliseconds can separate evidence. Missing, null, zero and out-of-range values have different meanings. |
+| Keep recording evidence | Preserve `spotify_track_uri`, `master_metadata_track_name`, `master_metadata_album_artist_name` and `master_metadata_album_album_name`. Preserve version text. A URI identifies a recording across plays. Missing URI or album weakens matching. |
+| Keep playback evidence | Preserve nullable integer `ms_played`, `reason_start`, `reason_end` and nullable `skipped`. Completion and minimum-time policies differ. Measured playback and catalog duration are distinct. |
+| Keep eligibility markers | Preserve episode name, show name, episode URI, audiobook title and URI, chapter title and URI. Their presence can exclude non-music rows. Removing those rows would shift ordinals. |
+| Drop account and context metadata | The reviewed list covers username and user ID variants, IP and country fields, platform, device and user-agent information. None participates in the accepted staged importer’s eligibility or identity rules. |
+| Drop optional flags | `shuffle` and `incognito_mode` are unused by the accepted parser and replay logic. Removing the flags preserves every observation, including private-session rows. If those rows need separate handling, stop before staging. |
+| Stop for new fields | Review additions against the pinned importer before extending the allowlist. The sanitizer does not scan retained catalog strings for personal information or anonymize listening history. |
 
-4. Decide whether to continue. The inspection gate never chooses a policy, creates an account, analyzes a destination or approves a write. If the input exceeds the staged limits, stop. The staged draft allows 128 files, 16 MiB per file, 2 GiB input, 128 KiB per object, 512 MiB of spool and 1.2 million observations, with a 30-minute draft lifetime. The inspector conservatively bounds input before repeated-file elimination. Do not split files or reorder observations silently. Portable restore has a separate 1 GiB limit.
+#### Stable reimport strategy
 
-### Sanitization and identity decision
+The accepted `internal/spotifyhistory/plan.go` derives both the occurrence token and portable origin from the account scope, SHA-256 of the exact uploaded JSON file and original ordinal including exclusions. The ZIP envelope and filename do not enter that seed. Removing only an unused field or changing whitespace still changes the digest. A URI and precise UTC instant yield a candidate. Fingerprints include recording evidence, measured time, start and end reasons, skip and validated offline time. Matching playback evidence alone cannot prove occurrence identity.
 
-Only after approval, `./ops/koito-desktop-test/run.sh sanitize` repeats the hidden prompt. It creates new files under a fresh private `~/.koito-private-*` directory with a private `manifest.sha256-map` from original member digest to derivative digest. Confirm the home filesystem is suitable first. Keep this directory and manifest together. Never stage the manifest. Keep original archives, derivatives and reports out of Git.
+1. Since no prior import exists, choose **one frozen profile-v1 derivative set** as the first and continuing input. Profile v1 writes compact UTF-8, sorted keys, unchanged scalar evidence, array order and a final LF. Keep the original immutable, the exact sanitized files, manifest and utility version in private backup storage.
+2. At a later authorized staging step, use one persistent owner and Spotify account scope. Compare each upload receipt with the corresponding output digest. Use the same files, scope and reviewed policy for retries. Resume an interrupted job through its existing ledger. Preserve SQLite backups for plan state. Recreating a label cannot recover a lost scope.
+3. Never alternate original and sanitized bytes, mix the Go and Python serializations or substitute a regenerated set without checking every digest. Separate runs can have repeating generated filenames. Check all manifests together before staging multiple packages. Stop on conflicting original-to-output mappings. Compare a later overlapping export as new evidence in the existing scope. Preserve multiplicity and require explicit review of changed, ambiguous or near-time matches.
+4. After restore use the Spotify scope recovered from the committed v4 events. Verify immutable identities, source and catalog evidence on a disposable copy before any further import. Portable replay protects known identities. A separately recorded Navidrome listen may still survive alongside a Spotify event.
 
-| Evidence | Preservation rule |
-|---|---|
-| Event chronology | Preserve the original offset-bearing `ts` string with up to nine fractional digits. The UTC stream end remains authoritative. Retain nullable `offline` and the raw numeric `offline_timestamp`. Recognized Unix seconds and milliseconds from 2000 through 2099 normalize to milliseconds. Missing, null, zero and invalid evidence differ. |
-| Identity and catalog | Preserve `spotify_track_uri`, `master_metadata_track_name`, `master_metadata_album_artist_name` and `master_metadata_album_album_name`, including edition text. Title and artist are required for music. Missing album or URI weakens matching. A track URI can identify a recording across many plays. |
-| Playback evidence | Preserve nullable integer `ms_played`, `reason_start`, `reason_end` and nullable `skipped`. Zero differs from missing. Measured listening time and catalog duration have different meanings. |
-| Exclusions and multiplicity | Preserve episode, show, audiobook and chapter markers and URIs, every row including exclusions, original order, repeated occurrences and file boundaries. The inspector rejects duplicate keys, unsupported retained types and different originals that collapse to one derivative. |
-
-**Redaction changes byte identity.** The parser comparison checks event evidence in order. Account scope, exact uncompressed file SHA-256 and original ordinal determine occurrence identity. A derivative can preserve every parsed observation while changing that identity. For a fresh scope use one approved, frozen set of minimized files for all previews, retries and restores. Never alternate originals and derivatives. For prior imports, recover the established scope and exact bytes first. If necessary, seek separate consent to stage the unchanged original locally. The importer discards unrelated provider fields during parsing. Do not assume equivalent reserialization or a new scope is replay-safe.
+Synthetic-only checks covered strict field handling, stable output, exact repeats, redaction collisions, malformed inputs, privacy-safe prompts and original preservation. A separate comparison through the accepted Go parser matched event evidence, replay candidates, fingerprints and all three policy outcomes. Original and sanitized occurrence tokens and portable origins differed as expected. Repeated sanitized outputs matched. No real archive was inspected or processed as part of this preparation.
 
 ### Review, execution and transfer gates
 
