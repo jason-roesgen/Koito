@@ -100,6 +100,8 @@ class IngestTests(unittest.TestCase):
         self.assertNotRegex(out + checked, "PRIVATE|spotify:track:|1578836800|Traceback")
         with preserve.immutable(bundle / "committed/data/koito.db") as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 97)
+        from test_reconcile import exercise
+        exercise(self, bundle)
         # Compare the standalone export with the pinned authenticated endpoint on
         # the disposable source only. No restore or destination access.
         server = i.ImportServer(self.work, d.metadata(self.work/"identity.json")["password"], "unused")
