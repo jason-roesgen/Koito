@@ -45,19 +45,24 @@ class Server:
         self.password = secrets.token_hex(24)
         self.writer = writer
 
-    def call(self, path, body=None, status=200, *, method=None, headers=None, raw=False):
+    def call(self, path, body=None, status=200, *, method=None, headers=None, raw=False,
+             timeout=15, on_line=None):
         default = {"X-Koito-Spotify-Preview": "1", "Content-Type": "application/json"}
         if self.cookie:
             default["Cookie"] = self.cookie
         if body is not None and not isinstance(body, bytes):
             body = json.dumps(body).encode()
-        con = http.client.HTTPConnection(HOST, self.port, timeout=15)
+        con = http.client.HTTPConnection(HOST, self.port, timeout=timeout)
         try:
             con.request(method or ("POST" if body is not None else "GET"), path, body, default | (headers or {}))
             response = con.getresponse()
-            data = response.read()
             if response.status != status:
-                raise RuntimeError(f"Synthetic request {path} expected {status}, received {response.status}")
+                raise RuntimeError(f"Local API expected {status}, received {response.status}")
+            if on_line is not None:
+                for line in response:
+                    on_line(json.loads(line))
+                return
+            data = response.read()
             if path == WEB + "/login":
                 self.cookie = response.getheader("Set-Cookie").split(";", 1)[0]
             if status == 423:
@@ -78,6 +83,7 @@ class Server:
                    KOITO_DISABLE_MUSICBRAINZ="true", KOITO_DISABLE_DEEZER="true",
                    KOITO_DISABLE_COVER_ART_ARCHIVE="true", KOITO_ENABLE_LBZ_RELAY="false",
                    KOITO_NAVIDROME_METADATA="false", KOITO_WRAPPED_SOUNDTRACK="false",
+                   KOITO_FETCH_IMAGES_DURING_IMPORT="false", KOITO_EXPERIMENTAL_SPOTIFY_IMPORT="false",
                    KOITO_WRAPPED_PREMIERE_LOCK="true", KOITO_WRAPPED_PREMIERE_TZ="Europe/Berlin",
                    KOITO_WRAPPED_PREMIERE_AT="12-31T00:00")
         if self.writer:
@@ -98,20 +104,27 @@ class Server:
             self.call(WEB + "/login", {"username": "phase64", "password": self.password}, 204)
             self.lock()
             if not self.writer:
-                result = self.call(SP + "/plans/disposable/execution/start", {"revision": 1}, 403)
-                assert result["error"] == "Spotify execution is disabled"
+                self.check_disabled()
             return self
         except BaseException:
             self.close()
             raise
 
-    def lock(self):
+    def check_disabled(self):
+        result = self.call(SP + "/plans/disposable/execution/start", {"revision": 1}, 403)
+        assert result["error"] == "Spotify execution is disabled"
+
+    def premiere_status(self):
         state = self.call(WEB + "/wrapped/premiere")
         year = state["year"]
         unlock = dt.datetime(year, 12, 31, tzinfo=ZoneInfo("Europe/Berlin"))
         assert state["timezone"] == "Europe/Berlin" and dt.datetime.fromisoformat(state["unlock_at"]) == unlock
         # Never request a report after the scheduled unlock.
         assert state["locked"]
+        return state
+
+    def lock(self):
+        year = self.premiere_status()["year"]
         if self.path == ROOT / "empty-test":
             return  # The prepared operator environment only checks lock metadata.
         body = self.call(WEB + f"/wrapped?year={year}&tz=Europe/Berlin", status=423)

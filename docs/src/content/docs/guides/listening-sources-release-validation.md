@@ -551,7 +551,7 @@ Configure Wrapped’s TEST Subsonic integration separately. Verify unique record
 
 ## Phase 6.4 desktop archive readiness
 
-**Ready for owner-run offline preparation only.** On 21 December 2026, a synthetic native AMD64 rehearsal passed on Arch Linux. No personal archive or destination data was used. Keep real Wrapped unopened and ungenerated, including older editions. Never use early open. Premiere Lock protects recap endpoints. Ordinary dashboards, review groups, analytics, logs, exports, database access and saved files can still reveal personal information. Use the offline checks below and keep real-data review output restricted to structural flags and pass/fail decisions.
+**Ready for owner-run Desktop TEST planning only.** On 21 December 2026, a synthetic native AMD64 rehearsal passed on Arch Linux. No personal archive or destination data was used in the rehearsal. Keep real Wrapped unopened and ungenerated, including older editions. Never use early open. Premiere Lock protects recap endpoints. Ordinary dashboards, review groups, analytics, logs, exports, database access and saved files can still reveal personal information. Keep real-data review output restricted to structural flags and pass/fail decisions.
 
 ### Candidate and isolation
 
@@ -608,6 +608,30 @@ The accepted `internal/spotifyhistory/plan.go` derives both the occurrence token
 4. After restore use the Spotify scope recovered from the committed v4 events. Verify immutable identities, source and catalog evidence on a disposable copy before any further import. Portable replay protects known identities. A separately recorded Navidrome listen may still survive alongside a Spotify event.
 
 Synthetic-only checks covered strict field handling, stable output, exact repeats, redaction collisions, malformed inputs, privacy-safe prompts and original preservation. A separate comparison through the accepted Go parser matched event evidence, replay candidates, fingerprints and all three policy outcomes. Original and sanitized occurrence tokens and portable origins differed as expected. Repeated sanitized outputs matched. No real archive was inspected or processed as part of this preparation.
+
+### Phase 6.4.2 owner-run Desktop TEST review
+
+The owner reported verified Phase 6.4.1 output after 36 seconds. Run the following **outside Codex**, from a private Arch terminal with a local, non-synced home directory. The native build uses the dependencies above and the local Go cache. No Docker, SSH, browser or external credentials are needed.
+
+```bash
+/home/jason/Projects/Koito-listening-sources/ops/koito-desktop-test/run.sh review
+```
+
+1. At the hidden prompt enter the absolute or `~/` path to the sanitizer's **`verified/` directory** containing `manifest.json` and `audio/`. Use no quotes or escaping. Never enter the ZIP, an individual audio path or a directory belonging to anyone else. Do not send any paths or output files to chat.
+2. The launcher checks the v1 manifest format, one-to-one digest mappings, complete file set and every output SHA-256 before parsing history. It verifies the retained schema and exact canonical bytes in memory. It opens inputs read-only and rechecks digests at upload and after shutdown. The manifest is unsigned. This checks consistency with the owner's saved output. It cannot authenticate a jointly replaced manifest and audio set or verify the original-member digests without reading originals.
+3. Choose **one** review policy. `completed` requires `trackdone` and can include zero or unknown measured time. `positive` requires positive measured playback and can include skips. `minimum` prompts for a whole-second threshold and includes measurements at or above it. Media and validity exclusions still apply. Enter cancels at the policy prompt. No policy selection approves an import.
+4. Allow several minutes for a cold build and budget roughly 5–15 minutes for planning and verification. This is a planning allowance based on synthetic exercises. The private runtime is unknown. Coarse percentages and estimated remaining time cover the current step only. Database staging, plan publication and integrity checks may run quietly. Draft lifetime is 30 minutes, analysis has a 12-minute deadline and the launcher limits its API session to 45 minutes. Avoid sleep during the session.
+5. Expect **Unapproved review saved** and **TEST is stopped** on success. The owner sees only review flags for eligibility exclusions, duplicate or replay evidence, unresolved catalog choices and possible timestamp overlap. Stop here even if no flags appear. Do not open the dashboard or issue decisions, challenges, confirmations or start requests. A failure or interruption is never approval. Keep the state and retry with the identical inputs and policy after resolving the cause.
+
+The mode-0700 directory `~/.koito-jr-desktop-test/` contains private `data/koito.db` and its SQLite sidecars, `scratch/`, `identity.json` (random password, pinned build, manifest digest and persistent scope) and `review.json` (last successful plan reference, revision, expiry, policy and flags). Allow at least 12 GiB free at startup. Keep this entire directory private and preserve it when stopped. Plan rows contain sensitive metadata. The temporary build is discarded. The launcher rejects concurrent use, a changed manifest, a missing bound database or an already populated listening catalog. It never recreates a missing bound account by label.
+
+The loopback API receives only explicit settings. It requires login, disables startup imports, external metadata, artwork fetching, relays and Spotify execution, and sets the Berlin December 31 midnight lock before startup. The launcher refuses startup in the hour before premiere or after unlock that year. It checks lock metadata and the disabled writer without requesting a recap. The review client allows only the specific session, status, scope, draft, plan-read and disabled-gate probe routes it needs.
+
+The launcher reconciles upload receipts against the saved plan, including exact-file retries. It checks eligibility partitions, SQLite integrity, foreign keys and migration 020. After shutdown it verifies the absence of approvals, executions, catalog tracks and listens, checks every eligible occurrence is pending and recomputes both identities from the original ordinal, file digest and account scope. Unapproved plans expire after 24 hours. Repeat with the same frozen set and policy to reuse a current plan or regenerate an expired one within that scope. The saved reference alone cannot authorize execution.
+
+The overlap screen flags distinct eligible occurrences with the same recording key within two stored seconds, comparing both exported and validated offline times. This heuristic can flag valid separate observations and miss other versions, larger offsets or different keys. It never removes rows. Repeated observations across different files may still be kept by the writer. **Destination overlap remains unassessed.** No Navidrome history is available to this isolated instance. Hold decisions requiring destination evidence for the separate owner-only comparison below.
+
+Regression check for maintainers using generated fixtures and a disposable home only: `python3 -I -S -B ops/koito-desktop-test/test_review.py --native`. This exercises the hidden terminal prompts twice, stable identities, privacy-safe output, disabled execution and unchanged inputs.
 
 ### Review, execution and transfer gates
 

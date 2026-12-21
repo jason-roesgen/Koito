@@ -5,19 +5,24 @@ ulimit -c 0
 cd -- "$(dirname -- "$0")/../.."
 source_id=537492093811271a726e665f29cf93ae951087a5
 case "${1:-}" in
-  rehearse|prepare|inspect|sanitize) ;;
-  *) echo "Usage: $0 rehearse|prepare|inspect|sanitize" >&2; exit 2 ;;
+  rehearse|prepare|inspect|sanitize|review) ;;
+  *) echo "Usage: $0 rehearse|prepare|inspect|sanitize|review" >&2; exit 2 ;;
 esac
 [[ $# == 1 ]]
+if [[ $1 == review ]]; then
+  echo "Building the pinned native review API offline. Allow a few minutes for a cold build."
+fi
 root=$(mktemp -d /tmp/koito-phase64.XXXXXXXX)
 trap 'rm -rf -- "$root"' EXIT
 export GOPROXY=off GOWORK=off GOTOOLCHAIN=local GOFLAGS='' GOENV=off
 if [[ ! -w $(go env GOCACHE) ]]; then export GOCACHE="$root/go-cache"; fi
 git --no-replace-objects archive "$source_id" go.mod go.sum cmd db engine imagecache internal queue assets |
   tar -x -C "$root"
-cp ops/koito-desktop-test/{inspect.go,inspect_test.go,rehearse.py} "$root/"
+cp ops/koito-desktop-test/{inspect.go,inspect_test.go,rehearse.py,review.py,sanitize_spotify.py} "$root/"
 cd "$root"
-go build -mod=readonly -buildvcs=false -o inspect inspect.go
+if [[ $1 != review ]]; then
+  go build -mod=readonly -buildvcs=false -o inspect inspect.go
+fi
 if [[ $1 == inspect || $1 == sanitize ]]; then
   # Keep local paths out of process arguments and shell history.
   read -r -s -p 'Absolute path to your own Extended Streaming History audio JSON or ZIP: ' input
@@ -32,8 +37,12 @@ if [[ ! -f $(pkg-config --variable=includedir vips)/vips/vips7compat.h ]]; then
   export CPATH="$root/compat"
 fi
 go build -mod=readonly -buildvcs=false -ldflags "-X main.Version=desktop-test-$source_id" -o koito ./cmd/api
-go test -mod=readonly inspect.go inspect_test.go
 printf '%s\n' "$source_id" > SOURCE
+if [[ $1 == review ]]; then
+  python3 -I -S -B -u review.py
+  exit
+fi
+go test -mod=readonly inspect.go inspect_test.go
 if [[ $1 == prepare ]]; then
   python3 -I -B rehearse.py --prepare
   trap - EXIT
