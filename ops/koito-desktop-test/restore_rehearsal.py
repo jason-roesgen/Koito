@@ -1,10 +1,12 @@
 """Owner-only, unfiltered portable restore on a fresh isolated fork. No API startup."""
 from collections import Counter, defaultdict
+from contextlib import closing
 import json
 import os
 from pathlib import Path
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 
@@ -13,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 import reconcile as c
 from reconcile import d, i, p, r, require
 
+RESTORE_SOURCE = "c5f0c0761bff73c251c3498f06211cf71a70f6fc"
 FAILURES = {
     20: "Catalog details differ for an otherwise matching entity.",
     21: "Multiple exact destination catalog matches.",
@@ -22,7 +25,24 @@ FAILURES = {
     25: "Restore or replay result differs from the verified plan.",
     26: "Preview failed the rollback digest check.",
     27: "Matching track has conflicting catalog duration. Preserve both inputs for review.",
+    28: "Insufficient independent recording evidence to retain the destination length.",
 }
+
+
+def verify_stopped_sources(home, tmp, files):
+    # Reproduce the original online backups one at a time, including committed
+    # WAL pages. Compare to the verified inventory, never raw live main files.
+    for folder, saved, names in ((d.STATE, "review", p.REVIEW_FILES),
+                                 (i.WORK, "committed", p.WORK_FILES)):
+        base = home/folder
+        with d.locked_database(base, names) as db:
+            for name in names:
+                require(i.checksum(base/name) == files[saved+"/"+name])
+            copy = tmp/(saved+".db")
+            with closing(sqlite3.connect(copy)) as dest:
+                db.backup(dest)
+            require(i.checksum(copy) == files[saved+"/data/koito.db"])
+            copy.unlink()
 
 
 def screen(src, dst):
@@ -135,10 +155,48 @@ def projection(db, schema):
         for key, artist, primary in db.execute(f"SELECT {kind}_id,artist_id,is_primary FROM {schema}.artist_{kind}s"):
             links[key][artists[artist], bool(primary)] += 1
         credits[kind] = links
-    albums = {key: (mbid, bool(various), aliases["release"][key], credits["release"][key])
+    albums = {key: (mbid, bool(various), frozenset(aliases["release"][key]), frozenset(credits["release"][key].items()))
               for key, mbid, various in db.execute(f"SELECT id,musicbrainz_id,various_artists FROM {schema}.releases")}
-    return {key: (album, (mbid, duration, aliases["track"][key], credits["track"][key], albums[album]))
+    return {key: (album, (mbid, duration, frozenset(aliases["track"][key]), frozenset(credits["track"][key].items()), albums[album]))
             for key, mbid, duration, album in db.execute(f"SELECT id,musicbrainz_id,duration,release_id FROM {schema}.tracks")}
+
+
+def without_duration(signature):
+    return signature[0], *signature[2:]
+
+
+def duration_category(incoming, existing):
+    if incoming < 0 or existing < 0:
+        return "Nonstandard negative catalog value"
+    if not incoming:
+        return "Unknown incoming, known destination" if existing else "Both unknown"
+    if not existing:
+        return "Known incoming, unknown destination"
+    return "Equal known lengths" if incoming == existing else "Different known lengths"
+
+
+def duration_screen(src, dst):
+    # Preflight over exact structural projections, before the pinned matcher
+    # consumes file-local references. Never select one of several candidates.
+    index = defaultdict(list)
+    for _, signature in projection(dst, "main").values():
+        index[without_duration(signature)].append(signature[1])
+    source = projection(src, "main")
+    counts = Counter()
+    for track, in src.execute("SELECT DISTINCT track_id FROM listens"):
+        _, signature = source[track]
+        lengths = index.get(without_duration(signature), ())
+        if not lengths:
+            counts["No exact projection"] += 1
+        elif len(lengths) > 1:
+            counts["Multiple exact projections"] += 1
+        else:
+            counts[duration_category(signature[1], lengths[0])] += 1
+    print("Catalog length screening · incoming recordings, exact non-duration details")
+    for label in ("Unknown incoming, known destination", "Known incoming, unknown destination",
+                  "Both unknown", "Equal known lengths", "Different known lengths",
+                  "Nonstandard negative catalog value", "Multiple exact projections", "No exact projection"):
+        print(label + " · " + d.band(counts[label], sum(counts.values())))
 
 
 def fragments(db, kind):
@@ -154,11 +212,17 @@ def catalog_bands(db, mapping, matches):
     incoming = projection(db, "incoming")
     combined = projection(db, "main")
     prior = {row[0] for row in db.execute("SELECT id FROM prior.tracks")}
+    retained = 0
     reused, fragmented, uncertain, releases = set(), set(), set(), {}
     for track, target in mapping.items():
         album, signature = incoming[track]
         local_album, observed = combined[target]
-        require(signature == observed and releases.setdefault(album, local_album) == local_album)
+        require(without_duration(signature) == without_duration(observed))
+        require(releases.setdefault(album, local_album) == local_album)
+        if signature[1] != observed[1]:
+            # preserved() already required the entire original row to be unchanged.
+            require(target in prior and signature[1] == 0 and observed[1] > 0)
+            retained += 1
         if target in prior:
             reused.add(track)
             # Exact portable details alone cannot establish semantic identity.
@@ -174,6 +238,7 @@ def catalog_bands(db, mapping, matches):
         JOIN incoming.listens ON tracks.id=listens.track_id)""").fetchone()[0]
     return [
         ("Existing recording reuse", len(reused), len(mapping)),
+        ("Known destination catalog length retained for unknown input", retained, len(mapping)),
         ("New recording identities", len(mapping)-len(reused), len(mapping)),
         ("Potential recording fragmentation", len(fragmented), len(mapping)),
         ("Uncertain recording reuse", len(uncertain), len(mapping)),
@@ -219,8 +284,12 @@ def run(home, bundle):
         spotify = bundle/"committed/data/koito.db"
         reserve = c.RESERVE + 2*control.stat().st_size + 4*(stream.stat().st_size + spotify.stat().st_size)
         require(shutil.disk_usage(root).free > reserve)
+        print("Checking stopped review and Spotify working databases against preserved snapshots…")
+        verify_stopped_sources(home, tmp, files)
+        print("Verified · original baseline, control, recovery inventory and stopped sources.")
         print("Preparing the private overlap ledger. No automatic exclusion or merge decisions.")
         with p.immutable(spotify) as src, p.immutable(control) as dst:
+            duration_screen(src, dst)
             counts, total, pairs, matches = screen(src, dst)
         print("Potential independently keyed overlaps · " + d.band(counts["possible"], total))
         print("This disposable restore includes all committed events, including uncertain candidates.")
@@ -242,7 +311,7 @@ def run(home, bundle):
         require(i.checksum(original) == receipt["sha256"] and i.checksum(control) == binding["sha256"])
         require(r.read_file(bundle/p.INDEX, 128*1024) == index and p.inventory(bundle) == files)
         require(i.checksum(ledger) == ledger_hash and shutil.disk_usage(root).free > c.RESERVE)
-        r.store(stage/"verified.json", dict(source=d.SOURCE, control=binding["sha256"],
+        r.store(stage/"verified.json", dict(source=d.SOURCE, restore_source=RESTORE_SOURCE, control=binding["sha256"],
                 stream=files[p.STREAM], combined=i.checksum(path), ledger=ledger_hash, bands=report))
         for file in (path, stage/"verified.json"):
             file.chmod(0o400)
@@ -263,6 +332,7 @@ def main():
     try:
         require(__debug__ and sys.stdin.isatty() and sys.stdout.isatty())
         require((ROOT/"SOURCE").read_text().strip() == d.SOURCE)
+        require((ROOT/"RESTORE_SOURCE").read_text().strip() == RESTORE_SOURCE)
         run(Path.home(), p.prompt("Verified recovery bundle directory"))
     except (Exception, KeyboardInterrupt):
         print("STOP · Rehearsal not accepted. Keep the original bundle, baseline and control.", file=sys.stderr)

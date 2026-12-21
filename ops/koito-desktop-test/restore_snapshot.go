@@ -111,6 +111,8 @@ func run() int {
 		if err != nil {
 			if errors.Is(err, portable.ErrConflict) {
 				switch {
+				case strings.Contains(err.Error(), "insufficient track identity"):
+					return 28
 				case strings.Contains(err.Error(), "matching track has different catalog details"):
 					return 27
 				case strings.Contains(err.Error(), "different catalog details"):

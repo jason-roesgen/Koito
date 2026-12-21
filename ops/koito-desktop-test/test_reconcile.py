@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
 import unittest
@@ -102,10 +103,11 @@ def exercise(case, bundle):
         case.assertEqual(db.execute("SELECT count(DISTINCT track_id) FROM listens WHERE source='spotify'").fetchone()[0], 2)
         case.assertTrue(db.execute("SELECT 1 FROM listens WHERE track_id=10 AND source='spotify'").fetchone())
         case.assertFalse(db.execute("SELECT 1 FROM listens WHERE user_id<>17").fetchone())
-    # A legacy catalog duration cannot be replaced with Spotify playback time.
-    # Exercise the genuine pinned conflict on another wholly synthetic control.
+    # Reproduce the original duration conflict on another synthetic control.
     other = case.home/"duration-case"
     other.mkdir()
+    for folder in (c.d.STATE, c.i.WORK):
+        shutil.copytree(case.home/folder, other/folder)
     workspace = other/c.WORK
     workspace.mkdir(mode=0o700)
     for name in ("baseline", "control", "scratch", "rehearsal"):
@@ -120,9 +122,28 @@ def exercise(case, bundle):
     env = dict(case.env, HOME=str(other))
     run_terminal(env, [HERE/"run.sh", "reconcile"], [
         (b"bundle directory (hidden, absolute or ~/ path, no quotes): ", bytes(bundle))])
-    with case.assertRaisesRegex(RuntimeError, "conflicting catalog duration"):
-        restore(b"RESTORE DISPOSABLE", env)
-    case.assertFalse(list((workspace/"rehearsal").iterdir()))
+    original_digest = c.i.checksum(variant)
+    control_digest = c.i.checksum(workspace/"control/migrated/koito.db")
+    output = restore(b"RESTORE DISPOSABLE", env)
+    case.assertIn("Verified · original baseline, control, recovery inventory and stopped sources.", output)
+    case.assertIn("Unknown incoming, known destination · 5% or greater", output)
+    case.assertIn("Known destination catalog length retained for unknown input · 5% or greater", output)
+    case.assertIn("identical replay added no events", output)
+    case.assertNotRegex(output, r"PRIVATE|spotify:track:|15778368|Traceback|1201|213")
+    case.assertEqual(original_digest, c.i.checksum(variant))
+    case.assertEqual(control_digest, c.i.checksum(workspace/"control/migrated/koito.db"))
+    case.assertEqual(original_inventory, c.p.inventory(bundle))
+    fork, = (workspace/"rehearsal").iterdir()
+    with c.p.immutable(fork/"koito.db") as db:
+        case.assertEqual(db.execute("SELECT duration FROM tracks WHERE id=10").fetchone()[0], 213)
+        case.assertTrue(db.execute("""SELECT 1 FROM listens WHERE track_id=10 AND source='spotify'
+            AND measured_ms=40000 AND spotify_offline_ms IS NOT NULL""").fetchone())
+        case.assertTrue(db.execute("SELECT 1 FROM listens WHERE track_id=10 AND source='unknown'").fetchone())
+    with contextlib.closing(sqlite3.connect(other/c.i.WORK/"data/koito.db")) as db:
+        db.execute("PRAGMA user_version=999")
+    with case.assertRaises(c.d.Stop):
+        restore_checks.verify_stopped_sources(other, workspace/"scratch", original_inventory)
+    (workspace/"scratch/committed.db").unlink()
     case.assertFalse(list((workspace/"scratch").iterdir()))
 
 
@@ -146,6 +167,14 @@ def events(rows):
 
 
 class Comparison(unittest.TestCase):
+    def test_duration_categories(self):
+        for pair, category in (((0, 1), "Unknown incoming, known destination"),
+                               ((1, 0), "Known incoming, unknown destination"),
+                               ((0, 0), "Both unknown"), ((1, 1), "Equal known lengths"),
+                               ((1, 2), "Different known lengths"), ((1, 1000), "Different known lengths"),
+                               ((-1, 0), "Nonstandard negative catalog value")):
+            self.assertEqual(restore_checks.duration_category(*pair), category)
+
     def test_restored_evidence_and_scoped_aggregation(self):
         spotify = row(2, 102, source="spotify", measured_ms=12345,
                       spotify_timestamp_evidence='{"offline_unix_ms":1000}')

@@ -4,6 +4,7 @@ umask 077
 ulimit -c 0
 cd -- "$(dirname -- "$0")/../.."
 source_id=537492093811271a726e665f29cf93ae951087a5
+restore_id=c5f0c0761bff73c251c3498f06211cf71a70f6fc
 case "${1:-}" in
   rehearse|prepare|inspect|sanitize|review|ingest|preserve|verify-preservation|reconcile|restore-rehearsal) ;;
   *) echo "Usage: $0 rehearse|prepare|inspect|sanitize|review|ingest|preserve|verify-preservation|reconcile|restore-rehearsal" >&2; exit 2 ;;
@@ -16,7 +17,9 @@ root=$(mktemp -d /tmp/koito-phase64.XXXXXXXX)
 trap 'rm -rf -- "$root"' EXIT
 export GOPROXY=off GOWORK=off GOTOOLCHAIN=local GOFLAGS='' GOENV=off
 if [[ ! -w $(go env GOCACHE) ]]; then export GOCACHE="$root/go-cache"; fi
-git --no-replace-objects archive "$source_id" go.mod go.sum cmd db engine imagecache internal queue assets |
+build_id=$source_id
+if [[ $1 == restore-rehearsal ]]; then build_id=$restore_id; fi
+git --no-replace-objects archive "$build_id" go.mod go.sum cmd db engine imagecache internal queue assets |
   tar -x -C "$root"
 cp ops/koito-desktop-test/{inspect.go,inspect_test.go,rehearse.py,review.py,sanitize_spotify.py,diagnose.py,ingest.py,preserve.py,export_snapshot.go,reconcile.py,reconcile_snapshot.go,snapshot_source.py,restore_snapshot.go,restore_rehearsal.py} "$root/"
 cd "$root"
@@ -28,6 +31,7 @@ if [[ $1 == preserve || $1 == verify-preservation || $1 == reconcile || $1 == re
       echo "Building the pinned offline migration and comparison tools…"
       go build -mod=readonly -buildvcs=false -o reconcile-snapshot reconcile_snapshot.go export_projection.go
       if [[ $1 == restore-rehearsal ]]; then
+        printf '%s\n' "$build_id" > RESTORE_SOURCE
         # Use the pinned restore implementation including its replay-link writer.
         sed 's/^package sqlite$/package main/' internal/db/sqlite/portable_restore.go > restore_projection.go
         sed -n '/^func saveSpotifyReplayLink(/,/^}/p' internal/db/sqlite/spotify_batch.go >> restore_projection.go
