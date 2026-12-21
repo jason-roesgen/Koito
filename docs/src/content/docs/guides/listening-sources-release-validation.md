@@ -1,6 +1,6 @@
 ---
 title: Listening Sources release validation
-description: Phase 6 candidate approval, image identity, isolated Raspberry Pi testing, and recovery for Koito JR.
+description: Koito JR candidate validation, Raspberry Pi evidence, desktop Spotify privacy checks and portable recovery.
 ---
 
 ## Phase 6.1 · Local candidate audit
@@ -427,9 +427,85 @@ PY_SQL
 
 Record the image digest with the backup and retain the verified archive on separate approved storage. From `/srv/koito-test/config`, restart the unchanged TEST baseline with `sudo docker compose -p koito-jr-test up -d --no-build --pull never` or remove only this project’s containers and bridge with `sudo docker compose -p koito-jr-test down`. The TEST data, scratch, local backup files and pulled image persist. For a recovery drill, unpack a verified archive to a fresh path, use a distinct project and free loopback port if running both, and validate login, counts and archives against the compatible digest. For an upgrade rollback, use the matching pre-upgrade backup and its separately approved prior digest on the restored path. Keep the failed or newer dataset available for reconciliation.
 
+### Phase 6.3C.1 · Physical ARM64 functional acceptance
+
+Accepted on 21 December 2026 on the existing Pi 4 #2 TEST deployment, using the approved ARM64 manifest and migration 020. The fixture contained 1,200 generated observations across 24 recordings. The execution ledger recorded 960 commits and 240 policy exclusions. Reanalysis and execution of the exact archive replayed all 960 occurrences and committed zero additional events.
+
+Authenticated Spotify analytics and the 676,338-byte portable v4 export agreed on 960 events and 58,294,080 measured milliseconds. Every exported event matched the fixture's timestamp, fractional precision, duration and Spotify import attribution. The export preserved 320 validated offline instants. SQLite quick check and the foreign-key check passed. The restored TEST instance returned HTTP 200 for health, HTTP 403 for disabled Spotify execution, and spoiler-free HTTP 423 for current-year Wrapped, with the unlock set to December 31 at 00:00 Europe/Berlin.
+
+The terminal output was not retained with the run evidence, so C.1 throughput and peak resource observations remain unrecorded. Phase 6.3C.2 retains its timing and resource measurements separately. See the extended campaign below for the final physical scope.
+
+### Phase 6.3C.2 · Bounded mixed workload
+
+Accepted on 21 December 2026 on Pi 4 #2 using the approved ARM64 TEST image, ext4 microSD, a two-CPU quota, 1 GiB memory limit and zero container swap. The fixture staged 1,200 synthetic Spotify observations covering 24 recordings in four files totaling 413,600 bytes. The reviewed job committed 960 events and excluded 240. Its terminal status arrived after 8.45 s, about 113.5 committed events/s including polling. Upload, analysis and review-to-confirm took 0.08 s, 3.70 s and 0.32 s respectively.
+
+| Observation | Result |
+|---|---|
+| ListenBrainz acknowledgement latency | 45 requests, with p50 27.48 ms, p95 1,480.72 ms and max 1,671.04 ms. 12 distinct submissions began while the writer reported running. There were five deliberate repeat submissions and no HTTP 503 responses or automatic retries. |
+| Authenticated analytics latency | 161 source-aware overview and hourly requests, with p50 18.48 ms, p95 35.49 ms and max 46.05 ms. 130 began while the writer reported running. |
+| Memory | 32.95 MiB peak container cgroup memory. |
+| SQLite and storage | Database grew from 3.21 MiB to 3.79 MiB. WAL grew from 12.10 KiB to a sampled peak of 8.00 MiB. Sampled allocated data and scratch bytes grew by up to 9.13 MiB. End-of-run filesystem free space was 8.74 MiB below the starting reading. |
+| Temperature and throttling | 39.92 °C at the first sample and 43.82 °C at peak across 76 samples. Throttling flags were `0x0` before and after. |
+
+The 45 acknowledged scrobble requests reconciled to 40 distinct persisted events with zero lost acknowledgements and zero duplicates. One acknowledged warm-up listen was verified separately. Portable v4 retained all 960 new Spotify events, 58,294,080 measured milliseconds and 320 offline instants, with source and provenance correct. Source-aware totals and the execution ledger agreed with the export. SQLite quick check and foreign-key checks passed. The container returned to the baseline configuration and verified HTTP 200 for health, HTTP 403 for disabled Spotify execution and a spoiler-free HTTP 423 for current-year Wrapped.
+
+The single-run scrobble latency tail is an unresolved performance observation. The later SSD result also shows elevated latency. Its cause remains unverified. This checkpoint covers the bounded microSD workload. Long runs, larger import and restore campaigns, and recovery under sustained load remain pending.
+
+### Phase 6.3C.3 · Cancellation and recovery
+
+Accepted on 21 December 2026 on Pi 4 #2. The campaign used the cached ARM64 TEST manifest, separate loopback-only disposable containers and data paths, the same resource limits as TEST, and 1,200 synthetic observations across 24 recordings. The original TEST instance and its backups were preserved.
+
+| Check | Observed result |
+|---|---|
+| Cancellation | The worker paused after 128 commits, with 832 pending and 240 excluded. It took 0.92 s from initial start to the paused observation. |
+| Interrupted execution | A deliberate SIGKILL exited with status 137. SQLite retained 192 commits and 768 pending. After restart the expired lease became resumable in 29.73 s. |
+| Resume and replay | Resumption completed with 960 committed, 240 excluded and zero pending. A second exact-file plan replayed all 960 occurrences and added zero events. |
+| Staged portable v4 restore | The 676,338-byte export restored 960 events in 8.94 s. Applying it again on a copy replayed 960 in 0.93 s and added zero events. Re-exports matched every event and catalog reference, including fractional timestamps, 58,294,080 measured milliseconds, and 320 offline timestamps. The portable destination had zero writer jobs. |
+| SQLite backup recovery | The 3,379,200-byte snapshot passed its recorded SHA-256. A separate copy booted with migration 020, 960 events and both completed writer jobs. Its portable re-export matched the source. SQLite integrity and foreign-key checks passed on the restore and backup destinations. |
+| Resource peaks | Across the runs, container memory peaked at 36.40 MiB, SQLite at 3.22 MiB, WAL at 4.63 MiB, sampled disposable allocation at 8.63 MiB, and CPU temperature at 43.82 °C. Throttling flags were `0x0` before and after. |
+
+Two launcher checks needed correction. The first upload sent the wrong content type. The next launcher used a source-only execution-ledger assertion on the portable destination, where restored events exist independently of writer jobs. The completed checks reused the verified artifacts and preserved the first restored database.
+
+The disposable containers were removed and the original TEST service again returned HTTP 200 for health, HTTP 403 for disabled Spotify execution and a spoiler-free HTTP 423 for current-year Wrapped. This completes the bounded microSD recovery gate. The later shared-host SSD comparison stopped at a safety guard.
+
+### Extended microSD run and SSD comparison
+
+On 21 December 2026, the Pi 4 #2 microSD passed the 10,000-observation extended fixture. Its 50,000-observation run stopped at the scrobble contention guard and paused at a committed batch boundary. The pause remains in the retained disposable database. The original TEST instance is healthy, with Spotify execution disabled and Premiere Lock enforced.
+
+| Observation | 10,000 microSD | 50,000 microSD, partial |
+|---|---:|---:|
+| Committed / excluded / pending | 7,930 / 2,070 / 0 | 24,896 / 10,175 / 14,929 |
+| Writer | 124.34 s, 63.8 commits/s | Paused, with no recorded full-run throughput |
+| Exact Spotify replay | 1,586 replays, zero new commits | Zero replays before pause |
+| Scrobble p50 / p95 / max during writer | 356.09 / 1,261.37 / 3,035.52 ms | 505.51 / 2,894.28 / 6,114.08 ms |
+| Control scrobble p95 | 36.61 ms | 35.97 ms |
+| Analytics p95 during writer | 125.23 ms | 382.60 ms |
+| Peak cgroup memory / peak WAL | 193.62 MiB / 144.80 MiB | 503.18 MiB / 390.37 MiB |
+| Peak temperature | 50.15 °C | 53.07 °C |
+
+The 10,000 run reconciled 215 acknowledged scrobble requests to 199 distinct events. Its observed single-batch progress intervals were 499.20 ms at p50 and 840.75 ms at p95, including polling and worker delay. For the retained 50,000 run, a read-only SQLite check matched all 24,896 committed events against their synthetic timestamps, measured durations, and Spotify provenance. It verified 8,298 offline instants and 4,689,683,531 measured milliseconds. Quick check and foreign keys passed. The 459 acknowledged scrobble requests included 35 deliberate repeats, consistent with 424 stored distinct timestamps. The partial run retained aggregate request evidence. Both runs saw zero HTTP 503s, no logged kernel storage errors and no Raspberry Pi throttling flags. The latency difference between control and mixed traffic establishes contention during the tested workload. Its cause remains open.
+
+#### Pi 1 SSD partial run acceptance
+
+**Physical synthetic campaign closed, 21 December 2026.** Accept the persisted subset and its correctness. Full SSD completion and production concurrency remain open. The shared-host stop does not establish a defect or a storage bottleneck. Preserve retained fixtures and verified backups. Keep the guards unchanged and schedule no further Pi runs under this campaign.
+
+Pi 4 #1 shared the SanDisk boot SSD with existing services. The disposable benchmark used the accepted ARM64 digest, its own network, fresh SSD data and scratch paths, loopback HTTP, two CPUs, 1 GiB RAM and zero container swap. The host swap guard stopped the 10,000-observation workload at a committed batch boundary. The following evidence comes from the operator’s independent read-only audit of the retained database.
+
+| Check | Result |
+|---|---|
+| Input | 7,930 planned writes + 2,070 excluded = 10,000 observations |
+| Writer | 7,264 committed + 666 pending + 0 replayed = 7,930 planned |
+| Spotify evidence | 1,342,716,664 measured milliseconds and 2,418 offline timestamps |
+| Persisted history | 7,264 Spotify + 124 distinct ListenBrainz = 7,388 listens. Zero missing or unexpected events in the audited subset |
+| Database | Migration 020, SQLite integrity and foreign keys passed |
+| Scrobble p95 | Control 39.49 ms, mixed 1,852.19 ms. Zero HTTP 503 responses |
+| Existing services | Both Koito services remained healthy |
+
+Pi #2 completed the comparable 10,000 run with 36.61 ms control and 1,261.37 ms mixed p95. Different host activity and the shorter SSD run prevent attributing the difference to storage or application code. No full-run SSD throughput, replay pass or 50,000-observation SSD result is claimed. The SSD campaign used no existing Koito data mounts. Defer a verified STAGING database and configuration backup to immediately before the actual authorized upgrade.
+
 ### Physical storage and workload progression
 
-Phase 6.4 should start after the isolated startup and small physical smoke pass. Run the 5,000-observation reviewed Spotify fixture first, then the mixed synthetic load. Move sustained import, restore, upgrade and recovery tests to approved SSD-backed storage and verify a backup on a separate device before running the larger fixtures. Keep the million-observation workload outside Phase 6.3B.
+The following sizing evidence remains useful for planning desktop storage. The Pi campaign has ended.
 
 Treat sizes below as desktop artifacts. Peak observations can occur at different instants. Sum them conservatively when budgeting shared storage, then measure actual allocations on the Pi.
 
@@ -453,13 +529,6 @@ Treat sizes below as desktop artifacts. Peak observations can occur at different
 
 The components total about **6.3 GiB** if retained together, plus roughly **1.35 GiB** for one copy of each final database. Use **12 GiB usable free space** as an initial planning floor for this disposable run on one filesystem. Add the actual backup size if existing TEST data is larger, and budget the comparison database, image layers, logs, temp filesystem and growth of archived plans separately where they share storage. Confirm free space and inodes for every mount and temporary directory. Record `df`, allocated bytes for DB, WAL, upload staging, scratch, backup and container logs. Scratch can be open but unlinked. Check process open files or filesystem free space during the run when directory totals miss it. Avoid memory-backed scratch for the full campaign on a constrained Pi. The planning floor is not a claim about Pi consumption.
 
-1. Start with the native image smoke and a small synthetic scrobble and Wrapped fixture. Confirm schema 020, login and replay-safe defaults, monitor CPU, temperature, throttling, available memory, swap, cgroup memory peak where available, and disk/WAL growth.
-2. Advance to a small reviewed Spotify fixture, such as the 5,000-observation and 120-recording configuration in the writer guide. Measure analysis, confirmation, batches, cancellation or restart, and exact replay. Rehearse authenticated portable restoration in a maintenance window and test contention separately from ordinary usage.
-3. Use the desktop 260,000-listen dataset shape for rankings, charts, repeat sessions, certifications and Wrapped concurrent with synthetic ingestion. Sample first and warm latency, staging duration, scrobble p50/p95/max, statuses, stored counts, RSS and WAL. Check that SQLite integrity and foreign keys pass.
-4. Only then reuse or regenerate the million-observation fixture with the same occurrence manifest and verified sizes. Retain one reconciled lineage from import through v4 export, atomic restore and re-export. The repository benchmark scripts launch a native binary and inspect disposable SQLite state. Use them to reproduce the fixture and diagnostics. For exact packaged-image acceptance, drive the reviewed flows against disposable containers running the recorded digest and collect equivalent measurements. Label native-binary measurements separately.
-
-Pause scaling on unexplained event or replay differences, irreversible recovery failures, loss of endpoint responsiveness, repeated retryable failures outside the expected restore window, OOM or swapping pressure, thermal throttling, or space growth that exhausts the measured reserve. Review measured CPU or I/O contention and storage allocation before changing deployment or optimization targets. Phase 5’s desktop mixed result remains a comparison point, not a hardware threshold.
-
 ## Migration and backup recovery
 
 Verified for disposable v0.4.0 schema 002 and RC1 schema 004 installations upgrading to 020. Phase 5 also covered a schema-019 backup, preservation of legacy Wrapped bytes, and reopening personal v2 snapshots. Rehearse again from the actual source image and data shape on isolated storage before any STAGING or PROD upgrade.
@@ -480,10 +549,74 @@ On an approved TEST Navidrome instance, configure its ListenBrainz integration w
 
 Configure Wrapped’s TEST Subsonic integration separately. Verify unique recording matching, authenticated play, seek where the selected stream supports it, track changes, pause, mute, and missing or ambiguous audio fallback. Check no unauthorized stream access or new listening events from Wrapped playback. Keep the existing soundtrack behavior in scope. Cue Points remains outside this candidate.
 
-## Private Spotify archive and final gates
+## Phase 6.4 desktop archive readiness
 
-After isolated synthetic acceptance, request separate permission to use the real archive in TEST. Confirm available space, backups, operating window, intended owner and Spotify account, and privacy controls for uploads, scratch and logs. Review the safely staged archive structure against the running version’s limits before applying. The current preview allows at most 128 files, 16 MiB per file, 2 GiB of total input, 512 MiB of internal spool and 1.2 million observations. The portable restore upload limit is 1 GiB. Validate reverse-proxy body and idle limits independently in TEST. Do not change or forward original files without agreement. Keep execution disabled during upload and analysis. Review eligibility counts across policies, ambiguities, competing recording identities, overlaps, replay and offline playback evidence. Choose policy after reviewing those results. Enable execution only in TEST when separately approved, then confirm and run exactly the reviewed plan after execution approval.
+**Ready for separately authorized offline inspection only.** On 21 December 2026, a synthetic native AMD64 rehearsal passed on Arch Linux. No personal archive or destination data was used. Keep real Wrapped unopened and ungenerated, including older editions. Never use early open. Premiere Lock protects recap endpoints. Ordinary dashboards, review groups, analytics, logs, exports, database access and saved files can still reveal personal information. Use the offline checks below and keep real-data review output restricted to structural flags and pass/fail decisions.
 
-Reconcile committed events, exclusions, pending conflicts and exact measured totals. Verify source-aware analytics, certifications, charts and Wrapped, then export v4 and recover into a second isolated destination. Compare recorded identities and evidence, and verify archive preservation separately through SQLite backup. Retain or remove private artifacts according to the approved handling plan. Disable the experimental writer again after the agreed test.
+### Candidate and isolation
 
-Proceed to separately approved STAGING with the same digest only after TEST acceptance. Validate isolated mounts, storage, ingestion, migration and recovery. Then confirm the final release version, publication, backup and production rollout in a separate approval. No remote work or hardware deployment was performed in Phase 6.1.
+The launcher exports the backend, migration files and assets directly from local commit `537492093811271a726e665f29cf93ae951087a5` using `git archive`. Against the starting HEAD `1847a8b`, the differences were ROADMAP, VERSIONING, this guide, the Pi installer and private TEST publisher tooling. Application, database, client, Dockerfile and repository CI trees matched. Phase 6.4 adds operator tooling and documentation only. The build uses the native API, without Docker or a browser frontend. It is separate from exact ARM64 image acceptance.
+
+From the checkout, with locally cached Go modules, Python 3, pkg-config and libvips available, use these commands for synthetic validation.
+
+```bash
+./ops/koito-desktop-test/run.sh rehearse
+./ops/koito-desktop-test/run.sh prepare
+```
+
+The first command creates and removes disposable synthetic instances. The second initializes a separate empty instance, verifies the disabled writer, lock metadata, migration and SQLite checks, stops it and prints its private temporary build directory. Run `python3 -I -B /path/to/build/rehearse.py --serve` only to reopen that empty API in the foreground. Ctrl-C stops it. The local username is `phase64`. The random password stays in `empty-test/password` with mode 0600. Do not paste it into support requests. Each instance binds a free IPv4 loopback port, uses its own SQLite data directory and scratch (`TMPDIR` and `SQLITE_TMPDIR`), and receives an explicit environment. Startup import, relay, remote metadata and artwork integrations and Wrapped soundtrack are disabled. Login is required. Before first startup the launcher sets `KOITO_WRAPPED_PREMIERE_LOCK=true`, `KOITO_WRAPPED_PREMIERE_TZ=Europe/Berlin` and `KOITO_WRAPPED_PREMIERE_AT=12-31T00:00`. It stops if the premiere is already open.
+
+This host ran Go 1.27.5 and libvips 8.19.0. The installed headers lack `vips7compat.h`. A build-local header maps bimg’s legacy debug call to the installed `vips_object_print_all`. No system headers, modules or candidate sources are patched. This test covers listening history. Image processing was outside its scope. The temporary environment under `/tmp` is disposable. Before any real staging, agree a durable, access-restricted desktop location outside the checkout for data, WAL, scratch, exports and backups. Check free space, available RAM, storage encryption, retention and the maintenance window. Keep private history off shared, synced and memory-backed scratch.
+
+### First private inspection
+
+1. Obtain explicit authorization for **inspection only**. The owner confirms the export is their own Extended Streaming History for one Spotify account, identifies whether any of it was previously imported and whether exact original files or sanitized derivatives were used. No password, Spotify login, music examples or upload is needed. Resolve mixed-owner archives before proceeding.
+2. Keep the original unchanged. Run the following locally. Paste the absolute path without quotes at the hidden prompt. Use the original ZIP or a single audio JSON. ZIP inspection selects regular `Streaming_History_Audio*.json` members without extracting files to disk. Other members stay outside the audio scope. Confirm coverage privately if the export uses other names, includes video, or spans multiple packages. Do not treat an individual file as approval for a complete archive.
+
+```bash
+cd /home/jason/Projects/Koito-listening-sources
+./ops/koito-desktop-test/run.sh inspect
+```
+
+3. Stop after this command. The inspector reads the selected input locally, runs the pinned parser and compares a minimized representation in memory. It starts no server, uploads nothing and writes no listener data. Successful output contains only the following flags. A generic STOP indicates unsupported data, a staging limit or ambiguity. Keep paths, content, checksums, filenames, dates and personal statistics private.
+
+| Flag | Review |
+|---|---|
+| `unused_fields_present` | An allowlist can remove unrelated fields such as IP, username, device, platform and location. The retained history is still sensitive. |
+| `row_review_required` | Review invalid rows, unsupported media, missing catalog or measurement evidence or unusual offline values privately. A clear flag cannot certify deduplication. |
+| `offline_evidence_present` | Preserve exported time and offline evidence independently. |
+| `identical_files_present` | The draft treats byte-identical files as repeats. Review the intended file set before any upload. |
+
+4. Decide whether to continue. The inspection gate never chooses a policy, creates an account, analyzes a destination or approves a write. If the input exceeds the staged limits, stop. The staged draft allows 128 files, 16 MiB per file, 2 GiB input, 128 KiB per object, 512 MiB of spool and 1.2 million observations, with a 30-minute draft lifetime. The inspector conservatively bounds input before repeated-file elimination. Do not split files or reorder observations silently. Portable restore has a separate 1 GiB limit.
+
+### Sanitization and identity decision
+
+Only after approval, `./ops/koito-desktop-test/run.sh sanitize` repeats the hidden prompt. It creates new files under a fresh private `~/.koito-private-*` directory with a private `manifest.sha256-map` from original member digest to derivative digest. Confirm the home filesystem is suitable first. Keep this directory and manifest together. Never stage the manifest. Keep original archives, derivatives and reports out of Git.
+
+| Evidence | Preservation rule |
+|---|---|
+| Event chronology | Preserve the original offset-bearing `ts` string with up to nine fractional digits. The UTC stream end remains authoritative. Retain nullable `offline` and the raw numeric `offline_timestamp`. Recognized Unix seconds and milliseconds from 2000 through 2099 normalize to milliseconds. Missing, null, zero and invalid evidence differ. |
+| Identity and catalog | Preserve `spotify_track_uri`, `master_metadata_track_name`, `master_metadata_album_artist_name` and `master_metadata_album_album_name`, including edition text. Title and artist are required for music. Missing album or URI weakens matching. A track URI can identify a recording across many plays. |
+| Playback evidence | Preserve nullable integer `ms_played`, `reason_start`, `reason_end` and nullable `skipped`. Zero differs from missing. Measured listening time and catalog duration have different meanings. |
+| Exclusions and multiplicity | Preserve episode, show, audiobook and chapter markers and URIs, every row including exclusions, original order, repeated occurrences and file boundaries. The inspector rejects duplicate keys, unsupported retained types and different originals that collapse to one derivative. |
+
+**Redaction changes byte identity.** The parser comparison checks event evidence in order. Account scope, exact uncompressed file SHA-256 and original ordinal determine occurrence identity. A derivative can preserve every parsed observation while changing that identity. For a fresh scope use one approved, frozen set of minimized files for all previews, retries and restores. Never alternate originals and derivatives. For prior imports, recover the established scope and exact bytes first. If necessary, seek separate consent to stage the unchanged original locally. The importer discards unrelated provider fields during parsing. Do not assume equivalent reserialization or a new scope is replay-safe.
+
+### Review, execution and transfer gates
+
+1. After separate staging approval, keep the writer disabled. Use a signed-in private owner, a single persistent account scope per provider account and the staged `/apis/spotify-history/drafts` flow. Never drop files in the startup import directory. Check upload receipts against the frozen manifest. Choose completed (`trackdone`, including unknown or zero time), minimum measured duration, or positive measured time explicitly. The synthetic 30-second threshold is only a test choice. Keep counts and group labels out of console, chat and screenshots.
+2. Review possible replays, competing versions, missing URIs, inconsistent metadata, repeated files, ambiguous multiplicity and cross-source matches before confirming. A URI plus exact UTC time within the scope is a candidate. Compare duration, reasons, skip, offline evidence and timestamp precision. Ambiguity needs a decision. The writer can retain every eligible occurrence in a group even when preview estimates repeated copies. Recheck after selecting a target. Defer a whole group when the desired per-event decision cannot be represented safely. Never auto-keep an unresolved overlap.
+3. Only with execution approval, take a verified private snapshot, enable `KOITO_EXPERIMENTAL_SPOTIFY_IMPORT=true` on this isolated desktop instance, recheck the plan and obtain the one-use challenge for its current revision. Confirm and start that revision. Reanalyze stale plans. Check committed, replayed, excluded and pending outcomes, precision, offline evidence, source and measured duration internally. Stop at a committed boundary on anomalies. Restore default-off and verify HTTP 403. A SQLite backup retains jobs, cursors, empty scopes and labels that portable files omit.
+4. Before transfer, get separate authorization for an isolated, owner-only destination rehearsal. Use a fresh, compatible copy of the intended owner’s Navidrome history, never a multi-user snapshot containing another person’s data. Back up the actual destination and configuration immediately before any approved upgrade or change. Preserve identity continuity. Validate the destination owner and account scope. Existing source classification and ingestion are separate. A ListenBrainz connection assignment affects future submissions. Explicitly review legacy or unclassified rows. Reclassification cannot remove duplicate events.
+5. **Screen for semantic duplicates before applying to a live destination.** Compare both catalogs via MBIDs, aliases, primary credits, album and edition. File-local track references cannot be joined across exports. Resolve competing matches manually. Include unknown or reclassified ingestion, legacy second-only timestamps, exact seconds, fractional instants and normalized offline seconds. Compare nearby times and plausible start/end offsets using measured playback and client timestamp conventions. Pauses, skips, clock drift, offline reporting and different editions make proximity inconclusive. Unknown nanos differ from explicit zero. Use a disposable merge to inspect the resulting catalog associations privately. Only the synthetic example has an automated overlap assertion. Real equivalence and ambiguous groups require private adjudication before transfer.
+6. Export the entire reviewed owner’s v4 stream. Stage `application/x-ndjson` at `/apis/portable-restore/` with the session owner’s confirmed ID and restore header. Verify SHA-256, analyze, check the proposed changes and confirm only the reviewed digest and revision. Apply is atomic across the file. A unique exact catalog match can be reused, missing entries can be created, and competing exact matches or contradictory MBIDs can block restore. Identity replay uses `(origin,id)` with agreeing immutable evidence, scoped external keys and replay links. Different identities at the same track and second can both survive. Repeat the file and compare a fresh export, including original destination events, references resolved to catalog evidence, timestamps, measured durations and source. Expect zero extra events. If risks remain, discard the disposable merge and rebuild the approved source set or defer transfer. Do not hand-edit NDJSON, delete existing history, or interpret a successful restore as semantic deduplication.
+
+### Synthetic transfer evidence
+
+The offline inspector read a generated ZIP. The pinned native API accepted the sanitized audio JSON. Original bytes stayed unchanged, the IP field was absent from the derivative and the upload digest matched. Five synthetic observations yielded four commits and one policy exclusion. Exact reanalysis replayed all four without inserts. The run verified nanoseconds, measured duration, offline milliseconds, Spotify attribution, HTTP 423 with no recap payload and disabled execution after restart.
+
+A distinct synthetic destination contained three ListenBrainz submissions attributed to Navidrome through its connection revision. Direct Spotify review flagged an exported-second match and a validated offline-second match. A one-second offset defaulted to keep. The fourth recording was unmatched. Staged v4 analysis left the destination unchanged. The disposable negative control then inserted all four, producing seven events with three shared catalog tracks and three potential overlap signals. Repeat restore replayed four and added zero. This demonstrates why portable idempotence alone cannot prevent cross-source double counting.
+
+A separate fresh synthetic branch held back the three candidate groups at source. The writer committed one and excluded four including the policy exclusion. A new seeded destination retained its three original events, added one and replayed one on retry. Both branches passed migration 020, integrity and foreign keys. No real transfer or production concurrency acceptance follows from these examples.
+
+See the repository contracts [Spotify review](https://github.com/jason-roesgen/Koito/blob/537492093811271a726e665f29cf93ae951087a5/SPOTIFY_PREVIEW.md), [portable v4](https://github.com/jason-roesgen/Koito/blob/537492093811271a726e665f29cf93ae951087a5/PORTABLE_HISTORY.md) and [Premiere Lock](https://github.com/jason-roesgen/Koito/blob/537492093811271a726e665f29cf93ae951087a5/WRAPPED.md). STAGING upgrade, final release, publication and production rollout each remain separately authorized gates.
