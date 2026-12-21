@@ -5,8 +5,8 @@ ulimit -c 0
 cd -- "$(dirname -- "$0")/../.."
 source_id=537492093811271a726e665f29cf93ae951087a5
 case "${1:-}" in
-  rehearse|prepare|inspect|sanitize|review) ;;
-  *) echo "Usage: $0 rehearse|prepare|inspect|sanitize|review" >&2; exit 2 ;;
+  rehearse|prepare|inspect|sanitize|review|ingest) ;;
+  *) echo "Usage: $0 rehearse|prepare|inspect|sanitize|review|ingest" >&2; exit 2 ;;
 esac
 [[ $# == 1 ]]
 if [[ $1 == review ]]; then
@@ -18,9 +18,9 @@ export GOPROXY=off GOWORK=off GOTOOLCHAIN=local GOFLAGS='' GOENV=off
 if [[ ! -w $(go env GOCACHE) ]]; then export GOCACHE="$root/go-cache"; fi
 git --no-replace-objects archive "$source_id" go.mod go.sum cmd db engine imagecache internal queue assets |
   tar -x -C "$root"
-cp ops/koito-desktop-test/{inspect.go,inspect_test.go,rehearse.py,review.py,sanitize_spotify.py} "$root/"
+cp ops/koito-desktop-test/{inspect.go,inspect_test.go,rehearse.py,review.py,sanitize_spotify.py,diagnose.py,ingest.py} "$root/"
 cd "$root"
-if [[ $1 != review ]]; then
+if [[ $1 != review && $1 != ingest ]]; then
   go build -mod=readonly -buildvcs=false -o inspect inspect.go
 fi
 if [[ $1 == inspect || $1 == sanitize ]]; then
@@ -38,6 +38,10 @@ if [[ ! -f $(pkg-config --variable=includedir vips)/vips/vips7compat.h ]]; then
 fi
 go build -mod=readonly -buildvcs=false -ldflags "-X main.Version=desktop-test-$source_id" -o koito ./cmd/api
 printf '%s\n' "$source_id" > SOURCE
+if [[ $1 == ingest ]]; then
+  python3 -I -S -B -u ingest.py execute
+  exit
+fi
 if [[ $1 == review ]]; then
   python3 -I -S -B -u review.py
   exit

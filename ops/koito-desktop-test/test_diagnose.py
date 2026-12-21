@@ -104,12 +104,20 @@ class DiagnosticTests(unittest.TestCase):
         self.add(3, 230, candidate="B", evidence="B")
         for i in range(4, 51):
             self.add(i, i*90, group=2, candidate=str(i), evidence=str(i))
-        self.db.execute("UPDATE spotify_plan_groups SET flags=2, album=recording,title=recording")
+        self.db.execute("""UPDATE spotify_plan_groups SET flags=2, album=recording,title=recording,
+                        recording='spotify:track:'||recording""")
         output = "\n".join(d.prevalence(self.db, "example", 50))
         for key in ["Proposed direct holds", "Additional observations in those groups",
                     "Any caution signal, counted once", "Same recording and exact exported instant"]:
             self.assertIn(key+" · "+d.BANDS[4], output)
         self.assertIn("Whole-group hold footprint · "+d.BANDS[5], output)
+        self.assertIn("Revised observation-level hold footprint · "+d.BANDS[4], output)
+
+    def test_recording_conflict_propagates_across_native_groups(self):
+        self.db.execute("UPDATE spotify_plan_groups SET recording='spotify:track:'||'A'")
+        self.add(2, 220, group=2, candidate="C", evidence="C")
+        held = d.deferrals(self.db, "example", *d.screen(self.db, "example"))
+        self.assertEqual(list(held.values()), [["inconsistent"], ["inconsistent"]])
 
     def test_interval_marks_both_ends_without_touching(self):
         self.add(2, 130, candidate="B", evidence="B")

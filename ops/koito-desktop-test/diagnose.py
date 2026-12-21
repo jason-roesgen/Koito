@@ -316,6 +316,29 @@ def screen(db, plan):
     return groups, events
 
 
+def deferrals(db, plan, groups, events):
+    """Stable IDs only. A catalog uncertainty applies to every group for that key."""
+    by_recording = {}
+    group_flags = {}
+    for group, recording, flags in db.execute(
+            "SELECT id,recording,flags FROM spotify_plan_groups WHERE plan=?", (plan,)):
+        group_flags[group] = recording, flags
+        uncertainty = groups[group] & (BITS["competing"] | BITS["inconsistent"])
+        if not recording.startswith("spotify:track:"):
+            uncertainty |= BITS["no_uri"]
+        by_recording[recording] = by_recording.get(recording, 0) | uncertainty
+    held = {}
+    for group, key in db.execute("""SELECT g.id,o.occurrence_id FROM spotify_plan_groups g
+            JOIN spotify_plan_occurrences o ON o.group_id=g.id WHERE g.plan=?""", (plan,)):
+        recording, flags = group_flags[group]
+        reasons = (events[key] & HOLD) | by_recording[recording]
+        # Only plain ReviewUnmatched is eligible for automatic new-recording proposals.
+        # Preserve even an unexpected native review flag conservatively.
+        if reasons or flags != 2:
+            held[key] = [k for k, bit in BITS.items() if bit & reasons] or ["native_review"]
+    return held
+
+
 def prevalence(db, plan, eligible):
     groups, events = screen(db, plan)
     require(len(events) == eligible)
@@ -332,6 +355,7 @@ def prevalence(db, plan, eligible):
             held.add(group)
     require(sum(group_sizes.values()) == eligible)
     affected = sum(group_sizes[k] for k in held)
+    revised = len(deferrals(db, plan, groups, events))
     result = []
     for heading, labels, masks in (("All review groups", CATALOG, groups),
                                    ("All minimum-eligible observations", EVENTS, events)):
@@ -343,7 +367,8 @@ def prevalence(db, plan, eligible):
     for label, count in (("Any caution signal, counted once", union),
                          ("Proposed direct holds", direct),
                          ("Additional observations in those groups", affected-direct),
-                         ("Whole-group hold footprint", affected)):
+                         ("Whole-group hold footprint", affected),
+                         ("Revised observation-level hold footprint", revised)):
         result.append(f"- {label} · {band(count, eligible)}")
     return result
 
