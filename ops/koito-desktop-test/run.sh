@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+ulimit -c 0
+cd -- "$(dirname -- "$0")/../.."
+source_id=537492093811271a726e665f29cf93ae951087a5
+case "${1:-}" in
+  rehearse|prepare|inspect|sanitize) ;;
+  *) echo "Usage: $0 rehearse|prepare|inspect|sanitize" >&2; exit 2 ;;
+esac
+[[ $# == 1 ]]
+root=$(mktemp -d /tmp/koito-phase64.XXXXXXXX)
+trap 'rm -rf -- "$root"' EXIT
+export GOPROXY=off GOWORK=off GOTOOLCHAIN=local GOFLAGS='' GOENV=off
+if [[ ! -w $(go env GOCACHE) ]]; then export GOCACHE="$root/go-cache"; fi
+git --no-replace-objects archive "$source_id" go.mod go.sum cmd db engine imagecache internal queue assets |
+  tar -x -C "$root"
+cp ops/koito-desktop-test/{inspect.go,inspect_test.go,rehearse.py} "$root/"
+cd "$root"
+go build -mod=readonly -buildvcs=false -o inspect inspect.go
+if [[ $1 == inspect || $1 == sanitize ]]; then
+  # Keep local paths out of process arguments and shell history.
+  read -r -s -p 'Absolute path to your own Extended Streaming History audio JSON or ZIP: ' input
+  echo >&2
+  printf '%s\n' "$input" | ./inspect "$1"
+  exit
+fi
+# Arch libvips 8.19 dropped the legacy debug entry point used by bimg v1.1.9.
+if [[ ! -f $(pkg-config --variable=includedir vips)/vips/vips7compat.h ]]; then
+  mkdir -p compat/vips
+  printf "%s\n" "#include <vips/vips.h>" "static inline void im__print_all(void) { vips_object_print_all(); }" > compat/vips/vips7compat.h
+  export CPATH="$root/compat"
+fi
+go build -mod=readonly -buildvcs=false -ldflags "-X main.Version=desktop-test-$source_id" -o koito ./cmd/api
+go test -mod=readonly inspect.go inspect_test.go
+printf '%s\n' "$source_id" > SOURCE
+if [[ $1 == prepare ]]; then
+  python3 -I -B rehearse.py --prepare
+  trap - EXIT
+  printf 'Private temporary API build in %s\n' "$root"
+else
+  python3 -I -B rehearse.py
+fi
