@@ -1116,7 +1116,19 @@ Review the following before authorizing changes.
 
 ### Online backup and isolated RC1 rehearsal
 
-**Prepared for owner execution only.** This run has no switch-over step. Its preconditions explicitly expect the observed stopped historical alias. No need to rerun the previous inventory. Run from the desktop checkout in an interactive terminal after review.
+**Guarded stop on the first owner run.** Both live Koito services passed their final checks. The old launcher reached the RC1 image stage after the online snapshot and file checks, but never confirmed independent extraction. No candidate or rollback boot was reached. It retained no pressure samples. The precise trigger and any causal connection to Docker cannot be reconstructed from that message.
+
+**Read-only next step** from the desktop checkout.
+
+```bash
+python3 -I -S -B ops/koito-test-pi/staging_rehearsal.py --diagnose
+```
+
+This mode checks current health and pressure and examines only the designated interrupted workspace. It uses immutable SQLite access to the standalone backup, compares the private file tar with recorded entries, checks any retained checksum inventory, and checks tar completion, configuration and layer digests against the installed RC1 identity. It creates no workspace, performs no extraction and never runs a save, pull or rehearsal. A matching local inventory alone cannot authenticate an unsealed bundle. Keep the original workspace unchanged.
+
+The guard prints recent samples on failure with phase, actual interval, per-disk busy percentages, CPU iowait, memory, swap page deltas, temperature, free space and flags. The nominal wait is two seconds. Entry needs both RAM samples at least 1280 MiB and no pressure flag. Stop immediately for available RAM below 768 MiB or at least 1024 swap-out pages in one interval. Three consecutive flagged intervals stop even with different causes. Flags are RAM below 1024 MiB, any swap-out, swap-in above 256 pages/s, either disk above 85% busy or CPU iowait above 20%. A quiet interval resets the streak. A single small page-in delta cannot establish sustained memory pressure. Temperature and SSD guards remain 75 °C and 4 GiB.
+
+**Full owner rehearsal only after reviewing the diagnostic.** If the RC1 archive passes, append `--reuse-image` to the full command below. This copies only the retained image archive into a fresh workspace and revalidates it against the current pinned RC1 image. It never silently falls back to Docker export. Otherwise the ordinary full command makes a new archive. Both paths refresh all live STAGING inputs. The archive writer targets 8 MiB/s with data sync every 8 MiB. Image hashing is paced separately. Backpressure limits the CLI output stream but cannot cap the Docker daemon’s own preparation. Stop and review repeated host pressure. This run has no switch-over step. Its preconditions explicitly expect the observed stopped historical alias. No need to rerun the previous inventory. Run from the desktop checkout in an interactive terminal after review.
 
 ```bash
 python3 -I -S -B ops/koito-test-pi/staging_rehearsal.py

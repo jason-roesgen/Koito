@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import platform
 import secrets
+import select
+from collections import deque
 import shlex
 import shutil
 import signal
@@ -37,6 +39,8 @@ NEW_CONFIG = "sha256:44fbd8801bb7162f7d326aacb14d29bce7e73276581ba023ad4947f2ec7
 DB = "koito.db"
 SQLITE = {DB, DB+"-wal", DB+"-shm", DB+"-journal"}
 MIB = 1024**2
+RETAINED = "koito-staging-v050-3iuw88ox"
+RATE = 8*MIB
 LABEL = "org.koito.staging-rehearsal"
 TABLES = ("users", "api_keys", "artists", "artist_aliases", "releases", "artist_releases",
           "release_aliases", "tracks", "artist_tracks", "track_aliases", "wrapped_editions",
@@ -192,8 +196,30 @@ def image(info, new):
     require(inv.digest(info["Id"]) != "unknown" and (not new or info["Id"] == NEW_CONFIG))
 
 
-def verify_image_tar(path, info):
-    with tarfile.open(path) as t:
+def paced_digest(f, guard):
+    h = hashlib.sha256()
+    while data := f.read(MIB):
+        guard()
+        h.update(data)
+        time.sleep(len(data)/(4*RATE))
+    return h.hexdigest()
+
+
+def verify_image_tar(path, info, guard=lambda: None):
+    with tarfile.open(path, "r:") as t:
+        members = t.getmembers()
+        require(members and len({m.name for m in members}) == len(members))
+        require(all((m.isfile() or m.isdir()) and not Path(m.name).is_absolute()
+                    and ".." not in Path(m.name).parts for m in members))
+        # A cancelled save can have all layer bytes but no tar end marker.
+        last = members[-1]
+        end = last.offset_data + ((last.size+511)//512)*512
+        t.fileobj.seek(end)
+        require(t.fileobj.read(1024) == bytes(1024))
+        require(path.stat().st_size % 512 == 0)
+        while tail := t.fileobj.read(MIB):
+            guard()
+            require(not any(tail))
         entry, = json.load(t.extractfile("manifest.json"))
         raw = t.extractfile(entry["Config"]).read()
         require("sha256:"+hashlib.sha256(raw).hexdigest() == info["Id"])
@@ -204,25 +230,31 @@ def verify_image_tar(path, info):
             f = t.extractfile(key)
             if f.peek(2)[:2] == b"\x1f\x8b":
                 f = gzip.GzipFile(fileobj=f)
-            require("sha256:"+digest(f) == expected)
+            require("sha256:"+paced_digest(f, guard) == expected)
 
 
-def seal(bundle):
+def seal(bundle, guard=lambda: None):
     entries = {}
     for p in bundle.iterdir():
         os.chmod(p, 0o600)
         with p.open("rb") as f:
             os.fsync(f.fileno())
-            entries[p.name] = digest(f)
+            entries[p.name] = paced_digest(f, guard) if p.name == "rc1.tar" else digest(f)
     write(bundle/"sha256.json", entries)
     return checksum(bundle/"sha256.json")
 
 
-def verify(bundle, receipt):
+def verify_inventory(bundle, receipt, guard):
     require(checksum(bundle/"sha256.json") == receipt)
     entries = json.loads((bundle/"sha256.json").read_text())
     require(set(entries) == {DB, "metadata.json", "files.tar", "rc1.tar"})
-    require(all(checksum(bundle/name) == value for name, value in entries.items()))
+    for name, value in entries.items():
+        with (bundle/name).open("rb") as f:
+            require((paced_digest(f, guard) if name == "rc1.tar" else digest(f)) == value)
+
+
+def verify(bundle, receipt, guard=lambda: None):
+    verify_inventory(bundle, receipt, guard)
     check_db(bundle/DB, 4)
 
 
@@ -283,12 +315,32 @@ def counters():
                                                    for d in ("sda", "sdb")), time.monotonic())
 
 
-def pressure(prev, now):
+def sample(prev, now):
     ram, pin, pout, ticks, wait, ssd, hdd, clock = now
     elapsed = max(.01, clock-prev[7])
-    io = max(ssd-prev[5], hdd-prev[6]) / (elapsed*1000)
+    incoming, outgoing = pin-prev[1], pout-prev[2]
+    busy = [(ssd-prev[5])/(elapsed*1000), (hdd-prev[6])/(elapsed*1000)]
     iowait = (wait-prev[4])/max(1, ticks-prev[3])
-    return (ram < 1024 or pout > prev[2] or pin-prev[1] > 256*elapsed or io > .85 or iowait > .20)
+    flags = [name for name, hit in (
+        ("ram", ram < 1024), ("swap-out", outgoing > 0),
+        ("swap-in", incoming > 256*elapsed), ("sda", busy[0] > .85),
+        ("sdb", busy[1] > .85), ("iowait", iowait > .20)) if hit]
+    return dict(phase=PHASE, seconds=round(elapsed, 3), available_MiB=ram,
+                in_pages=incoming, out_pages=outgoing, in_pages_s=round(incoming/elapsed, 2),
+                sda_busy_pct=round(100*busy[0], 2), sdb_busy_pct=round(100*busy[1], 2),
+                iowait_pct=round(100*iowait, 2), flags=flags)
+
+
+def pressure(prev, now):
+    return bool(sample(prev, now)["flags"])
+
+
+def limits():
+    print("Target interval 2s, actual seconds below. Entry requires both RAM readings >=1280 MiB "
+          "and no pressure flag. Immediate stop: RAM <768 MiB or >=1024 pages out/interval. "
+          "Three consecutive flagged intervals stop even with different flags: RAM <1024 MiB, "
+          "any page out, >256 pages in/s, either disk >85% busy or CPU iowait >20%. "
+          "Temperature >=75 C or SSD free <4096 MiB stops. Page bytes:", os.sysconf("SC_PAGE_SIZE"))
 
 
 class Watch:
@@ -297,26 +349,56 @@ class Watch:
         self.original = original
         self.done = threading.Event()
         self.reason = None
+        self.history = deque(maxlen=8)
+        self.streak = 0
 
     def check(self):
         if self.reason:
             raise RuntimeError()
 
+    def report(self):
+        limits()
+        for row in self.history:
+            print(json.dumps(row), flush=True)
+
+    def record(self, last, now, *, entry=False):
+        row = sample(last, now)
+        free = shutil.disk_usage(self.base).free
+        temp = int(Path("/sys/class/thermal/thermal_zone0/temp").read_text())
+        self.streak = self.streak+1 if row["flags"] else 0
+        row.update(streak=self.streak, free_MiB=free//MIB, cpu_C=temp/1000)
+        self.history.append(row)
+        reasons = []
+        if entry:
+            row["start_MiB"] = last[0]
+            if min(last[0], now[0]) < 1280:
+                reasons.append("entry RAM")
+            if row["flags"]:
+                reasons.append("entry " + ", ".join(row["flags"]))
+        if now[0] < 768:
+            reasons.append("critical RAM")
+        if row["out_pages"] >= 1024:
+            reasons.append("swap-out burst")
+        if self.streak >= 3:
+            sets = [set(x["flags"]) for x in list(self.history)[-3:]]
+            common = sorted(set.intersection(*sets))
+            reasons.append("three consecutive flagged intervals: " +
+                           (", ".join(common) if common else "mixed causes"))
+        if free < snap.RESERVE:
+            reasons.append("SSD reserve")
+        if temp >= 75000:
+            reasons.append("thermal guard")
+        if reasons:
+            self.reason = " / ".join(reasons)
+
     def run(self):
         try:
             last = counters()
-            streak = n = 0
+            n = 0
             while not self.done.wait(2):
                 now = counters()
-                streak = streak+1 if pressure(last, now) else 0
-                if now[0] < 768 or streak >= 3 or now[2]-last[2] >= 1024:
-                    self.reason = "host memory, swap or I/O pressure"
-                    return
-                if shutil.disk_usage(self.base).free < snap.RESERVE:
-                    self.reason = "SSD reserve"
-                    return
-                if int(Path("/sys/class/thermal/thermal_zone0/temp").read_text()) >= 75000:
-                    self.reason = "thermal guard"
+                self.record(last, now)
+                if self.reason:
                     return
                 if n % 3 == 0:
                     current(self.original)
@@ -328,9 +410,8 @@ class Watch:
     def __enter__(self):
         a = counters()
         time.sleep(2)
-        b = counters()
-        require(min(a[0], b[0]) >= 1280 and not pressure(a, b))
-        require(int(Path("/sys/class/thermal/thermal_zone0/temp").read_text()) < 75000)
+        self.record(a, counters(), entry=True)
+        self.check()
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
         return self
@@ -341,8 +422,8 @@ class Watch:
         self.check()
 
 
-def long_docker(guard, *args, output=subprocess.DEVNULL):
-    with subprocess.Popen([*inv.DOCKER, *args], stdout=output, stderr=subprocess.DEVNULL,
+def long_docker(guard, *args):
+    with subprocess.Popen([*inv.DOCKER, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                           stdin=subprocess.DEVNULL) as p:
         try:
             deadline = time.monotonic()+300
@@ -384,7 +465,56 @@ def candidate(guard):
     image(info, True)
 
 
-def backup(work, baseline, root, ids, guard):
+def paced_copy(src, dst, guard):
+    # Bound our own write rate and outstanding dirty data. Docker's internal
+    # export preparation runs in the daemon and is outside this pipe's control.
+    deadline = time.monotonic()+300
+    written = synced = 0
+    due = time.monotonic()
+    while True:
+        guard()
+        require(time.monotonic() < deadline)
+        if not select.select([src], [], [], .25)[0]:
+            continue
+        chunk = os.read(src.fileno(), 256*1024)
+        if not chunk:
+            break
+        dst.write(chunk)
+        written += len(chunk)
+        if written-synced >= 8*MIB:
+            dst.flush()
+            os.fdatasync(dst.fileno())
+            synced = written
+            guard()
+        due = max(due, time.monotonic()-.1) + len(chunk)/RATE
+        if due > time.monotonic()+.025:
+            time.sleep(max(0, due-time.monotonic()))
+    dst.flush()
+    os.fdatasync(dst.fileno())
+    guard()
+
+
+def save_image(target, old, guard, retained):
+    with target.open("xb") as dst:
+        if retained is not None:
+            step("copying retained image archive to fresh workspace")
+            with retained.open("rb") as src:
+                paced_copy(src, dst, guard)
+        else:
+            step("paced Docker RC1 image save")
+            with subprocess.Popen([*inv.DOCKER, "image", "save", old["Id"]], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
+                try:
+                    paced_copy(p.stdout, dst, guard)
+                    require(p.wait(timeout=15) == 0)
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+    step("RC1 archive structure, configuration and layer identities")
+    verify_image_tar(target, old, guard)
+
+
+def backup(work, baseline, root, ids, guard, retained):
     rc = baseline[inv.RC]
     old, = json.loads(inv.docker("image", "inspect", rc["Image"]))
     image(old, False)
@@ -406,12 +536,10 @@ def backup(work, baseline, root, ids, guard):
     pack(root, bundle/"files.tar", files)
     require(inventory(root) == files and source(current(baseline)) == (root, ids))
     guard()
-    step("recoverable RC1 image and layer identities")
-    with (bundle/"rc1.tar").open("xb") as f:
-        long_docker(guard, "image", "save", old["Id"], output=f)
-    verify_image_tar(bundle/"rc1.tar", old)
-    receipt = seal(bundle)
-    verify(bundle, receipt)
+    save_image(bundle/"rc1.tar", old, guard, retained)
+    step("sealing backup and rechecking digests")
+    receipt = seal(bundle, guard)
+    verify(bundle, receipt, guard)
     guard()
     return bundle, receipt, files
 
@@ -558,10 +686,10 @@ def boot(data, new, name, old_id, guard):
         require(not obj["State"]["OOMKilled"] and obj["State"]["ExitCode"] in (0, 143))
 
 
-def exercise(work, base, root, ids, guard):
+def exercise(work, base, root, ids, guard, retained=None):
     name = "koito-v050-" + secrets.token_hex(8)
     old_id = base[inv.RC]["Image"]
-    bundle, receipt, files = backup(work, base, root, ids, guard)
+    bundle, receipt, files = backup(work, base, root, ids, guard, retained)
     step("independent extraction and SQLite comparison")
     upgrade = extract(bundle, work/"upgrade", files)
     require(source(current(base)) == (root, ids))
@@ -581,16 +709,111 @@ def exercise(work, base, root, ids, guard):
     print("PASS · isolated upgrade and preservation", flush=True)
     guard()
     step("fresh RC1 recovery extraction")
-    verify(bundle, receipt)
+    verify(bundle, receipt, guard)
     rollback = extract(bundle, work/"rollback", files)
     require(not (rollback/DB).samefile(upgrade/DB))
     step("RC1 network-disabled rollback and schema 004 recovery")
     boot(rollback, False, name, old_id, guard)
     check_db(rollback/DB, 4, bundle/DB)
     guard()
-    verify(bundle, receipt)
+    verify(bundle, receipt, guard)
     require(source(current(base)) == (root, ids))
     print("PASS · independent rollback, original backup and source mount identities", flush=True)
+
+
+def retained_bundle(srv, dev):
+    work = srv/RETAINED
+    bundle = work/"backup"
+    for folder in (work, bundle):
+        snap.check_private(folder, dev, stat.S_IFDIR | 0o700)
+    for path in bundle.iterdir():
+        require(path.name in {DB, "files.tar", "rc1.tar", "metadata.json", "sha256.json"})
+        snap.check_private(path, dev, stat.S_IFREG | 0o600)
+        require(path.stat().st_nlink == 1)
+    return bundle
+
+
+def retained_files(bundle, old, guard):
+    meta = json.loads((bundle/"metadata.json").read_text())
+    require(meta["container"]["Name"] == "/"+inv.RC and meta["container"]["Image"] == old["Id"])
+    image(meta["image"], False)
+    require(meta["image"]["Id"] == old["Id"])
+    remaining = dict(meta["files"])
+    with tarfile.open(bundle/"files.tar", "r:") as t:
+        for member in t:
+            guard()
+            require(member.name in remaining and member.name not in SQLITE)
+            (uid, gid, mode, _), size, sha = remaining.pop(member.name)
+            require((member.uid, member.gid, member.mode, member.size) ==
+                    (uid, gid, stat.S_IMODE(mode), size))
+            if member.isdir():
+                require(stat.S_ISDIR(mode) and sha is None)
+            else:
+                require(member.isfile() and stat.S_ISREG(mode) and paced_digest(t.extractfile(member), guard) == sha)
+    require(not remaining)
+
+
+def retained_db(path):
+    # Only the standalone snapshot, never the active bind. No journal creation.
+    require(not any(path.parent.glob(DB+"-*")) and path.is_file())
+    with closing(snap.reader(path, standalone=True)) as db:
+        db.execute("PRAGMA temp_store=MEMORY")
+        require(version(db) == 4 and db.execute("PRAGMA integrity_check").fetchall() == [("ok",)])
+        require(db.execute("PRAGMA foreign_key_check").fetchone() is None)
+
+
+def retained_inventory(bundle, dev, guard):
+    marker = bundle.parent/"backup-verified.json"
+    if marker.is_file():
+        snap.check_private(marker, dev, stat.S_IFREG | 0o600)
+        receipt = json.loads(marker.read_text())["inventory_sha256"]
+    else:
+        receipt = checksum(bundle/"sha256.json")
+    verify_inventory(bundle, receipt, guard)
+
+
+def diagnose(srv, dev, base):
+    step("current host samples, not historical measurements")
+    last = counters()
+    limits()
+    for _ in range(5):
+        time.sleep(2)
+        now = counters()
+        print(json.dumps(sample(last, now)))
+        last = now
+    watch = Watch(srv, base)
+    try:
+        step("retained private workspace")
+        bundle = retained_bundle(srv, dev)
+        path = bundle/"rc1.tar"
+        print("Inventory present:", (bundle/"sha256.json").is_file(),
+              "verification marker present:", (bundle.parent/"backup-verified.json").is_file(),
+              "RC1 archive bytes:", path.stat().st_size if path.is_file() else 0)
+        old, = json.loads(inv.docker("image", "inspect", base[inv.RC]["Image"]))
+        image(old, False)
+        require(old["Id"] == base[inv.RC]["Image"])
+        with watch:
+            checks = [
+                ("standalone schema 004, integrity and foreign keys", lambda: retained_db(bundle/DB)),
+                ("file archive vs recorded private inventory", lambda: retained_files(bundle, old, watch.check)),
+                ("RC1 archive reusable after revalidation", lambda: verify_image_tar(path, old, watch.check))]
+            if (bundle/"sha256.json").is_file() or (bundle.parent/"backup-verified.json").is_file():
+                checks.append(("retained checksum inventory", lambda: retained_inventory(bundle, dev, watch.check)))
+            for label, check in checks:
+                step(label)
+                watch.check()
+                try:
+                    check()
+                except (ValueError, KeyError, TypeError, OSError, tarfile.TarError, sqlite3.Error, EOFError):
+                    print("UNVERIFIED ·", label)
+                else:
+                    print("PASS ·", label)
+        print("Read-only assessment only. No backup accepted or rehearsal launched.")
+    finally:
+        watch.report()
+        current(base)
+        if watch.reason:
+            sys.exit("STOP · "+watch.reason)
 
 
 def remote():
@@ -600,14 +823,19 @@ def remote():
     signal.alarm(1200)
     require(os.geteuid() == 0 and platform.machine() == "aarch64")
     require(Path("/proc/device-tree/model").read_text().startswith("Raspberry Pi 4 Model B"))
-    require(shutil.which("nsenter") and shutil.which("tar") and sys.stdin.isatty())
+    require(sys.stdin.isatty() and sys.argv[1:] in ([], ["--diagnose"], ["--reuse-image"]))
     require(sys.version_info >= (3, 11))
     srv, dev = snap.ssd()
-    require(shutil.disk_usage(srv).free > snap.RESERVE+2048*MIB)
+
     require(inv.docker("info", "--format", "{{.Architecture}} {{.Driver}}") in
             ("aarch64 overlay2", "arm64 overlay2"))
     step("original Koito health, lifecycle and storage isolation")
     base = current()
+    if sys.argv[1:] == ["--diagnose"]:
+        return diagnose(srv, dev, base)
+    require(shutil.which("nsenter") and shutil.which("tar"))
+    require(shutil.disk_usage(srv).free > snap.RESERVE+2048*MIB)
+    retained = retained_bundle(srv, dev)/"rc1.tar" if sys.argv[1:] == ["--reuse-image"] else None
     root, ids = source(base)
     work = Path(tempfile.mkdtemp(prefix="koito-staging-v050-", dir=srv))
     snap.check_private(work, dev, stat.S_IFDIR | 0o700)
@@ -619,8 +847,10 @@ def remote():
             require(all(not inv.intersects(p, work) for p in inv.paths(obj)))
         step("shared-host headroom")
         with watch:
-            exercise(work, base, root, ids, watch.check)
+            exercise(work, base, root, ids, watch.check, retained)
     finally:
+        if watch.reason or sys.exc_info()[0] is not None:
+            watch.report()
         try:
             current(base)
         except Exception:
@@ -632,7 +862,8 @@ def remote():
     print("PASS · rehearsal complete. Backup and stopped copies retained. No service switched.")
 
 
-def launcher():
+def launcher(mode=""):
+    require(mode in ("", "--diagnose", "--reuse-image"))
     import base64
     import zlib
     modules = []
@@ -643,6 +874,8 @@ def launcher():
     inline = "import zlib,base64;exec(zlib.decompress(base64.b64decode("+repr(encoded)+")))"
     cmd = ('test "$(id -un)" = pi4 && test "$(printf %s "$SSH_CONNECTION" | cut -d " " -f 3)" = 192.168.178.24 '
            '|| exit 1; ulimit -c 0; exec sudo -- /usr/bin/python3 -I -S -B -u -c ' + shlex.quote(inline))
+    if mode:
+        cmd += " " + mode
     return ["ssh", "-t", "-F", "/dev/null", "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
             "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "-o", "PubkeyAuthentication=no",
             "-o", "ConnectTimeout=10", inv.TARGET, cmd]
@@ -650,9 +883,9 @@ def launcher():
 
 if __name__ == "__main__":
     if "__file__" in globals():
-        if len(sys.argv) != 1 or not sys.stdin.isatty() or not sys.stdout.isatty():
-            sys.exit("Run interactively without arguments.")
-        sys.exit(subprocess.call(launcher()))
+        if sys.argv[1:] not in ([], ["--diagnose"], ["--reuse-image"]) or not sys.stdin.isatty() or not sys.stdout.isatty():
+            sys.exit("Run interactively. Optional: --diagnose (read only) or --reuse-image (full rehearsal).")
+        sys.exit(subprocess.call(launcher(sys.argv[1] if len(sys.argv) > 1 else "")))
     try:
         remote()
     except (Exception, KeyboardInterrupt):

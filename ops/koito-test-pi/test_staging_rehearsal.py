@@ -144,6 +144,74 @@ class Rehearsal(unittest.TestCase):
             with self.assertRaises(ValueError):
                 r.check_premiere(state | change)
 
+    def test_pressure_evidence(self):
+        def run(*samples):
+            watch = r.Watch(self.work, {})
+            prev = (1900, 0, 0, 0, 0, 0, 0, 0)
+            with patch.object(r.shutil, "disk_usage") as disk, patch.object(Path, "read_text", return_value="50000"):
+                disk.return_value.free = 10*1024*r.MIB
+                for changes in samples:
+                    delta = dict(ram=1900, incoming=0, outgoing=0, wait=0, sda=0, sdb=0)
+                    delta.update(changes)
+                    now = tuple(x+y for x, y in zip(prev, (0, delta["incoming"], delta["outgoing"], 200,
+                                                           delta["wait"], delta["sda"], delta["sdb"], 2)))
+                    now = (delta["ram"], *now[1:])
+                    watch.record(prev, now)
+                    prev = now
+            return watch
+
+        self.assertIsNone(run(dict(incoming=59), dict(outgoing=1), {}, dict(outgoing=1)).reason)
+        self.assertIn("swap-out burst", run(dict(outgoing=1024)).reason)
+        self.assertIn("critical RAM", run(dict(ram=767)).reason)
+        self.assertIn("swap-out", run(*[dict(outgoing=1)]*3).reason)
+        w = run(dict(incoming=513), dict(sdb=1701), dict(wait=41))
+        self.assertIn("mixed causes", w.reason)
+        self.assertEqual([x["flags"] for x in w.history], [["swap-in"], ["sdb"], ["iowait"]])
+        self.assertEqual(w.history[-1]["iowait_pct"], 20.5)
+        self.assertEqual(w.history[0]["in_pages_s"], 256.5)
+        w = run(*[{}]*10, dict(ram=1024, incoming=512, sda=1700, wait=40))
+        self.assertEqual(len(w.history), 8)
+        self.assertFalse(w.history[-1]["flags"])
+        self.assertEqual(w.history[-1]["seconds"], 2)
+
+    def test_paced_copy_and_stop(self):
+        src, dst = self.work/"stream", self.work/"archive"
+        src.write_bytes(b"synthetic"*120000)
+        with src.open("rb") as f, dst.open("wb") as out, patch.object(r.time, "sleep") as pause:
+            r.paced_copy(f, out, lambda: None)
+            self.assertTrue(pause.called)
+        self.assertEqual(r.checksum(src), r.checksum(dst))
+        read, write = os.pipe()
+        with os.fdopen(read, "rb") as stream, dst.open("wb") as out:
+            os.write(write, b"simulated Docker output")
+            os.close(write)
+            r.paced_copy(stream, out, lambda: None)
+        self.assertEqual(dst.read_bytes(), b"simulated Docker output")
+
+        def stop():
+            raise InterruptedError()
+        with src.open("rb") as f, dst.open("wb") as out, self.assertRaises(InterruptedError):
+            r.paced_copy(f, out, stop)
+        self.assertEqual(dst.stat().st_size, 0)
+
+    def test_read_only_mode(self):
+        self.assertEqual(shlex.split(r.launcher("--diagnose")[-1])[-1], "--diagnose")
+        with self.assertRaises(ValueError):
+            r.launcher("--unknown")
+        with patch.object(r, "current", return_value={}), patch.object(r, "source") as live, \
+                patch.object(r.tempfile, "mkdtemp") as mkdir, patch.object(r, "exercise") as launch, \
+                patch.object(r, "diagnose") as check, patch.object(r.signal, "signal"), \
+                patch.object(r.signal, "alarm"), patch.object(r.os, "umask"), patch.object(r.os, "geteuid", return_value=0), \
+                patch.object(r.platform, "machine", return_value="aarch64"), patch.object(sys.stdin, "isatty", return_value=True), \
+                patch.object(r.inv, "docker", return_value="aarch64 overlay2"), patch.object(sys, "argv", ["-c", "--diagnose"]), \
+                patch.object(r.snap, "ssd", return_value=(self.work, 1)), patch.object(Path, "read_text", return_value="Raspberry Pi 4 Model B"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            r.remote()
+            check.assert_called_once_with(self.work, 1, {})
+            live.assert_not_called()
+            mkdir.assert_not_called()
+            launch.assert_not_called()
+
     def test_rc_image_bytes(self):
         sha = lambda data: "sha256:"+hashlib.sha256(data).hexdigest()
         layer = b"example synthetic layer"
@@ -166,9 +234,44 @@ class Rehearsal(unittest.TestCase):
                     t.addfile(item, io.BytesIO(v))
             if data == layer:
                 r.verify_image_tar(path, info)
+                data = path.read_bytes()
+                truncated = self.work/"partial"
+                with tarfile.open(path) as t:
+                    end = t.getmembers()[-1].offset_data+512
+                truncated.write_bytes(data[:end])
+                with self.assertRaises(ValueError):
+                    r.verify_image_tar(truncated, info)
+                self.check_retained(info, path)
+                self.assertEqual(path.read_bytes(), data)
             else:
                 with self.assertRaises(ValueError):
                     r.verify_image_tar(path, info)
+
+    def check_retained(self, info, path):
+        target = self.work/"new.tar"
+        with patch.object(r.subprocess, "Popen") as popen, contextlib.redirect_stdout(io.StringIO()):
+            r.save_image(target, info, lambda: None, path)
+            popen.assert_not_called()
+        self.assertEqual(r.checksum(target), r.checksum(path))
+        files, _ = self.snapshot()
+        meta = dict(image=info, files=files, container=dict(Name="/koito-rc", Image=info["Id"]))
+        (self.bundle/"metadata.json").write_text(json.dumps(meta))
+        (self.bundle/"rc1.tar").write_bytes(path.read_bytes())
+        (self.bundle/"sha256.json").unlink()
+        self.bundle.chmod(0o700)
+        prior = {p.name: r.checksum(p) for p in self.bundle.iterdir()}
+        with patch.object(r, "RETAINED", "."), patch.object(r.inv, "docker", return_value=json.dumps([info])), \
+                patch.object(r, "current"), patch.object(r, "counters", return_value=(1900,0,0,0,0,0,0,1)), \
+                patch.object(r.time, "sleep"), patch.object(r.Watch, "__enter__"), patch.object(r.Watch, "__exit__"), \
+                contextlib.redirect_stdout(io.StringIO()) as log:
+            r.diagnose(self.work, self.work.stat().st_dev, {r.inv.RC: {"Image": info["Id"]}})
+        self.assertEqual(log.getvalue().count("PASS ·"), 3)
+        self.assertNotIn("PRIVATE", log.getvalue())
+        self.assertEqual(prior, {p.name: r.checksum(p) for p in self.bundle.iterdir()})
+        with tarfile.open(self.bundle/"files.tar", "w"):
+            pass
+        with self.assertRaises(ValueError):
+            r.retained_files(self.bundle, info, lambda: None)
 
     def test_plan_and_isolation(self):
         for new in (False, True):
