@@ -80,7 +80,10 @@ type Event struct {
 type RestoreOptions struct {
 	Preview    bool
 	MaxVersion int
-	Verify     func([32]byte) error
+	// ReconcileSpotify enables the explicit, single-account desktop rehearsal
+	// policy. Normal restores keep exact catalog projection matching.
+	ReconcileSpotify bool
+	Verify           func([32]byte) error
 	// CheckDestination runs after reserving the SQLite writer. A session must
 	// use the same connection for preview and apply to compare data_version.
 	CheckDestination func(int64) error

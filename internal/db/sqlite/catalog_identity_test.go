@@ -72,16 +72,25 @@ func TestCatalogConflictingIDs(t *testing.T) {
 // Use the real minimum-policy writer, including its provider recording mappings.
 func spotifyCatalogStream(t *testing.T, two bool) []byte {
 	t.Helper()
-	ctx := t.Context()
-	s := portableFixture(t)
-	a, err := s.CreateSpotifyAccount(ctx, 1, "Synthetic")
-	require.NoError(t, err)
 	row := strings.Replace(strings.Trim(spotifyPreviewRepeat, "[]"), "1000,", "30000,", 1)
 	raw := "[" + row
 	if two {
 		raw += "," + strings.NewReplacer(strings.Repeat("A", 22), strings.Repeat("B", 22), "00:00:00", "00:05:00").Replace(row)
 	}
-	p := prepareSpotifyPlanPolicyFixture(t, s, 1, a.ID, spotifyhistory.Policy{Mode: "minimum", MinimumMS: 30000}, raw+"]")
+	want := 1
+	if two {
+		want++
+	}
+	return spotifyWriterExport(t, raw+"]", want, want)
+}
+
+func spotifyWriterExport(t *testing.T, raw string, want, events int) []byte {
+	t.Helper()
+	ctx := t.Context()
+	s := portableFixture(t)
+	a, err := s.CreateSpotifyAccount(ctx, 1, "Synthetic")
+	require.NoError(t, err)
+	p := prepareSpotifyPlanPolicyFixture(t, s, 1, a.ID, spotifyhistory.Policy{Mode: "minimum", MinimumMS: 30000}, raw)
 	groups, err := s.ListSpotifyPlanGroups(ctx, 1, p.ID, 0)
 	require.NoError(t, err)
 	for _, g := range groups.Groups {
@@ -92,11 +101,7 @@ func spotifyCatalogStream(t *testing.T, two bool) []byte {
 	lease, err := s.ClaimSpotifyExecution(ctx, 1, p.ID, p.Revision)
 	require.NoError(t, err)
 	s.RunSpotifyExecution(ctx, p.ID, lease)
-	want := 1
-	if two {
-		want++
-	}
-	for table, n := range map[string]int{"artists": 1, "releases": 1, "tracks": want, "listens": want, "spotify_execution_recordings": want} {
+	for table, n := range map[string]int{"artists": 1, "releases": 1, "tracks": want, "listens": events, "spotify_execution_recordings": want} {
 		got, err := s.Count("SELECT count(*) FROM " + table)
 		require.NoError(t, err)
 		require.Equal(t, n, got, table)

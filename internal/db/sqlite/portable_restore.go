@@ -19,7 +19,7 @@ import (
 )
 
 const portableStage = `
-	CREATE TEMP TABLE portable_catalog(kind TEXT, ref INTEGER, body TEXT NOT NULL, local_id INTEGER, PRIMARY KEY(kind,ref)) WITHOUT ROWID;
+	CREATE TEMP TABLE portable_catalog(kind TEXT, ref INTEGER, body TEXT NOT NULL, local_id INTEGER, separate INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(kind,ref)) WITHOUT ROWID;
   CREATE INDEX temp.idx_portable_mapped ON portable_catalog(kind,local_id);
 	CREATE TEMP TABLE portable_events(seq INTEGER PRIMARY KEY, origin TEXT NOT NULL, event INTEGER NOT NULL, track INTEGER NOT NULL,
 		body TEXT NOT NULL, UNIQUE(origin,event));`
@@ -74,7 +74,7 @@ func (session portableRestoreSession) RestorePortableHistory(ctx context.Context
 	if opts.Verify != nil {
 		input = io.TeeReader(input, hash)
 	}
-	err = stagePortableHistory(ctx, tx, input, opts.MaxVersion, opts.Progress)
+	err = stagePortableHistory(ctx, tx, input, opts)
 	if err == nil && opts.Verify != nil {
 		var digest [32]byte
 		copy(digest[:], hash.Sum(nil))
@@ -122,6 +122,14 @@ func (session portableRestoreSession) RestorePortableHistory(ctx context.Context
 	}
 	if !exists {
 		return result, db.ErrNotFound
+	}
+	if opts.ReconcileSpotify {
+		if err := reconcileSpotifyCatalog(ctx, tx, owner); err != nil {
+			if errors.Is(err, portable.ErrConflict) {
+				result.Conflicts = 1
+			}
+			return result, err
+		}
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT seq,body FROM temp.portable_events ORDER BY seq")
 	if err != nil {
@@ -190,7 +198,8 @@ func (session portableRestoreSession) RestorePortableHistory(ctx context.Context
 	return result, err
 }
 
-func stagePortableHistory(ctx context.Context, tx *sql.Tx, input io.Reader, maxVersion int, progress func(string, int64)) error {
+func stagePortableHistory(ctx context.Context, tx *sql.Tx, input io.Reader, opts portable.RestoreOptions) error {
+	progress := opts.Progress
 	catalog, err := tx.PrepareContext(ctx, "INSERT INTO temp.portable_catalog(kind,ref,body) VALUES(?,?,?) ON CONFLICT DO NOTHING")
 	if err != nil {
 		return err
@@ -205,7 +214,8 @@ func stagePortableHistory(ctx context.Context, tx *sql.Tx, input io.Reader, maxV
 	if progress != nil {
 		progress("validating", 0)
 	}
-	err = portable.ReadVersion(input, maxVersion, func(item portable.Catalog, raw []byte) error {
+	var account string
+	err = portable.ReadVersion(input, opts.MaxVersion, func(item portable.Catalog, raw []byte) error {
 		if err := validPortableCatalog(item); err != nil {
 			return err
 		}
@@ -213,6 +223,14 @@ func stagePortableHistory(ctx context.Context, tx *sql.Tx, input io.Reader, maxV
 	}, func(item portable.Event, raw []byte) error {
 		if err := validPortableEvent(item); err != nil {
 			return err
+		}
+		if opts.ReconcileSpotify {
+			// A validated timestamp requires v4, spotify_import and a scoped occurrence.
+			if item.SpotifyTimestamp == nil || item.Source != "spotify" || item.Provenance != "import_format" ||
+				(account != "" && item.Namespace != account) {
+				return fmt.Errorf("%w: expected a single native Spotify history", portable.ErrInvalid)
+			}
+			account = item.Namespace
 		}
 		staged++
 		if progress != nil && staged%1024 == 0 {
@@ -376,7 +394,8 @@ func restoreSpotifyReplayLinks(ctx context.Context, tx *sql.Tx, owner int32, eve
 func resolvePortableEntity(ctx context.Context, tx *sql.Tx, e portableEntity, ref int64) (int64, error) {
 	var cached sql.NullInt64
 	var raw string
-	if err := tx.QueryRowContext(ctx, "SELECT local_id,CASE WHEN local_id IS NULL THEN body ELSE '' END FROM temp.portable_catalog WHERE kind=? AND ref=?", e.kind, ref).Scan(&cached, &raw); err != nil {
+	var separate bool
+	if err := tx.QueryRowContext(ctx, "SELECT local_id,CASE WHEN local_id IS NULL THEN body ELSE '' END,separate FROM temp.portable_catalog WHERE kind=? AND ref=?", e.kind, ref).Scan(&cached, &raw, &separate); err != nil {
 		return 0, err
 	}
 	if cached.Valid {
@@ -401,9 +420,13 @@ func resolvePortableEntity(ctx context.Context, tx *sql.Tx, e portableEntity, re
 		item.Credits[i].Artist = id
 	}
 	slices.SortFunc(item.Credits, func(a, b portable.Credit) int { return cmp.Compare(a.Artist, b.Artist) })
-	id, err := matchPortableEntity(ctx, tx, e, item)
-	if err != nil {
-		return 0, err
+	var id int64
+	var err error
+	if !separate {
+		id, err = matchPortableEntity(ctx, tx, e, item)
+		if err != nil {
+			return 0, err
+		}
 	}
 	if id == 0 {
 		id, err = insertPortableEntity(ctx, tx, e, item)
