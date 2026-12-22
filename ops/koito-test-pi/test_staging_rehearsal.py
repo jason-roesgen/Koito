@@ -265,8 +265,10 @@ class Rehearsal(unittest.TestCase):
             with self.assertRaises(ValueError):
                 r.check_premiere(state | change)
 
-    def replay(self, *samples):
+    def replay(self, *samples, transfer=False):
         watch = r.Watch(self.work, {})
+        if transfer:
+            watch.transfer = r.Transfer()
         prev = (1900, 0, 0, 0, 0, 0, 0, 0)
         with patch.object(r, "PAGE", 4096), patch.object(r.shutil, "disk_usage") as disk, \
                 patch.object(Path, "read_text") as temp:
@@ -284,6 +286,44 @@ class Rehearsal(unittest.TestCase):
                     break
                 prev = now
         return watch
+
+    def test_combined_transfer_pressure(self):
+        def replay(*samples):
+            with contextlib.redirect_stdout(io.StringIO()):
+                return self.replay(*samples, transfer=True)
+
+        # The two preceding intervals are synthetic, chosen to reproduce the
+        # reported rolling mean over six seconds, not historical measurements.
+        burst = dict(ram=2162, outgoing=1203, incoming=1, sda=179, seconds=2.004,
+                     wait=128, ticks=10000, temp=38946)
+        rows = [dict(outgoing=574, seconds=1.998), dict(outgoing=571, seconds=1.998), burst]
+        self.assertIn("swap-out burst", self.replay(*rows).reason)
+        self.assertEqual(r.Transfer().rate, 2*r.MIB)
+        watch = replay(*rows)
+        row = watch.history[-1]
+        self.assertEqual((row["window_out_MiB_s"], row["corroborating_intervals"], row["sda_busy_pct"],
+                          row["iowait_pct"], row["cpu_C"]), (1.5286, 0, 8.93, 1.28, 38.946))
+        self.assertIsNone(watch.reason)
+        self.assertTrue(row["transfer_paused"])
+        self.assertEqual(watch.transfer.pauses, 1)
+        self.assertIsNotNone(replay(*rows, {}, {}).transfer.paused_at)
+        recovered = replay(*rows, {}, {}, {})
+        self.assertIsNone(recovered.reason)
+        self.assertIsNone(recovered.transfer.paused_at)
+        self.assertEqual(recovered.transfer.rate, r.MIB)
+        self.assertEqual(replay(*rows, *[{}]*15).transfer.rate, 2*r.MIB)
+        self.assertIsNotNone(replay(*[dict(outgoing=600)]*3).transfer.paused_at)
+        self.assertIn("persistent", replay(*[dict(outgoing=600)]*6).reason)
+        self.assertIn("corroborat", replay(*rows, dict(incoming=600, outgoing=400)).reason)
+        self.assertIn("burst", replay(burst | dict(ram=1150)).reason)
+        self.assertIn("burst", replay(burst | dict(incoming=900)).reason)
+        self.assertIn("burst", replay(burst | dict(sda=1900)).reason)
+        self.assertIn("limit", replay(*([burst, {}, {}, {}]*5)).reason)
+        self.assertIn("30 seconds", replay(burst, *([dict(outgoing=180), {}]*8)).reason)
+        for changes, cause in [({"ram":700}, "critical"), ({"free":0},"reserve"), ({"temp":75000},"thermal")]:
+            self.assertIn(cause, replay(burst, changes).reason)
+        for key, value in (("ram",900),("sda",1800),("wait",44),("incoming",600)):
+            self.assertIsNotNone(replay(burst, *[{key:value}]*3).reason)
 
     def test_owner_intervals(self):
         rows = [(2.003, 1989, 35, 1.4, 59.31, 14.43),

@@ -53,6 +53,10 @@ SWAP_SECONDS = 6
 FAST_OUT = MIB
 MODERATE = MIB // 4
 RATE = 8*MIB
+TRANSFER_RATE = 2*MIB
+TRANSFER_BLOCK = 256*1024
+MAX_PAUSES = 4
+SETTLE_SECONDS = 30
 LABEL = "org.koito.staging-rehearsal"
 TABLES = ("users", "api_keys", "artists", "artist_aliases", "releases", "artist_releases",
           "release_aliases", "tracks", "artist_tracks", "track_aliases", "wrapped_editions",
@@ -419,6 +423,53 @@ def limits():
     swap_report()
 
 
+class Transfer:
+    """Only active during combined database receipt and checksum readback."""
+    def __init__(self):
+        self.rate = TRANSFER_RATE
+        self.pauses = self.quiet = self.active = 0
+        self.paused_at = None
+        self.last_start = 0
+
+    def observe(self, row, last, now, triggers):
+        self.last_start = last
+        active = row["out_pages"]*PAGE >= MODERATE*(now-last)
+        signals = row["swap_signals"]
+        self.quiet = self.quiet+1 if not active and not signals else 0
+        if self.paused_at is None:
+            if triggers:
+                if row["corroborating_intervals"]:
+                    return triggers
+                if self.pauses >= MAX_PAUSES:
+                    return ["transfer recovery limit"]
+                self.pauses += 1
+                self.paused_at = now
+                self.active = self.quiet = 0
+                self.rate = MIB
+                print(f"PAUSE · {' / '.join(triggers)} · {self.pauses}/{MAX_PAUSES} · "
+                      f"{row['out_pages']} pages out, {row['in_pages']} in, "
+                      f"{row['available_MiB']} MiB available", flush=True)
+            elif self.quiet >= 3:
+                self.rate = min(TRANSFER_RATE, self.rate + MIB//4)
+                self.quiet = 0
+        else:
+            # The rolling window can still contain the original burst even
+            # after writes stop. Judge recovery on subsequent intervals.
+            self.active = self.active+1 if active else 0
+            if (active and signals) or (triggers and row["corroborating_intervals"] >= 2):
+                return ["corroborated swap pressure while paused"]
+            if self.active >= 3:
+                return ["persistent swap-out while paused"]
+            if now-self.paused_at >= SETTLE_SECONDS:
+                return ["transfer did not settle within 30 seconds"]
+            if self.quiet >= 3 and now-self.paused_at >= SWAP_SECONDS:
+                self.paused_at = None
+                self.quiet = 0
+                print("RESUME · host settled · 1 MiB/s", flush=True)
+        row.update(transfer_paused=self.paused_at is not None, pauses=self.pauses, rate_MiB_s=self.rate/MIB)
+        return []
+
+
 class Watch:
     def __init__(self, base, original):
         self.base = base
@@ -428,6 +479,8 @@ class Watch:
         self.history = deque(maxlen=8)
         self.streak = 0
         self.swap_window = deque(maxlen=8)
+        self.transfer = None
+        self.lock = threading.Lock()
 
     def check(self):
         if self.reason:
@@ -435,17 +488,24 @@ class Watch:
 
     def report(self):
         limits()
+        if self.transfer is not None:
+            print("Transfer override · isolated swap-out stops grants for up to 30s, at most four times. "
+                  "Three active intervals while paused or corroborated pressure stop recovery.")
         for row in self.history:
             print(json.dumps(row), flush=True)
 
     def record(self, last, now, *, entry=False):
+        with self.lock:
+            self._record(last, now, entry)
+
+    def _record(self, last, now, entry):
         row = sample(last, now)
         free = shutil.disk_usage(self.base).free
         temp = int(Path("/sys/class/thermal/thermal_zone0/temp").read_text())
         self.streak = self.streak+1 if row["flags"] else 0
         row.update(streak=self.streak, free_MiB=free//MIB, cpu_C=temp/1000)
         self.history.append(row)
-        reasons = []
+        reasons, swap_reasons = [], []
         if entry:
             row["start_MiB"] = last[0]
             if min(last[0], now[0]) < 1280:
@@ -457,11 +517,11 @@ class Watch:
         else:
             swap_stop = sustained_swap(self.swap_window, row, max(.01, now[7]-last[7]))
             if swap_stop:
-                reasons.append(swap_stop)
+                swap_reasons.append(swap_stop)
         if now[0] < 768:
             reasons.append("critical RAM")
         if row["out_pages"] >= 1024:
-            reasons.append("swap-out burst")
+            swap_reasons.append("swap-out burst")
         if self.streak >= 3:
             sets = [set(x["flags"]) for x in list(self.history)[-3:]]
             common = sorted(set.intersection(*sets))
@@ -471,6 +531,9 @@ class Watch:
             reasons.append("SSD reserve")
         if temp >= 75000:
             reasons.append("thermal guard")
+        if self.transfer is not None and not entry and not reasons:
+            swap_reasons = self.transfer.observe(row, last[7], now[7], swap_reasons)
+        reasons.extend(swap_reasons)
         if reasons:
             self.reason = " / ".join(reasons)
 
@@ -1034,36 +1097,70 @@ def locked_window():
     require(now + dt.timedelta(minutes=5) < dt.datetime(now.year, 12, 31, tzinfo=zone))
 
 
-def receive_combined(stream, target, size, expected, guard):
+def receive_combined(stream, target, size, expected, watch):
+    # One receiver credit per block, even over a buffered SSH connection.
+    # Never leave an interrupted stream at the path Docker will open.
+    part = target.with_suffix(".partial")
+    require(not os.path.lexists(target) and size > 0)
+    flow = Transfer()
+    deadline = time.monotonic() + 300 + size/MIB
+    with watch.lock:
+        watch.transfer = flow
+
+    def wait(due=0, *, request=0, finish=False):
+        while True:
+            with watch.lock:
+                watch.check()
+                now = time.monotonic()
+                if now >= deadline:
+                    raise SystemExit("STOP · combined transfer deadline exceeded.")
+                if flow.paused_at is not None and now-flow.paused_at >= SETTLE_SECONDS:
+                    raise SystemExit("STOP · transfer did not settle within 30 seconds.")
+                if flow.paused_at is None and now >= due and (not finish or flow.last_start >= due):
+                    if finish:
+                        watch.transfer = None
+                    if request:
+                        print("KOITO-SEND", flush=True)
+                        return now + request/flow.rate
+                    return
+            time.sleep(min(.1, due-now) if due > now else .1)
+
+    def read(limit):
+        while True:
+            wait()
+            if select.select([stream], [], [], .25)[0]:
+                return os.read(stream.fileno(), limit)
+
     h = hashlib.sha256()
-    start = due = time.monotonic()
-    synced = 0
-    with target.open("xb") as dst:
-        while size:
-            guard()
-            require(time.monotonic()-start < 850)
-            if not select.select([stream], [], [], .25)[0]:
-                continue
-            data = os.read(stream.fileno(), min(size, 256*1024))
-            require(data)
-            size -= len(data)
-            dst.write(data)
-            h.update(data)
-            if dst.tell()-synced >= 8*MIB:
-                dst.flush()
+    remaining = size
+    with part.open("xb") as dst:
+        while remaining:
+            length = min(remaining, TRANSFER_BLOCK)
+            due = wait(request=length)
+            left = length
+            while left:
+                chunk = read(left)
+                require(chunk)
+                left -= len(chunk)
+                h.update(chunk)
+                dst.write(chunk)
+            remaining -= length
+            dst.flush()
+            if not remaining or dst.tell() % MIB == 0:
                 os.fdatasync(dst.fileno())
-                synced = dst.tell()
-            due = max(due, time.monotonic()-.1) + len(data)/RATE
-            if due > time.monotonic()+.025:
-                time.sleep(max(0, due-time.monotonic()))
-        dst.flush()
+            wait(due)
+        require(not read(1) and dst.tell() == size and h.hexdigest() == expected)
         os.fsync(dst.fileno())
-    require(h.hexdigest() == expected)
-    with target.open("rb") as f:
-        require(paced_digest(f, guard) == expected)
+    with part.open("rb") as f:
+        require(paced_digest(f, wait) == expected)
+    # Include a complete host sample following the readback before boot.
+    wait(time.monotonic(), finish=True)
+    require(part.stat().st_size == size and not os.path.lexists(target))
+    part.rename(target)
 
 
-def combined_copy(work, dev, base, root, ids, guard):
+def combined_copy(work, dev, base, root, ids, watch):
+    guard = watch.check
     step("rollback receipt, cached candidate, isolated mounts and Premiere window")
     locked_window()
     prior = work.parent/ROLLBACK_WORK
@@ -1086,9 +1183,12 @@ def combined_copy(work, dev, base, root, ids, guard):
     data = work/"data"
     data.mkdir(mode=0o700)
     target = data/DB
-    step("private paced transfer and SSD checksum")
-    print("KOITO-SEND", flush=True)
-    receive_combined(stream, target, size, header[2].decode(), guard)
+    step("private transfer at up to 2 MiB/s and full SSD checksum")
+    # Allow for 1 MiB/s recovery and bounded pauses, without extending boot.
+    signal.alarm(330 + (size+MIB-1)//MIB)
+    receive_combined(stream, target, size, header[2].decode(), watch)
+    signal.alarm(1200)
+    print("PASS · complete byte count and both transfer checksums", flush=True)
     snap.check_private(target, dev, stat.S_IFREG | 0o600)
     require(source(current(base)) == (root, ids))
     locked_window()
@@ -1137,7 +1237,7 @@ def remote():
         step("shared-host headroom")
         with watch:
             if combined:
-                combined_copy(work, dev, base, root, ids, watch.check)
+                combined_copy(work, dev, base, root, ids, watch)
             elif rollback:
                 proof = rollback_only(work, dev, base, root, ids, watch.check)
             else:

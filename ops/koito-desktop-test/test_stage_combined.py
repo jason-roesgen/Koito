@@ -53,13 +53,58 @@ class Staging(unittest.TestCase):
     def test_stream_guards(self):
         src = self.home/"input"
         src.write_bytes(b"fixture")
-        for size, digest in [(8, i.checksum(src)), (7,"0"*64)]:
-            with src.open("rb") as stream, self.assertRaises(ValueError):
-                pi.receive_combined(stream, self.home/str(size), size, digest, lambda: None)
-        with src.open("rb") as stream, self.assertRaises(InterruptedError):
-            pi.receive_combined(stream, self.home/"abort", 7, i.checksum(src),
-                                lambda: (_ for _ in ()).throw(InterruptedError()))
+        watch = pi.Watch(self.home, {})
+        for size, digest in [(8, i.checksum(src)), (7,"0"*64), (6,i.checksum(src))]:
+            target = self.home/str(size)
+            with src.open("rb") as stream, redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
+                pi.receive_combined(stream, target, size, digest, watch)
+            self.assertFalse(target.exists())
+        with src.open("rb") as stream, patch.object(watch, "check", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            pi.receive_combined(stream, self.home/"abort", 7, i.checksum(src), watch)
+        with src.open("rb") as stream, patch.object(pi.time, "monotonic", side_effect=[0, 302]), self.assertRaises(SystemExit):
+            pi.receive_combined(stream, self.home/"late", 7, i.checksum(src), watch)
+        with src.open("rb") as stream, patch.object(pi, "paced_digest", return_value="bad"), \
+                redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
+            pi.receive_combined(stream, self.home/"bad", 7, i.checksum(src), watch)
+        self.assertFalse((self.home/"bad").exists())
         self.assertIn("-T", pi.launcher("--combined"))
+
+    def test_paced_pause_and_resume(self):
+        src = self.home/"fixture"
+        src.write_bytes(b"x"*(pi.TRANSFER_BLOCK*3+5))
+        watch = pi.Watch(self.home,{})
+        now = 0
+        requests = []
+        def record(message, **kwargs):
+            if message == "KOITO-SEND":
+                requests.append(now)
+        def advance(duration):
+            nonlocal now
+            now += duration
+            if len(requests) == 1 and not watch.transfer.pauses:
+                watch.transfer.paused_at = now
+                watch.transfer.pauses = 1
+            if watch.transfer.paused_at is not None and now >= 6.2:
+                watch.transfer.paused_at = None
+                watch.transfer.rate = pi.MIB
+            watch.transfer.last_start = now
+        target = self.home/"db"
+        with src.open("rb") as stream, patch.object(pi.time, "monotonic", side_effect=lambda: now), \
+                patch.object(pi.time, "sleep", side_effect=advance), patch("builtins.print", side_effect=record):
+            pi.receive_combined(stream, target, src.stat().st_size, i.checksum(src), watch)
+        self.assertEqual(len(requests),4)
+        self.assertGreaterEqual(requests[1],6.2)
+        self.assertGreaterEqual(requests[2]-requests[1],.25)
+        self.assertIsNone(watch.transfer)
+        self.assertEqual(i.checksum(target),i.checksum(src))
+
+    def test_transfer_only_fails_closed(self):
+        with patch.object(pi, "locked_window"), patch.object(s.snapshot, "prepare") as get, \
+                patch.object(s, "prepare") as prepare, patch.object(s, "send") as send, self.assertRaises(s.d.Stop):
+            s.resume_transfer(self.home)
+        get.assert_not_called()
+        prepare.assert_not_called()
+        send.assert_not_called()
 
     @unittest.skipUnless(NATIVE, "build synthetic source and pinned application")
     def test_native(self):
@@ -128,8 +173,10 @@ class Staging(unittest.TestCase):
             disk.return_value.free = 40<<30
             s.run(self.home,bundle)
             send.assert_not_called()
-            with patch.object(s.restore, "execute", side_effect=AssertionError("repeated restore")):
-                s.run(self.home,bundle)
+            with patch.object(s.restore, "execute", side_effect=AssertionError("repeated restore")), \
+                    patch.object(s, "prepare", side_effect=AssertionError("repeated combination")), \
+                    patch.object(c, "control", side_effect=AssertionError("repeated migration")):
+                s.resume_transfer(self.home)
             get.assert_called_once()
             send.assert_called_once()
         self.assertNotRegex(log.getvalue(), "PRIVATE|Artist|157783|Song")
@@ -167,7 +214,16 @@ r.source=Mock(return_value=('root',set()))
 r.check_space=Mock()
 r.locked_window=Mock()
 r.boot=Mock()
-r.combined_copy(work,work.stat().st_dev,base,'root',set(),lambda:None)
+watch=r.Watch(work,base)
+import threading, time
+def sample():
+    while not watch.done.wait(.05):
+        with watch.lock:
+            if watch.transfer:
+                watch.transfer.last_start=time.monotonic()-.05
+threading.Thread(target=sample, daemon=True).start()
+r.combined_copy(work,work.stat().st_dev,base,'root',set(),watch)
+watch.done.set()
 r.boot.assert_called_once()
 assert r.boot.call_args.kwargs['combined']
 print('PASS · combined copy verified and stopped. No service switched.')

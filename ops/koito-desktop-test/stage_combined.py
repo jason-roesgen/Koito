@@ -3,6 +3,7 @@ from contextlib import closing, suppress
 import getpass
 import json
 import os
+import resource
 from pathlib import Path
 import shutil
 import signal
@@ -114,7 +115,15 @@ def prepare(root, tmp, bundle, control, binding):
 
 
 def exchange(proc, path, receipt):
+    before = d.regular(path)
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb", buffering=0) as src:
+        require(os.fstat(src.fileno()).st_ino == before[0])
+        exchange_stream(proc, src, receipt)
+
+
+def exchange_stream(proc, src, receipt):
     prompted = ready = sent = False
+    progress = None
     while line := proc.stdout.readline(65536):
         require(line.endswith(b"\n"))
         if line == snapshot.PROMPT:
@@ -129,19 +138,24 @@ def exchange(proc, path, receipt):
         elif line == b"KOITO-READY\n":
             require(not ready)
             ready = True
-            size = d.regular(path)[1]
+            size = os.fstat(src.fileno()).st_size
             proc.stdin.write(f"COMBINED {size} {receipt['sha256']} {receipt['history']} {receipt['prod']}\n".encode())
             proc.stdin.flush()
         elif line == b"KOITO-SEND\n":
             require(ready and not sent)
-            progress = r.Progress("Transferring disposable copy")
+            if progress is None:
+                progress = r.Progress("Transferring disposable copy")
+            length = min(pi.TRANSFER_BLOCK, size-src.tell())
+            chunk = src.read(length)
+            require(length > 0 and len(chunk) == length)
             try:
-                with path.open("rb") as src:
-                    while chunk := src.read(pi.MIB):
-                        proc.stdin.write(chunk)
-                        progress.update(src.tell(), size)
-                proc.stdin.close()
-                sent = True
+                proc.stdin.write(chunk)
+                proc.stdin.flush()
+                progress.update(src.tell(), size)
+                if src.tell() == size:
+                    require(not src.read(1))
+                    proc.stdin.close()
+                    sent = True
             except BrokenPipeError:
                 with suppress(BrokenPipeError):
                     proc.stdin.close()
@@ -149,8 +163,8 @@ def exchange(proc, path, receipt):
             require(sent and proc.wait(timeout=20) == 0)
             print(line.decode().strip())
             return
-        elif line.startswith((b"Checking ", b"STOP ", b"PASS ", b"Private workspace ", b"Active swap", b"Target interval ",
-                              b"Logical swap-out:", b'{"phase":')):
+        elif line.startswith((b"PAUSE ", b"RESUME ", b"Checking ", b"STOP ", b"PASS ", b"Private workspace ",
+                              b"Active swap", b"Target interval ", b"Transfer override ", b"Logical swap-out:", b'{"phase":')):
             print(line.decode().strip())
     raise d.Stop()
 
@@ -167,6 +181,42 @@ def send(path, receipt):
         finally:
             if proc.poll() is None:
                 proc.terminate()
+
+
+def offer_copy(root, binding):
+    dest = private(root/"rehearsal/combined")
+    receipt = d.metadata(dest/"verified.json")
+    path = dest/"koito.db"
+    require(receipt == dict(binding, sha256=i.checksum(path), history=receipt["history"],
+                            ledger=i.checksum(dest/"overlaps.json")))
+    require(not any(path.parent.glob(path.name+"-*")))
+    require(pi.check_combined(path, lambda: None, final=True) == receipt["history"])
+    print("Verified · private desktop copy and overlap ledger retained. Copied login, keys and sessions removed.")
+    if input("Type STAGE COPY to send only the isolated database and test cached candidate · ") == "STAGE COPY":
+        send(path, receipt)
+
+
+def resume_transfer(home):
+    # No snapshot, build, migration or restore fallback. Use only sealed artifacts.
+    pi.locked_window()
+    root = private(home/WORK)/c.WORK
+    with c.workspace(root, fresh_fork=True):
+        print("Checking retained Phase 6.10 copy, source bindings, ledger, Hybrid and SQLite…")
+        dest = private(root/"rehearsal/combined")
+        ledger = json.loads(r.read_file(dest/"overlaps.json", 64 << 20))
+        require(ledger["policy"] == "unfiltered-review-only")
+        _, snapshot_receipt = c.baseline(root)
+        migrated = private(root/"control/migrated")
+        control = i.checksum(migrated/"koito.db")
+        require(d.metadata(migrated/"verified.json") == dict(source=pi.NEW_REV,
+                baseline=snapshot_receipt["sha256"], sha256=control))
+        old = home/c.WORK
+        accepted_stream(old, d.metadata(old/"baseline/verified.json"), ledger["stream"])
+        require(shutil.disk_usage(root).free > c.RESERVE)
+        offer_copy(root, dict(candidate=pi.NEW_REV, image=pi.NEW_IMAGE,
+                   baseline=snapshot_receipt["sha256"], prod=snapshot_receipt["image"],
+                   control=control, recovery=ledger["recovery"], stream=ledger["stream"],
+                   policy_name="ReconcileSpotify", duration="hybrid"))
 
 
 def run(home, bundle):
@@ -208,27 +258,23 @@ def run(home, bundle):
             require(not os.path.lexists(dest))
             stage.rename(dest)
         print("Checking the sealed desktop copy and unchanged inputs…")
-        private(dest)
-        receipt = d.metadata(dest/"verified.json")
-        path = dest/"koito.db"
-        require(receipt == dict(binding, sha256=i.checksum(path), history=receipt["history"],
-                                ledger=i.checksum(dest/"overlaps.json")))
         require(i.checksum(old) == prior["sha256"] and i.checksum(fresh) == original["sha256"])
         require(r.read_file(bundle/p.INDEX, 128*1024) == index and shutil.disk_usage(root).free > c.RESERVE)
-        require(pi.check_combined(path, lambda: None, final=True) == receipt["history"])
-        print("Verified · private desktop copy and overlap ledger retained. Copied login, keys and sessions removed.")
-        if input("Type STAGE COPY to send only the isolated database and test cached candidate · ") == "STAGE COPY":
-            send(path, receipt)
+        offer_copy(root, binding)
 
 
 if __name__ == "__main__":
     os.umask(0o077)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, signal.default_int_handler)
     try:
         require(__debug__ and sys.stdin.isatty() and sys.stdout.isatty() and os.geteuid() != 0)
-        require((ROOT/"RESTORE_SOURCE").read_text().strip() == pi.NEW_REV)
-        run(Path.home(), p.prompt("Verified recovery bundle directory"))
+        if sys.argv[1:] == ["--resume-transfer"]:
+            resume_transfer(Path.home())
+        else:
+            require(len(sys.argv) == 1 and (ROOT/"RESTORE_SOURCE").read_text().strip() == pi.NEW_REV)
+            run(Path.home(), p.prompt("Verified recovery bundle directory"))
     except snapshot.Refused as error:
         sys.exit(f"STOP · {error}")
     except (Exception, KeyboardInterrupt):
