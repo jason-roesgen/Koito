@@ -1,0 +1,164 @@
+"""Small offline retained-fork fixtures. No restore, service or personal files."""
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import assess_catalog as a
+from test_review import run_terminal
+
+
+def item(**extra):
+    return {"title": {"song"}, "artist": {"artist"}, "album": {"release"}} | extra
+
+
+def synthetic(path, origin):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript("""
+            CREATE TABLE users(id);
+            INSERT INTO users VALUES(1);
+            CREATE TABLE listens(event_id,track_id,user_id,source,provenance,ingestion,
+              portable_origin,portable_event,replay_namespace,external_key,measured_ms,
+              portable_recording_evidence,spotify_timestamp_evidence,spotify_offline_ms,
+              listened_at,listened_at_nanos,client);
+            CREATE TABLE tracks(id,release_id,musicbrainz_id,duration);
+            CREATE TABLE releases(id,musicbrainz_id);
+            CREATE TABLE artists(id,musicbrainz_id);
+            CREATE TABLE track_aliases(track_id,alias,is_primary);
+            CREATE TABLE artist_aliases(artist_id,alias,is_primary);
+            CREATE TABLE release_aliases(release_id,alias,is_primary);
+            CREATE TABLE artist_tracks(artist_id,track_id,is_primary);
+            CREATE TABLE artist_releases(artist_id,release_id,is_primary);
+            CREATE TABLE navidrome_track_metadata(track_id,source,metadata,album_id);
+            CREATE TABLE navidrome_album_metadata(source,metadata,external_id);
+            CREATE TABLE spotify_execution_recordings(track,recording);
+        """)
+        for side in origin:
+            key = 1 if side == "a" else 2
+            db.executescript(f"""
+                INSERT INTO tracks VALUES({key},{key},NULL,0);
+                INSERT INTO releases VALUES({key},NULL);
+                INSERT INTO artists VALUES({key},NULL);
+                INSERT INTO track_aliases VALUES({key},'PRIVATE TITLE',1);
+                INSERT INTO artist_aliases VALUES({key},'PRIVATE ARTIST',1);
+                INSERT INTO release_aliases VALUES({key},'PRIVATE RELEASE',1);
+                INSERT INTO artist_tracks VALUES({key},{key},1);
+                INSERT INTO artist_releases VALUES({key},{key},1);
+            """)
+        if "a" in origin:
+            db.execute("""INSERT INTO listens VALUES(1,1,1,'unknown','unclassified','unknown',
+                'prior',1,'legacy',NULL,NULL,'marker',NULL,NULL,1111111111,NULL,'')""")
+        if "b" in origin:
+            for n in range(10):
+                db.execute("""INSERT INTO listens VALUES(?,2,1,'spotify','import_format','spotify_import',
+                    'new',?,'scope','key',42000,'marker','{"offline":false}',1111111111000,?,?, '')""",
+                    (n+2,n+1,1111111153+n*100,0))
+        db.commit()
+    path.chmod(0o400)
+
+
+class Audit(unittest.TestCase):
+    def test_bands(self):
+        for k, point in enumerate(a.THRESHOLDS, 2):
+            self.assertEqual(a.band(point, 10000), a.BANDS[k])
+            self.assertEqual(a.band(point*2-1, 20000), a.BANDS[k-1])
+        self.assertEqual(a.band(0, 100), "None")
+        self.assertEqual(a.weighted("X", [1,1], {1:2,2:98}), "X · >=50% / 1–<5%")
+
+    def test_identity(self):
+        self.assertEqual(a.relation(item(mbid={"x"}),item(mbid={"x"})), "strong")
+        self.assertEqual(a.relation(item(mbid={"x"}),item(mbid={"x"},artist={"other"})), "ambiguous")
+        self.assertEqual(a.relation(item(uri={"x"}),item(uri={"x"},album={"other"})), "strong_release")
+        self.assertEqual(a.relation(item(),item(album={"other"})), "release")
+        self.assertEqual(a.relation(item(),item(title={"song (feat. b)"})), "featured")
+        self.assertEqual(a.relation(item(artist={"a & b"}),item(artist={"a","b"})), "credit")
+        self.assertEqual(a.relation(item(isrc={"x"}),item(isrc={"x"})), "isrc")
+        self.assertEqual(a.relation(item(),item()), "metadata")
+        self.assertEqual(a.relation(item(),item(artist={"other"})), "ambiguous")
+        for version in ("remix", "edit", "remastered", "acoustic", "live"):
+            self.assertEqual(a.relation(item(),item(title={"song - "+version})), "version")
+        dest = {1:item(mbid={"x"}),2:item(mbid={"y"})}
+        self.assertEqual(a.classify(item(),dest,{1,2},3), "multiple")
+        self.assertEqual(a.classify(item(),dest,{1},3,contested=True), "contested")
+        self.assertEqual(a.classify(item(mbid={"x"}),dest,{1},1,contested=True), "reuse_weak")
+        self.assertEqual(a.classify(item(credit={"x"}),{1:item(credit={"y"})},{1},1), "reuse_risk")
+        self.assertEqual(a.classify(item(mbid={"x"}),dest,{1},1), "reuse_strong")
+        self.assertEqual(a.classify(item(),dest,{1},1), "reuse_weak")
+        self.assertEqual(a.classify(item(mbid={"y"}),dest,{1},1), "reuse_risk")
+        self.assertEqual(a.classify(item(),{1:item(title={"song - edit"})},{1},1), "reuse_risk")
+
+    def test_overlap_evidence(self):
+        x = dict(listened_at=10, listened_at_nanos=0, measured_ms=None, spotify_offline_ms=None,
+                 source="unknown", ingestion="listenbrainz")
+        def flags(**values):
+            return a.pair_flags(x, x | values, True, "metadata", True)
+        self.assertIn("Exact known precision", flags())
+        self.assertIn("Shared second with unknown precision", flags(listened_at_nanos=None))
+        for offset in (-2, -1, 1, 2):
+            self.assertIn("Nearby distinct exported instants", flags(listened_at=10+offset))
+        edge = a.pair_flags(x | dict(listened_at_nanos=1), x | dict(listened_at=8, listened_at_nanos=None),
+                            False, "version", False)
+        self.assertIn("Unknown precision edge", edge)
+        self.assertIn("Time-only pair", edge)
+        self.assertNotIn("Direct exported evidence", edge)
+        self.assertNotIn("Catalog candidate with direct timing", edge)
+
+    def test_offline_command(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            root = home/a.c.WORK
+            bundle = home/"PRIVATE BUNDLE"
+            control = root/"control/migrated"
+            fork = root/"rehearsal/restore-test"
+            for folder in (root, root/"control", root/"rehearsal", control, fork, bundle, bundle/"committed"):
+                folder.mkdir(mode=0o700)
+            source = bundle/"committed/data/koito.db"
+            synthetic(source, "b")
+            synthetic(control/"koito.db", "a")
+            synthetic(fork/"koito.db", "ab")
+            (bundle/a.p.STREAM).write_bytes(b"synthetic stream")
+            stream = a.i.checksum(bundle/a.p.STREAM)
+            base = a.i.checksum(control/"koito.db")
+            a.r.store(bundle/a.p.INDEX,dict(format="desktop-recovery-v1", source=a.d.SOURCE,
+                      files={a.p.STREAM:stream, "committed/data/koito.db":a.i.checksum(source)}))
+            a.r.store(control/"verified.json",dict(source=a.d.SOURCE,sha256=base))
+            ledger = fork/"overlaps.json"
+            a.r.store(ledger,dict(format="koito-overlap-review-v1",policy="unfiltered-review-only",
+                stream=stream,control=base,pairs=[dict(incoming=["new",1],destination=["prior",1],
+                    scope="scope",reasons=["candidate","offline/export","start/export"])]))
+            a.r.store(fork/"verified.json",dict(source=a.d.SOURCE,restore_source=a.restore.RESTORE_SOURCE,
+                stream=stream,control=base,ledger=a.i.checksum(ledger),combined=a.i.checksum(fork/"koito.db")))
+            def state():
+                return {p:(p.read_bytes(),p.stat().st_mtime_ns) for p in home.rglob("*") if p.is_file()}
+            frozen = state()
+            out = run_terminal(dict(os.environ, HOME=temp), [sys.executable,"-I","-S","-B",HERE/"assess_catalog.py"],
+                   [(b"bundle directory (hidden, absolute or ~/ path, no quotes): ",bytes(bundle))])
+            self.assertNotRegex(out, "PRIVATE|11111111|42000|Traceback|restore-test")
+            self.assertIn("Focused split review · >=50% / >=50%",out)
+            self.assertIn("Offline instant with online marker · >=50% / 10–<25%",out)
+            self.assertIn("Derived start hypothesis · >=50% / 10–<25%",out)
+            self.assertIn("Any ledger entry · >=50% / 10–<25%",out)
+            self.assertIn("Catalog candidate with indirect or boundary timing only · >=50% / 10–<25%",out)
+            self.assertIn("Shared primary artist name under distinct credited identities · >=50% / >=50%",out)
+            self.assertIn("Shared primary album and track artist under distinct releases · >=50% / >=50%",out)
+            self.assertIn("Verified · read-only screens complete",out)
+            self.assertEqual(state(), frozen)
+            wal = fork/"koito.db-wal"
+            wal.touch()
+            with self.assertRaises(a.d.Stop):
+                a.assess(home,bundle)
+            wal.unlink()
+            ledger.write_bytes(b"changed")
+            with self.assertRaises(a.d.Stop):
+                a.assess(home,bundle)
+
+
+if __name__ == "__main__":
+    unittest.main()
