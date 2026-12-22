@@ -208,37 +208,11 @@ def mapping_for(db, total):
 
 
 def combined_screens(db, combined):
-    # Include within-source splits which a transfer-only comparison cannot see.
-    artist_names = defaultdict(set)
-    album_names = defaultdict(set)
-    titles = defaultdict(set)
-    for kind, names in (("artist", artist_names), ("release", album_names), ("track", titles)):
-        for key, alias in db.execute(f"SELECT {kind}_id,alias FROM {kind}_aliases WHERE is_primary"):
-            if c.norm(alias):
-                names[key].add(c.norm(alias))
-    signatures, by_artist, by_album = defaultdict(set), defaultdict(set), defaultdict(set)
-    for track, release, artist, primary in db.execute("""SELECT t.id,t.release_id,a.artist_id,a.is_primary
-            FROM tracks t JOIN artist_tracks a ON t.id=a.track_id"""):
-        if track not in combined:
-            continue
-        for name in artist_names[artist]:
-            by_artist[name, artist].add(track)
-            if primary:
-                for album in album_names[release]:
-                    by_album[(album, name), release].add(track)
-                    for title in titles[track]:
-                        signatures[title, name, album].add(track)
-
-    def split_entities(index):
-        ids = defaultdict(set)
-        for key, entity in index:
-            ids[key].add(entity)
-        return {track for (key, entity), group in index.items() if len(ids[key]) > 1 for track in group}
-
-    same = {track for group in signatures.values() if len(group) > 1 for track in group}
-    return [weighted("Repeated primary title, artist and album under distinct tracks", same, combined),
-            weighted("Shared primary artist name under distinct credited identities", split_entities(by_artist), combined),
-            weighted("Shared primary album and track artist under distinct releases", split_entities(by_album), combined)]
+    labels = signatures(db)
+    return [weighted(label, splits(labels[kind], combined), combined) for kind, label in (
+        ("track", "Repeated primary title, artist and album under distinct tracks"),
+        ("artist", "Shared primary artist name under distinct credited identities"),
+        ("release", "Shared primary album and track artist under distinct releases"))]
 
 
 def catalog_report(src, prior, db, mapping, counts):
@@ -407,11 +381,212 @@ def overlap_report(src, prior, pairs, mapping, counts, incoming, old):
     return lines
 
 
-def assess(home, bundle):
+def artist_causes(db, tracks, counts):
+    """Explain new credited IDs using the exact fields consumed by portable restore."""
+    artists = dict(db.execute("SELECT id,musicbrainz_id FROM artists"))
+    prior = {k for k, in db.execute("SELECT id FROM prior.artists")}
+    names, index = defaultdict(set), defaultdict(set)
+    for k, label, primary in db.execute("SELECT artist_id,alias,is_primary FROM artist_aliases"):
+        names[k].add((label, bool(primary)))
+        if k in prior and c.norm(label):
+            index[c.norm(label)].add(k)
+    links = defaultdict(set)
+    for track, artist in db.execute("SELECT track_id,artist_id FROM artist_tracks"):
+        links[track].add(artist)
+    keys = ("Several prior alias candidates", "Conflicting artist identifiers",
+            "Destination-only artist identifier with exact aliases",
+            "Destination-only artist identifier with differing aliases", "Incoming-only artist identifier",
+            "Only normalized spelling matches", "Extra or different aliases or primary roles",
+            "Exact projection already allocated or unexplained")
+    causes = {}
+    for artist in artists.keys() - prior:
+        peers = {x for name, _ in names[artist] for x in index.get(c.norm(name), ())}
+        if not peers:
+            continue
+        if len(peers) > 1:
+            causes[artist] = keys[0]
+            continue
+        other, = peers
+        if artists[other] and artists[artist] and artists[other] != artists[artist]:
+            reason = 1
+        elif artists[other] and not artists[artist]:
+            reason = 2 if names[artist] == names[other] else 3
+        elif artists[artist] and not artists[other]:
+            reason = 4
+        elif not {x for x, _ in names[artist]} & {x for x, _ in names[other]}:
+            reason = 5
+        elif names[artist] != names[other]:
+            reason = 6
+        else:
+            reason = 7
+        causes[artist] = keys[reason]
+    classes = defaultdict(set)
+    for t, local in tracks.items():
+        found = {causes[k] for k in links[local] if k in causes}
+        if found:
+            classes[next(iter(found)) if len(found) == 1 else "Mixed credit causes"].add(t)
+    union = set().union(*classes.values())
+    lines = ["Incoming · artist collision partition · recording share / event share",
+             weighted("Any new credit sharing a prior alias", union, counts)]
+    lines.extend(weighted(k, classes[k], counts) for k in (*keys, "Mixed credit causes"))
+    return lines
+
+
+def signatures(db):
+    # Reproduce played primary-label screens without multiplying events by credits.
+    labels = {}
+    for kind in ("artist", "release", "track"):
+        names = labels[kind] = defaultdict(set)
+        for k, text in db.execute(f"SELECT {kind}_id,alias FROM {kind}_aliases WHERE is_primary"):
+            if c.norm(text):
+                names[k].add(c.norm(text))
+    result = {kind: defaultdict(set) for kind in labels}
+    for t, r_id, artist, primary in db.execute("""SELECT t.id,t.release_id,a.artist_id,a.is_primary
+            FROM tracks t JOIN artist_tracks a ON a.track_id=t.id"""):
+        for name in labels["artist"][artist]:
+            result["artist"][t].add((name, artist))
+            if primary:
+                for album in labels["release"][r_id]:
+                    result["release"][t].add(((album, name), r_id))
+                    for title in labels["track"][t]:
+                        result["track"][t].add(((title, name, album), t))
+    return result
+
+
+def splits(signatures, played, redirects=None):
+    seen = defaultdict(set)
+    for track in played:
+        for label, key in signatures[track]:
+            seen[label].add(redirects.get(key, key) if redirects else key)
+    return {t for t in played if any(len(seen[label]) > 1 for label, _ in signatures[t])}
+
+
+def shadow_pairs(src, prior, db, mapping):
+    # Sensitivity only. A compatible description is still not an identity decision.
+    incoming, existing = c.catalog(src), c.catalog(prior)
+    _, choices = c.compare_catalog({k: incoming[k] for k in mapping}, existing)
+    demand = Counter(t for group in choices.values() for t in group)
+    durations = dict(db.execute("SELECT id,duration FROM tracks"))
+    albums = dict(db.execute("SELECT id,release_id FROM tracks"))
+    credits = defaultdict(set)
+    for track, artist, primary in db.execute("SELECT track_id,artist_id,is_primary FROM artist_tracks"):
+        credits[track].add((artist, primary))
+    # Require identical literal primary labels, sole primary credits, and no
+    # competing provider, release, version or length signal. Never join releases.
+    exact = {}
+    for kind in ("artist", "track", "release"):
+        names = exact[kind] = defaultdict(set)
+        for k, label in db.execute(f"SELECT {kind}_id,alias FROM {kind}_aliases WHERE is_primary"):
+            if label.strip():
+                names[k].add(label)
+    edition_credits = defaultdict(set)
+    for album, artist, primary in db.execute("SELECT release_id,artist_id,is_primary FROM artist_releases"):
+        edition_credits[album].add((artist, primary))
+    tracks, associations = {}, defaultdict(set)
+    for k, peers in choices.items():
+        local = mapping[k]
+        if local in existing or len(peers) != 1:
+            continue
+        other, = peers
+        if demand[other] != 1 or len(credits[local]) != 1 or len(credits[other]) != 1:
+            continue
+        (a, pa), = credits[local]
+        (b, pb), = credits[other]
+        if not pa or not pb or not all(len(exact[kind][x]) == 1 and exact[kind][x] == exact[kind][y]
+                for kind, x, y in (("track", local, other), ("artist", a, b),
+                                   ("release", albums[local], albums[other]))):
+            continue
+        if (edition_credits[albums[local]] != credits[local] or
+                edition_credits[albums[other]] != credits[other]):
+            continue
+        left, right = incoming[k], existing[other]
+        if relation(left, right) not in {"metadata", "strong", "isrc"} or versions(left) or versions(right):
+            continue
+        if durations[local] < 0 or durations[other] < 0 or (durations[local] and durations[local] != durations[other]):
+            continue
+        tracks[local] = other
+        if a != b:
+            associations[a].add(b)
+            associations[b].add(a)
+    prior_ids = {k for k, in prior.execute("SELECT id FROM artists")}
+    artists = {}
+    for a, peers in associations.items():
+        if a not in prior_ids and len(peers) == 1:
+            b, = peers
+            if len(associations[b]) == 1 and b in prior_ids:
+                artists[a] = b
+    return {"track": tracks, "artist": artists}
+
+
+def impact_report(src, prior, db, mapping, counts):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    zone = ZoneInfo("Europe/Berlin")
+    bounds = tuple(int(datetime(y, 1, 1, tzinfo=zone).timestamp()) for y in (2026, 2027))
+    lines = artist_causes(db, mapping, counts)
+    shadow = shadow_pairs(src, prior, db, mapping)
+    labels = signatures(db)
+    original = signatures(src)
+    unknown = {t for t, in db.execute("SELECT id FROM tracks WHERE duration<=0")}
+    for label, args in (("All history", ()), ("Target year · local calendar", bounds)):
+        where = " WHERE listened_at>=? AND listened_at<?" if args else ""
+        def population(conn):
+            return dict(conn.execute("SELECT track_id,count(*) FROM listens"+where+" GROUP BY track_id", args))
+        combined, old, new = population(db), population(prior), population(src)
+        lines.append(label+" · recording share / event share · independent screens")
+        if not combined:
+            lines.append("Scope unavailable")
+            continue
+        for kind in ("artist", "release", "track"):
+            before = splits(labels[kind], combined)
+            inside_old = splits(labels[kind], old)
+            inside_new = splits(original[kind], new)
+            inherited = inside_old | {mapping[t] for t in inside_new}
+            require(inherited <= before)
+            if old:
+                lines.append(weighted(kind+" · destination before transfer", inside_old, old))
+            if new:
+                lines.append(weighted(kind+" · Spotify before transfer", inside_new, new))
+            lines.append(weighted(kind+" · combined", before, combined))
+            lines.append(weighted(kind+" · combined only", before - inherited, combined))
+            if kind in shadow:
+                redirects = {x:y for x,y in shadow[kind].items() if kind == "artist" or
+                             (x in combined and y in old)}
+                after = splits(labels[kind], combined, redirects)
+                require(after <= before)
+                lines.append(weighted(kind+" · residual under hypothetical grouping", after, combined))
+                lines.append(weighted(kind+" · exposure removed in model only", before-after, combined))
+        # Count only the affected rows, including explicit zero as measured.
+        for title, conn, pop in (("Combined", db, combined), ("Incoming", src, new)):
+            if not pop:
+                continue
+            rows = conn.execute("""SELECT track_id,count(*),sum(measured_ms IS NULL),
+                                  count(*) FILTER(WHERE measured_ms>0)
+                                  FROM listens""" + where + " GROUP BY track_id", args)
+            gaps = defaultdict(Counter)
+            for track, n, missing, positive in rows:
+                require(n == pop[track])
+                local = mapping[track] if conn is src else track
+                if local in unknown:
+                    gaps["estimated gap"][track] = n
+                    gaps["hybrid gap"][track] = missing
+                    gaps["positive measurement outside estimate"][track] = positive
+                gaps["measured gap"][track] = missing
+            for mode in ("estimated gap", "measured gap", "hybrid gap", "positive measurement outside estimate"):
+                affected = gaps[mode]
+                lines.append(f"{title} · {mode} · " +
+                             band(sum(n > 0 for n in affected.values()), len(pop))+" / "+
+                             band(sum(affected.values()), sum(pop.values())))
+    return lines
+
+
+def assess(home, bundle, impact=False):
     with inputs(home, bundle) as (src, prior, db, pairs):
         counts = weights(src)
         mapping = mapping_for(db, sum(counts.values()))
         require(counts.keys() == mapping.keys())
+        if impact:
+            return impact_report(src, prior, db, mapping, counts)
         lines, incoming, old = catalog_report(src, prior, db, mapping, counts)
         lines.extend(overlap_report(src, prior, pairs, mapping, counts, incoming, old))
     return lines
@@ -423,7 +598,8 @@ def main():
         require(sys.stdin.isatty() and sys.stdout.isatty())
         bundle = p.prompt("Verified recovery bundle directory")
         print("Checking the retained fork, evidence and catalog offline…")
-        lines = assess(Path.home(), bundle)
+        require(sys.argv[1:] in ([], ["--impact"]))
+        lines = assess(Path.home(), bundle, impact=bool(sys.argv[1:]))
         print(*lines, sep="\n")
         print("Verified · read-only screens complete. No decisions applied.")
     except (Exception, KeyboardInterrupt):

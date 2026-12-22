@@ -53,13 +53,14 @@ def synthetic(path, origin):
                 INSERT INTO artist_releases VALUES({key},{key},1);
             """)
         if "a" in origin:
+            db.execute("UPDATE artists SET musicbrainz_id='fbd01fb6-8969-431b-a486-9280f0b72308' WHERE id=1")
             db.execute("""INSERT INTO listens VALUES(1,1,1,'unknown','unclassified','unknown',
-                'prior',1,'legacy',NULL,NULL,'marker',NULL,NULL,1111111111,NULL,'')""")
+                'prior',1,'legacy',NULL,NULL,'marker',NULL,NULL,1767222000,NULL,'')""")
         if "b" in origin:
             for n in range(10):
                 db.execute("""INSERT INTO listens VALUES(?,2,1,'spotify','import_format','spotify_import',
-                    'new',?,'scope','key',42000,'marker','{"offline":false}',1111111111000,?,?, '')""",
-                    (n+2,n+1,1111111153+n*100,0))
+                    'new',?,'scope','key',42000,'marker','{"offline":false}',1767222000000,?,?, '')""",
+                    (n+2,n+1,1767222042+n*100,0))
         db.commit()
     path.chmod(0o400)
 
@@ -110,6 +111,55 @@ class Audit(unittest.TestCase):
         self.assertNotIn("Direct exported evidence", edge)
         self.assertNotIn("Catalog candidate with direct timing", edge)
 
+    def test_shadow_is_conservative(self):
+        with tempfile.TemporaryDirectory() as temp:
+            paths = [Path(temp)/name for name in ("source", "prior", "combined")]
+            for path, origin in zip(paths, ("b", "a", "ab")):
+                synthetic(path, origin)
+            with a.p.immutable(paths[0]) as src, a.p.immutable(paths[1]) as prior, a.p.immutable(paths[2]) as db:
+                self.assertEqual(a.shadow_pairs(src, prior, db, {2:2}), {"artist":{2:1}, "track":{2:1}})
+            # Opposed identifiers, version evidence, contested names and a
+            # distinct release must not contribute even to the sensitivity model.
+            for sql in ("UPDATE artists SET musicbrainz_id='other'",
+                        "INSERT INTO track_aliases VALUES(2,'Private Title (Live)',0)",
+                        "UPDATE release_aliases SET alias='Another'",
+                        "INSERT INTO artist_tracks VALUES(1,2,0)"):
+                with self.subTest(sql=sql), closing(sqlite3.connect(":memory:")) as src, \
+                        a.p.immutable(paths[0]) as source, a.p.immutable(paths[1]) as prior, \
+                        closing(sqlite3.connect(":memory:")) as db, a.p.immutable(paths[2]) as combined:
+                    source.backup(src)
+                    combined.backup(db)
+                    src.execute(sql)
+                    db.execute(sql)
+                    self.assertEqual(a.shadow_pairs(src, prior, db, {2:2}), {"artist":{}, "track":{}})
+
+    def test_inherited_splits_and_calendar_boundary(self):
+        # A pre-existing split in the destination is not a new transfer split.
+        with tempfile.TemporaryDirectory() as temp:
+            paths = [Path(temp)/name for name in ("source", "prior", "combined")]
+            for path, origin in zip(paths, ("b", "a", "ab")):
+                synthetic(path, origin)
+            with a.p.immutable(paths[0]) as src, closing(sqlite3.connect(":memory:")) as prior, \
+                    closing(sqlite3.connect(":memory:")) as db:
+                for path, conn in zip(paths[1:], (prior, db)):
+                    with a.p.immutable(path) as original:
+                        original.backup(conn)
+                    conn.executescript("""
+                        INSERT INTO tracks VALUES(3,1,NULL,0);
+                        INSERT INTO track_aliases VALUES(3,'PRIVATE TITLE',1);
+                        INSERT INTO artist_tracks VALUES(1,3,1);
+                        INSERT INTO listens(event_id,user_id,track_id,listened_at,measured_ms)
+                            VALUES(20,1,3,1767221999,0);
+                    """)
+                db.execute("ATTACH DATABASE ? AS prior", (str(paths[1]),))
+                lines = a.impact_report(src, prior, db, {2:2}, {2:10})
+                self.assertEqual([x for x in lines if x.startswith("track · destination")], [
+                    "track · destination before transfer · >=50% / >=50%",
+                    "track · destination before transfer · None / None"])
+                self.assertIn("track · combined only · 25–<50% / >=50%", lines)
+                self.assertIn("track · combined only · >=50% / >=50%", lines)
+                self.assertIn("Combined · measured gap · 25–<50% / 5–<10%", lines)
+
     def test_offline_command(self):
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)
@@ -140,7 +190,7 @@ class Audit(unittest.TestCase):
             frozen = state()
             out = run_terminal(dict(os.environ, HOME=temp), [sys.executable,"-I","-S","-B",HERE/"assess_catalog.py"],
                    [(b"bundle directory (hidden, absolute or ~/ path, no quotes): ",bytes(bundle))])
-            self.assertNotRegex(out, "PRIVATE|11111111|42000|Traceback|restore-test")
+            self.assertNotRegex(out, "PRIVATE|176722|42000|Traceback|restore-test")
             self.assertIn("Focused split review · >=50% / >=50%",out)
             self.assertIn("Offline instant with online marker · >=50% / 10–<25%",out)
             self.assertIn("Derived start hypothesis · >=50% / 10–<25%",out)
@@ -149,6 +199,21 @@ class Audit(unittest.TestCase):
             self.assertIn("Shared primary artist name under distinct credited identities · >=50% / >=50%",out)
             self.assertIn("Shared primary album and track artist under distinct releases · >=50% / >=50%",out)
             self.assertIn("Verified · read-only screens complete",out)
+            impact = run_terminal(dict(os.environ, HOME=temp),
+                [sys.executable,"-I","-S","-B",HERE/"assess_catalog.py","--impact"],
+                [(b"bundle directory (hidden, absolute or ~/ path, no quotes): ",bytes(bundle))])
+            self.assertNotRegex(impact, "PRIVATE|176722|42000|Traceback|restore-test|2026|fbd01fb6")
+            self.assertIn("Destination-only artist identifier with exact aliases · >=50% / >=50%", impact)
+            for kind in ("artist", "track", "release"):
+                self.assertEqual(impact.count(kind+" · destination before transfer · None / None"), 2)
+                self.assertEqual(impact.count(kind+" · Spotify before transfer · None / None"), 2)
+                self.assertEqual(impact.count(kind+" · combined only · >=50% / >=50%"), 2)
+            for kind in ("artist", "track"):
+                self.assertEqual(impact.count(kind+" · residual under hypothetical grouping · None / None"), 2)
+            self.assertIn("Incoming · estimated gap · >=50% / >=50%", impact)
+            self.assertIn("Incoming · hybrid gap · None / None", impact)
+            self.assertIn("Combined · hybrid gap · >=50% / 5–<10%", impact)
+            self.assertIn("Verified · read-only screens complete",impact)
             self.assertEqual(state(), frozen)
             wal = fork/"koito.db-wal"
             wal.touch()
