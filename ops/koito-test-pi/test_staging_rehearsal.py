@@ -416,7 +416,7 @@ class Rehearsal(unittest.TestCase):
     def test_inline_payload_only(self):
         args = r.launcher()
         self.assertEqual(args[-2], "pi4@192.168.178.24")
-        script = shlex.split(args[-1].split("exec sudo -- ", 1)[1])[-1]
+        script = shlex.split(args[-1].split("exec sudo -- ", 1)[1])[-2]
         encoded = script.split("'")[1]
         source = zlib.decompress(base64.b64decode(encoded)).decode()
         self.assertTrue(source.endswith(Path(r.__file__).read_text()))

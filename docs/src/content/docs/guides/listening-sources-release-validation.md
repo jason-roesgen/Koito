@@ -1118,15 +1118,23 @@ Review the following before authorizing changes.
 
 **Guarded stop on the first owner run.** Both live Koito services passed their final checks. The old launcher reached the RC1 image stage after the online snapshot and file checks, but never confirmed independent extraction. No candidate or rollback boot was reached. It retained no pressure samples. The precise trigger and any causal connection to Docker cannot be reconstructed from that message.
 
-**Read-only next step** from the desktop checkout.
-
-```bash
-python3 -I -S -B ops/koito-test-pi/staging_rehearsal.py --diagnose
-```
-
 The owner’s second stop was caused by the old three-interval swap-out rule. The exact replay (35, 723 and 208 pages at 4096 bytes over 6.249 seconds) averaged 0.604 MiB/s with no swap-in. Available RAM rose from 1989 to 2021 MiB. Neither disk nor iowait crossed its limit. These measurements do not establish harmful pressure or identify the swap target. The revised guard accepts the sequence in synthetic replay. Physical acceptance remains pending.
 
-The diagnostic checks current health and pressure and inspects both retained workspaces, newest first. It uses immutable SQLite access to standalone backups, compares the private file archives with recorded entries, checks any retained checksum inventories and verifies tar completion, configuration and layer digests against the installed RC1 identity. It creates no workspace, performs no extraction and never runs a save, pull or rehearsal. A matching local inventory alone cannot authenticate an unsealed bundle. Preserve both originals.
+The third run stopped during paced Docker image save at 1.0334 MiB/s logical swap-out over 6.199 seconds with no corroborating flags. Service checks passed. Keep the pressure policy unchanged. Pacing the CLI output cannot limit the Docker daemon’s own export preparation. No further Pi-side RC1 image save is attempted.
+
+**Owner-operated archive and rehearsal command** from the desktop checkout.
+
+```bash
+python3 -I -S -B ops/koito-test-pi/staging_desktop.py
+```
+
+1. The first strict host-key SSH connection checks the original Koito services and RC1 identity. It checks the newest interrupted workspace (`eqoa5_eg`) first, then any previously verified desktop receipt, then `8lgup8z0` and `3iuw88ox`. A complete matching image archive avoids registry access for RC1 entirely. A cached image alone does not provide an independent recovery archive. Partial archives and old live database snapshots cannot substitute for a fresh backup.
+2. Only when no archive passes, send the live overlay2 configuration ID and ordered filesystem identities to the desktop. Try anonymous GHCR pull access to the exact RC1 digest below. If denied, optionally enter a GitHub username and a classic token with package read permission at the hidden prompt. No credentials are saved by the desktop client or sent to redirected blob downloads. An unavailable package, unsupported encoding, ambiguous ARM64 platform or any unverifiable identity stops the workflow.
+3. Verify the SHA-256 of the registry response, any selected platform manifest, original config, platform, revision and version, each transported layer blob and each decompressed filesystem layer in order. Compare against the running RC1 configuration and layer list. The desktop uses no Docker daemon, emulation, executable layer or tag. This avoids conflating a Docker 29 containerd manifest ID with a config ID. The Pi still requires the inspected overlay2 store. Only plain tar and gzip layers are supported.
+4. The Python helper builds an untagged Docker archive with `manifest.json`, original configuration bytes and raw layer tars. Reserve 10 GiB free plus up to 6 GiB working space in the desktop home filesystem. The archive limit is 2 GiB. Keep the private desktop folder, archive and identity receipt. The Pi receives bytes over SSH at the existing 8 MiB/s target, with reserved SSD space, declared length and SHA-256. It independently verifies tar completeness, configuration and ordered layer identities before making the copy eligible for reuse under `/srv/koito-staging-v050-rc1-desktop`. A failed receive creates no eligible receipt. Never overwrite an existing workspace.
+5. Press Enter to stop after archive verification. Type `REHEARSE` to open a second interactive SSH session and run the existing `--reuse-image` rehearsal. Both sessions may prompt for SSH and sudo passwords. Recheck the archive and take a fresh live STAGING snapshot. No automatic Docker export fallback, image load or cache eviction occurs. Recovery exercises the independent database extraction with cached RC1. Synthetic archive and pipe tests do not establish live GHCR availability or a successful Docker load.
+
+For read-only inspection alone, `python3 -I -S -B ops/koito-test-pi/staging_rehearsal.py --diagnose` checks the retained databases, file inventories, markers and image archives without downloading, extracting or starting anything.
 
 **Interpreting the guard.** The report lists active swap targets by descending priority, capacity and current use. It identifies zRAM and reports whether a backing device is configured when readable. Swapfile paths are withheld. Priority and occupancy cannot attribute individual pages. Global swap counters measure logical pages across all targets. The same memory protections apply with zRAM, disk or mixed swap. Physical disk utilization is monitored separately.
 
@@ -1134,13 +1142,7 @@ The diagnostic checks current health and pressure and inspects both retained wor
 - Three consecutive intervals with available RAM below 1024 MiB, swap-in above 256 pages/s, either disk above 85% busy or CPU iowait above 20% still stop, including mixed causes. Raw swap-out no longer advances that streak.
 - Evaluate logical swap-out over the shortest recent window covering at least three intervals and six seconds. Require at least two intervals at or above 0.25 MiB/s out. Stop at a time-weighted mean of 1 MiB/s out, or at 0.25 MiB/s out if at least two intervals show RAM below 1280 MiB, swap-in at or above 0.25 MiB/s or an independent pressure flag. The report names those signals and prints the window duration and mean. These are conservative operating choices for this rehearsal. The high threshold corresponds to the existing 256 pages/s swap-in threshold at 4 KiB per page. The corroborated threshold is one quarter of that rate, allowing earlier intervention when other pressure is present.
 
-**Full owner rehearsal only after reviewing the diagnostic.** If either RC1 archive passes, append `--reuse-image` to the full command below. This rechecks both candidates newest first until one passes, including its recorded image checksum when available. It copies only that image archive into a fresh workspace and revalidates it against the pinned RC1 identity. It never silently falls back to Docker export. Otherwise the ordinary full command makes a new archive. Both paths refresh all live STAGING inputs. The archive writer targets 8 MiB/s with data sync every 8 MiB. Image hashing is paced separately. Backpressure limits the CLI output stream but cannot cap the Docker daemon’s own preparation. Stop and review repeated host pressure. This run has no switch-over step. Its preconditions explicitly expect the observed stopped historical alias. No need to rerun the previous inventory. Run from the desktop checkout in an interactive terminal after review.
-
-```bash
-python3 -I -S -B ops/koito-test-pi/staging_rehearsal.py
-```
-
-One strict host-key SSH session carries the helper inline. Enter SSH and sudo passwords in the terminal. Only on a cache miss, enter a GitHub username and a classic token with private TEST package read access (`read:packages`) at the hidden token prompt. Registry configuration is temporary in RAM. The launcher prints structural progress, a private workspace path and an inventory checksum. Save the checksum independently. Never paste passwords, database files, metadata JSON, raw inspect responses or archives.
+**Isolated rehearsal.** Only a cache miss for the corrected private TEST image needs a separate GitHub username and classic token with `read:packages` on the Pi. Temporary authentication stays in RAM. The launcher prints structural progress, a private workspace path and an inventory checksum. Save the checksum independently. Never paste passwords, database files, metadata JSON, raw inspect responses or archives.
 
 **Fixed identities.** RC1 is `v0.5.0-rc.1`, revision `b6d536d050b290b31139664a955a7645d5af9ff4`, `ghcr.io/jason-roesgen/koito@sha256:7380a7f03e48a4f2123e5ff384b8cb5411736a3c5aa421730619da9d1bed9ce4`. The candidate is the frozen Phase 6.7 TEST digest and configuration above. Require the expected platform, repository digest, labels and overlay2 identities. The old container must still use that local image ID. No tag pull or rebuild.
 

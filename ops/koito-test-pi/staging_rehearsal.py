@@ -41,7 +41,11 @@ NEW_CONFIG = "sha256:44fbd8801bb7162f7d326aacb14d29bce7e73276581ba023ad4947f2ec7
 DB = "koito.db"
 SQLITE = {DB, DB+"-wal", DB+"-shm", DB+"-journal"}
 MIB = 1024**2
-RETAINED = ("koito-staging-v050-8lgup8z0", "koito-staging-v050-3iuw88ox")
+DESKTOP = "koito-staging-v050-rc1-desktop"
+RETAINED = ("koito-staging-v050-eqoa5_eg", DESKTOP,
+            "koito-staging-v050-8lgup8z0", "koito-staging-v050-3iuw88ox")
+SUDO_PROMPT = "KOITO-ARCHIVE-SUDO\n"
+MAX_ARCHIVE = 2*1024*MIB  # Fits the existing 300 s copy deadline at 8 MiB/s.
 PAGE = os.sysconf("SC_PAGE_SIZE")
 SWAP_SECONDS = 6
 FAST_OUT = MIB
@@ -538,9 +542,8 @@ def candidate(guard):
     image(info, True)
 
 
-def paced_copy(src, dst, guard):
-    # Bound our own write rate and outstanding dirty data. Docker's internal
-    # export preparation runs in the daemon and is outside this pipe's control.
+def paced_copy(src, dst, guard, expected=None):
+    # Bound both the SSH receiver and the local copy into the fresh backup.
     deadline = time.monotonic()+300
     written = synced = 0
     due = time.monotonic()
@@ -552,6 +555,8 @@ def paced_copy(src, dst, guard):
         chunk = os.read(src.fileno(), 256*1024)
         if not chunk:
             break
+        if expected is not None:
+            require(written+len(chunk) <= expected)
         dst.write(chunk)
         written += len(chunk)
         if written-synced >= 8*MIB:
@@ -562,27 +567,18 @@ def paced_copy(src, dst, guard):
         due = max(due, time.monotonic()-.1) + len(chunk)/RATE
         if due > time.monotonic()+.025:
             time.sleep(max(0, due-time.monotonic()))
+    if expected is not None:
+        require(written == expected)
     dst.flush()
     os.fdatasync(dst.fileno())
     guard()
 
 
 def save_image(target, old, guard, retained):
-    with target.open("xb") as dst:
-        if retained is not None:
-            step("copying retained image archive to fresh workspace")
-            with retained.open("rb") as src:
-                paced_copy(src, dst, guard)
-        else:
-            step("paced Docker RC1 image save")
-            with subprocess.Popen([*inv.DOCKER, "image", "save", old["Id"]], stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
-                try:
-                    paced_copy(p.stdout, dst, guard)
-                    require(p.wait(timeout=15) == 0)
-                finally:
-                    if p.poll() is None:
-                        p.kill()
+    require(retained is not None)
+    step("copying retained image archive to fresh workspace")
+    with retained.open("rb") as src, target.open("xb") as dst:
+        paced_copy(src, dst, guard)
     step("RC1 archive structure, configuration and layer identities")
     verify_image_tar(target, old, guard)
 
@@ -872,7 +868,7 @@ def retained_checks(srv, dev, old, guard, *, diagnose_all):
         except INVALID_ARTIFACT:
             print("UNVERIFIED · workspace missing or unsafe")
             continue
-        if diagnose_all:
+        if diagnose_all and name != DESKTOP:
             path = bundle/"rc1.tar"
             print("Inventory present:", (bundle/"sha256.json").is_file(),
                   "verification marker present:", (bundle.parent/"backup-verified.json").is_file(),
@@ -933,6 +929,60 @@ def diagnose(srv, dev, base):
             sys.exit("STOP · "+watch.reason)
 
 
+def receive_archive(srv, dev, old, size, expected, stream, guard):
+    require(0 < size <= MAX_ARCHIVE and re.fullmatch("[0-9a-f]{64}", expected))
+    require(shutil.disk_usage(srv).free > snap.RESERVE + size + 2*1024*MIB)
+    require(not os.path.lexists(srv/DESKTOP))
+    scratch = Path(tempfile.mkdtemp(prefix="koito-rc1-receive-", dir=srv))
+    snap.check_private(scratch, dev, stat.S_IFDIR | 0o700)
+    bundle = scratch/"backup"
+    bundle.mkdir(mode=0o700)
+    target = bundle/"rc1.tar"
+    print("KOITO-SEND", flush=True)
+    with target.open("xb") as dst:
+        paced_copy(stream, dst, guard, expected=size)
+    snap.check_private(target, dev, stat.S_IFREG | 0o600)
+    step("private SSD transfer checksum")
+    with target.open("rb") as f:
+        require(paced_digest(f, guard) == expected)
+    verify_image_tar(target, old, guard)
+    guard()
+    write(bundle/"sha256.json", {"rc1.tar": expected})
+    # Never overwrite a previous receipt. Interrupted receives are not eligible.
+    (srv/DESKTOP).mkdir(mode=0o700)
+    bundle.rename(srv/DESKTOP/"backup")
+    scratch.rmdir()
+
+
+def archive_session(srv, dev, base):
+    old, = json.loads(inv.docker("image", "inspect", base[inv.RC]["Image"]))
+    image(old, False)
+    require(old["Id"] == base[inv.RC]["Image"])
+    watch = Watch(srv, base)
+    try:
+        with watch:
+            existing = retained_checks(srv, dev, old, watch.check, diagnose_all=False)
+        if existing is None:
+            require(not os.path.lexists(srv/DESKTOP))
+            # Only immutable public image identity leaves the host. No container config.
+            current(base)
+            print("KOITO-NEED", json.dumps([old["Id"], old["RootFS"]["Layers"]]), flush=True)
+            line = sys.stdin.buffer.readline(128)
+            match = re.fullmatch(rb"KOITO-ARCHIVE ([0-9]{1,10}) ([0-9a-f]{64})\n", line)
+            require(match)
+            current(base)
+            watch = Watch(srv, base)
+            with watch:
+                receive_archive(srv, dev, old, int(match[1]), match[2].decode(), sys.stdin.buffer, watch.check)
+    finally:
+        if watch.reason or sys.exc_info()[0] is not None:
+            watch.report()
+        current(base)
+        if watch.reason:
+            sys.exit("STOP · "+watch.reason)
+    print("KOITO-VERIFIED", "retained" if existing else "desktop", flush=True)
+
+
 def remote():
     os.umask(0o077)
     for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT, signal.SIGALRM):
@@ -940,14 +990,16 @@ def remote():
     signal.alarm(1200)
     require(os.geteuid() == 0 and platform.machine() == "aarch64")
     require(Path("/proc/device-tree/model").read_text().startswith("Raspberry Pi 4 Model B"))
-    require(sys.stdin.isatty() and sys.argv[1:] in ([], ["--diagnose"], ["--reuse-image"]))
+    binary = sys.argv[1:] == ["--archive-channel"]
+    require(binary or (sys.stdin.isatty() and sys.argv[1:] in (["--diagnose"], ["--reuse-image"])))
     require(sys.version_info >= (3, 11))
     srv, dev = snap.ssd()
-
     require(inv.docker("info", "--format", "{{.Architecture}} {{.Driver}}") in
             ("aarch64 overlay2", "arm64 overlay2"))
-    step("original Koito health, lifecycle and storage isolation")
+    step("original Koito health and lifecycle" if binary else "original Koito health, lifecycle and storage isolation")
     base = current()
+    if binary:
+        return archive_session(srv, dev, base)
     if sys.argv[1:] == ["--diagnose"]:
         return diagnose(srv, dev, base)
     require(shutil.which("nsenter") and shutil.which("tar"))
@@ -970,7 +1022,7 @@ def remote():
                 require(old["Id"] == base[inv.RC]["Image"])
                 retained = retained_checks(srv, dev, old, watch.check, diagnose_all=False)
                 if retained is None:
-                    sys.exit("STOP · neither retained RC1 image verified. No Docker export attempted.")
+                    sys.exit("STOP · no verified RC1 archive. No Docker export attempted.")
             exercise(work, base, root, ids, watch.check, retained)
     finally:
         if watch.reason or sys.exc_info()[0] is not None:
@@ -986,8 +1038,8 @@ def remote():
     print("PASS · rehearsal complete. Backup and stopped copies retained. No service switched.")
 
 
-def launcher(mode=""):
-    require(mode in ("", "--diagnose", "--reuse-image"))
+def launcher(mode="--reuse-image"):
+    require(mode in ("--diagnose", "--reuse-image", "--archive-channel"))
     import base64
     modules = []
     for name, path in (("staging_inspect", inv.__file__), ("snapshot_source", snap.__file__)):
@@ -997,9 +1049,11 @@ def launcher(mode=""):
     inline = "import zlib,base64;exec(zlib.decompress(base64.b64decode("+repr(encoded)+")))"
     cmd = ('test "$(id -un)" = pi4 && test "$(printf %s "$SSH_CONNECTION" | cut -d " " -f 3)" = 192.168.178.24 '
            '|| exit 1; ulimit -c 0; exec sudo -- /usr/bin/python3 -I -S -B -u -c ' + shlex.quote(inline))
-    if mode:
-        cmd += " " + mode
-    return ["ssh", "-t", "-F", "/dev/null", "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
+    binary = mode == "--archive-channel"
+    cmd += " " + mode
+    if binary:
+        cmd = cmd.replace("exec sudo --", "exec sudo -S -p " + shlex.quote(SUDO_PROMPT) + " --", 1) + " 2>&1"
+    return ["ssh", "-T" if binary else "-t", "-F", "/dev/null", "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
             "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "-o", "PubkeyAuthentication=no",
             "-o", "ConnectTimeout=10", inv.TARGET, cmd]
 
@@ -1008,7 +1062,7 @@ if __name__ == "__main__":
     if "__file__" in globals():
         if sys.argv[1:] not in ([], ["--diagnose"], ["--reuse-image"]) or not sys.stdin.isatty() or not sys.stdout.isatty():
             sys.exit("Run interactively. Optional: --diagnose (read only) or --reuse-image (full rehearsal).")
-        sys.exit(subprocess.call(launcher(sys.argv[1] if len(sys.argv) > 1 else "")))
+        sys.exit(subprocess.call(launcher(sys.argv[1] if len(sys.argv) > 1 else "--reuse-image")))
     try:
         remote()
     except (Exception, KeyboardInterrupt):
