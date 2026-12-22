@@ -3,7 +3,6 @@ import datetime as dt
 import getpass
 import gzip
 import hashlib
-import http.client
 import json
 import os
 from pathlib import Path
@@ -21,7 +20,7 @@ import tempfile
 import threading
 import time
 import warnings
-from contextlib import closing, contextmanager
+from contextlib import closing
 from zoneinfo import ZoneInfo
 
 if "__file__" in globals():
@@ -418,7 +417,7 @@ def backup(work, baseline, root, ids, guard):
 
 
 def settings(new):
-    return dict(KOITO_CONFIG_DIR="/etc/koito", KOITO_BIND_ADDR="0.0.0.0" if new else "127.0.0.1",
+    return dict(KOITO_CONFIG_DIR="/etc/koito", KOITO_BIND_ADDR="127.0.0.1",
                 KOITO_LISTEN_PORT="4110", KOITO_LOGIN_GATE="true", KOITO_SKIP_IMPORT="true",
                 KOITO_WRAPPED_PREMIERE_LOCK="true", KOITO_WRAPPED_PREMIERE_TZ="Europe/Berlin",
                 KOITO_WRAPPED_PREMIERE_AT="12-31T00:00", KOITO_EXPERIMENTAL_SPOTIFY_IMPORT="false",
@@ -428,22 +427,19 @@ def settings(new):
                 TMPDIR="/scratch", SQLITE_TMPDIR="/scratch")
 
 
-def inspect_copy(cid, label, new, data, scratch, network, old_id):
+def inspect_copy(cid, label, new, data, scratch, old_id):
     obj, = json.loads(inv.docker("container", "inspect", cid))
     cfg, hc = obj["Config"], obj["HostConfig"]
     require(obj["Id"] == cid and cfg["Labels"][LABEL] == label)
     require(obj["Image"] == (NEW_CONFIG if new else old_id))
     env = dict(x.split("=", 1) for x in cfg["Env"])
     require({k: v for k, v in env.items() if k.startswith("KOITO_") or k in ("TMPDIR", "SQLITE_TMPDIR")} == settings(new))
-    require(hc["RestartPolicy"]["Name"] == "no" and not hc["Privileged"] and hc["NetworkMode"] == network)
+    require(hc["RestartPolicy"]["Name"] == "no" and not hc["Privileged"] and hc["NetworkMode"] == "none")
     require((hc["NanoCpus"], hc["Memory"], hc["MemorySwap"]) == (2000000000, 1 << 30, 1 << 30))
     require({m["Destination"]: m["Source"] for m in obj["Mounts"]} ==
             {"/etc/koito": str(data), "/scratch": str(scratch)})
-    if new:
-        binding, = hc["PortBindings"]["4110/tcp"]
-        require(binding["HostIp"] == "127.0.0.1" and len(hc["PortBindings"]) == 1)
-    else:
-        require(not hc.get("PortBindings"))
+    require(not hc.get("PortBindings") and not hc.get("PublishAllPorts"))
+    require(not any((obj["NetworkSettings"].get("Ports") or {}).values()))
     return obj
 
 
@@ -453,55 +449,66 @@ def check_premiere(state):
     require(dt.datetime.fromisoformat(state["unlock_at"]) == dt.datetime(state["year"], 12, 31, tzinfo=zone))
 
 
-def ready(obj, new):
-    try:
-        if not new:
-            # RC1 has no Premiere support. Only its network namespace can reach health.
-            pid = int(obj["State"]["Pid"])
-            require(pid > 1 and not obj["NetworkSettings"].get("Ports"))
-            code = ("import http.client; c=http.client.HTTPConnection('127.0.0.1',4110,timeout=2);"
-                    "c.request('GET','/apis/web/v1/health');print(c.getresponse().status)")
-            return inv.run("nsenter", "--target", str(pid), "--net", "/usr/bin/python3",
-                           "-I", "-S", "-B", "-c", code) == "200"
-        (key, host, port), = inv.ports(obj["NetworkSettings"]["Ports"])
-        require(key == "4110/tcp" and host == "127.0.0.1" and int(port) not in (4110, 4111))
-        if inv.health([(key, host, port)], int(port)) != 200:
-            return False
-        c = http.client.HTTPConnection(host, int(port), timeout=4)
-        try:
-            c.request("GET", "/apis/web/v1/wrapped/premiere")
-            r = c.getresponse()
-            require(r.status == 200)
-            check_premiere(json.loads(r.read(4096)))
-        finally:
-            c.close()
-        # An invalid synthetic identifier must be rejected before reaching the handler.
-        c = http.client.HTTPConnection(host, int(port), timeout=4)
-        try:
-            c.request("GET", "/apis/web/v1/artist/invalid")
-            require(c.getresponse().status == 401)
-        finally:
-            c.close()
-        return True
-    except (OSError, http.client.HTTPException, subprocess.CalledProcessError):
-        return False
+# nsenter changes only the network namespace. Use host Python and never run a
+# container-supplied executable. Reject an unexpected namespace before any HTTP.
+PROBE = """
+import http.client, json, os, socket, sys
+from pathlib import Path
 
+def isolated():
+    expected = int(sys.argv[1])
+    if os.stat("/proc/self/ns/net").st_ino != expected:
+        raise SystemExit(2)
+    if [name for _, name in socket.if_nameindex()] != ["lo"]:
+        raise SystemExit(2)
+    for file, skip, column in (("route", 1, 0), ("ipv6_route", 0, -1)):
+        path = Path("/proc/net") / file
+        if file == "ipv6_route" and not socket.has_ipv6:
+            continue
+        for line in path.read_text().splitlines()[skip:]:
+            if line.split()[column] != "lo":
+                raise SystemExit(2)
 
-@contextmanager
-def bridge(name):
-    net = inv.docker("network", "create", "--driver", "bridge", "--label", LABEL+"="+name, name)
+def request(path):
+    c = http.client.HTTPConnection("127.0.0.1", 4110, timeout=2)
     try:
-        info, = json.loads(inv.docker("network", "inspect", net))
-        require(info["Id"] == net and info["Labels"][LABEL] == name and not info.get("Containers"))
-        yield name
+        c.request("GET", "/apis/web/v1/" + path)
+        response = c.getresponse()
+        if path == "wrapped/premiere" and response.status == 200:
+            return json.loads(response.read(4096))
+        return response.status
     finally:
-        info, = json.loads(inv.docker("network", "inspect", net))
-        require(info["Id"] == net and info["Labels"][LABEL] == name and not info.get("Containers"))
-        inv.docker("network", "rm", net)
+        c.close()
+
+isolated()
+try:
+    result = {"health": request("health")}
+    if result["health"] == 200 and sys.argv[2] == "candidate":
+        result["premiere"] = request("wrapped/premiere")
+        result["anonymous"] = request("artist/invalid")
+except (OSError, http.client.HTTPException):
+    result = {"health": None}
+isolated()
+print(json.dumps(result))
+"""
+
+
+def ready(obj, new):
+    pid = int(obj["State"]["Pid"])
+    require(pid > 1)
+    ns = os.stat(f"/proc/{pid}/ns/net").st_ino
+    require(ns != os.stat("/proc/self/ns/net").st_ino)
+    result = json.loads(inv.run("nsenter", "--target", str(pid), "--net", "/usr/bin/python3",
+                                "-I", "-S", "-B", "-c", PROBE, str(ns), "candidate" if new else "rc1"))
+    if result["health"] != 200:
+        return False
+    if new:
+        check_premiere(result["premiere"])
+        require(result["anonymous"] == 401)
+    return True
 
 
 def boot(data, new, name, old_id, guard):
-    network = name if new else "none"
     label = name + ("-upgrade" if new else "-rollback")
     scratch = data.parent/"scratch"
     scratch.mkdir(mode=0o700)
@@ -509,19 +516,18 @@ def boot(data, new, name, old_id, guard):
         os.chown(p, 65532, 65532)
         os.chmod(p, 0o700 if p.is_dir() else 0o600)
     env = [v for k, value in settings(new).items() for v in ("--env", k+"="+value)]
-    publish = ["--publish", "127.0.0.1::4110/tcp"] if new else []
     check_db(data/DB, 4)
     guard()
-    cid = inv.docker("create", "--name", label, "--label", LABEL+"="+label, "--network", network,
+    cid = inv.docker("create", "--name", label, "--label", LABEL+"="+label, "--network", "none",
                      "--platform=linux/arm64", "--pull=never", "--restart=no", "--user", "65532:65532",
                      "--cap-drop=ALL", "--security-opt=no-new-privileges", "--log-driver=none",
                      "--cpus=2", "--memory=1g", "--memory-swap=1g", "--pids-limit=256",
                      "--mount", f"type=bind,source={data},target=/etc/koito",
-                     "--mount", f"type=bind,source={scratch},target=/scratch", *env, *publish,
+                     "--mount", f"type=bind,source={scratch},target=/scratch", *env,
                      NEW_IMAGE if new else old_id)
     try:
         def inspect():
-            return inspect_copy(cid, label, new, data, scratch, network, old_id)
+            return inspect_copy(cid, label, new, data, scratch, old_id)
         require(inspect()["State"]["Status"] == "created")
         guard()
         inv.docker("start", cid)
@@ -530,8 +536,12 @@ def boot(data, new, name, old_id, guard):
             guard()
             obj = inspect()
             require(obj["State"]["Running"] and obj["RestartCount"] == 0)
-            require(set(obj["NetworkSettings"]["Networks"]) == {network})
+            require(set(obj["NetworkSettings"]["Networks"]) == {"none"})
             if ready(obj, new):
+                final = inspect()
+                require(final["State"]["Running"] and final["State"]["Pid"] == obj["State"]["Pid"])
+                require(set(final["NetworkSettings"]["Networks"]) == {"none"} and not final["RestartCount"])
+                print("PASS · private loopback only, no published ports or external interfaces", flush=True)
                 break
             require(time.monotonic() < deadline)
             time.sleep(.8)
@@ -565,8 +575,7 @@ def exercise(work, base, root, ids, guard):
     zone = ZoneInfo("Europe/Berlin")
     now = dt.datetime.now(zone)
     require(now + dt.timedelta(minutes=5) < dt.datetime(now.year, 12, 31, tzinfo=zone))
-    with bridge(name):
-        boot(upgrade, True, name, old_id, guard)
+    boot(upgrade, True, name, old_id, guard)
     step("migration 020, event identities, catalog, accounts and saved editions")
     check_db(upgrade/DB, 20, bundle/DB)
     print("PASS · isolated upgrade and preservation", flush=True)

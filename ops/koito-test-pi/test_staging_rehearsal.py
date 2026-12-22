@@ -1,6 +1,9 @@
 """Private temporary synthetic data only. No SSH, Docker, Pi or owner inputs."""
 import base64
+import contextlib
 import hashlib
+import http.client as client
+import socket
 import io
 import json
 import os
@@ -174,24 +177,53 @@ class Rehearsal(unittest.TestCase):
             self.assertEqual(env["KOITO_WRAPPED_PREMIERE_LOCK"], "true")
             self.assertFalse(any("SUBSONIC" in k for k in env))
             data, scratch = self.work/"data", self.work/"scratch"
-            net = "test" if new else "none"
-            hc = dict(RestartPolicy={"Name": "no"}, Privileged=False, NetworkMode=net,
+            hc = dict(RestartPolicy={"Name": "no"}, Privileged=False, NetworkMode="none",
                       NanoCpus=2000000000, Memory=1 << 30, MemorySwap=1 << 30,
-                      PortBindings={"4110/tcp": [dict(HostIp="127.0.0.1")]} if new else None)
-            obj = dict(Id="id", Image=r.NEW_CONFIG if new else "old", HostConfig=hc,
+                      PortBindings=None)
+            obj = dict(Id="id", Image=r.NEW_CONFIG if new else "old", HostConfig=hc, NetworkSettings={"Ports": {"4110/tcp": None}},
                        Config=dict(Labels={r.LABEL: "test"}, Env=[k+"="+v for k, v in env.items()]),
                        Mounts=[dict(Destination="/etc/koito", Source=str(data)),
                                dict(Destination="/scratch", Source=str(scratch))])
             with patch.object(r.inv, "docker", side_effect=lambda *args: json.dumps([obj])):
-                args = ("id", "test", new, data, scratch, net, "old")
+                args = ("id", "test", new, data, scratch, "old")
                 r.inspect_copy(*args)
-                for k, v in [("MemorySwap", 0), ("NetworkMode", "host"), ("PortBindings",
+                for k, v in [("MemorySwap", 0), ("NetworkMode", "host"), ("NetworkMode", "bridge"), ("PublishAllPorts", True), ("PortBindings",
                              {"4110/tcp": [dict(HostIp="0.0.0.0")]})]:
                     with patch.dict(hc, {k: v}), self.assertRaises(ValueError):
                         r.inspect_copy(*args)
+                with patch.dict(obj["NetworkSettings"], Ports={"4110/tcp": [{"HostIp": "127.0.0.1"}]}), self.assertRaises(ValueError):
+                    r.inspect_copy(*args)
                 obj["Config"]["Env"].append("KOITO_SUBSONIC_PARAMS=PRIVATE")
                 with self.assertRaises(ValueError):
                     r.inspect_copy(*args)
+
+    def test_probe_rejects_egress_before_http(self):
+        for inode, names, routes in [(9, ["lo"], ""), (8, ["lo", "eth0"], ""),
+                                     (8, ["lo"], "header\neth0 00000000"),
+                                     (8, ["lo"], "00000000 eth0")]:
+            with patch.object(sys, "argv", ["probe", "8", "candidate"]), \
+                    patch.object(os, "stat") as stat, patch.object(socket, "if_nameindex", return_value=list(enumerate(names))), \
+                    patch.object(Path, "read_text", return_value=routes), \
+                    patch.object(client, "HTTPConnection") as http, self.assertRaises(SystemExit):
+                stat.return_value.st_ino = inode
+                exec(r.PROBE, {})
+            http.assert_not_called()
+
+    def test_probe_paths(self):
+        for new in (False, True):
+            with patch.object(sys, "argv", ["probe", "8", "candidate" if new else "rc1"]), \
+                    patch.object(os, "stat") as stat, patch.object(socket, "if_nameindex", return_value=[(1, "lo")]), \
+                    patch.object(Path, "read_text", return_value=""), patch.object(client, "HTTPConnection") as http, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                stat.return_value.st_ino = 8
+                response = http.return_value.getresponse.return_value
+                response.status = 200
+                response.read.return_value = b"{}"
+                exec(r.PROBE, {})
+            paths = ["health"] + (["wrapped/premiere", "artist/invalid"] if new else [])
+            self.assertEqual([c.args for c in http.return_value.request.call_args_list],
+                             [("GET", "/apis/web/v1/"+path) for path in paths])
+            self.assertTrue(all(c.args == ("127.0.0.1", 4110) for c in http.call_args_list))
 
     def test_inline_payload_only(self):
         args = r.launcher()
@@ -216,8 +248,9 @@ class Rehearsal(unittest.TestCase):
                 if args[0] == "create":
                     label = args[args.index("--name")+1]
                     network = args[args.index("--network")+1]
-                    self.assertEqual(network, "disposable" if new else "none")
-                    self.assertEqual("--publish" in args, new)
+                    self.assertEqual(network, "none")
+                    self.assertNotIn("--publish", args)
+                    self.assertIn("KOITO_BIND_ADDR=127.0.0.1", args)
                     self.assertTrue(all(str(self.src) not in v for v in args))
                     self.assertEqual(args[-1], r.NEW_IMAGE if new else "old_id")
                     obj.update(Id="new_id", Config={"Labels": {r.LABEL: label}},
