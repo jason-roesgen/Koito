@@ -1,0 +1,84 @@
+name: Verify existing v0.5.0 ARM64 digest
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'jason-roesgen/Koito' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - name: Read the tagged smoke fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: refs/tags/v0.5.0
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Pull and test only the existing manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/koito-verify.XXXXXXXX")"
+          mkdir -p "$work/evidence" "$work/docker-config" "$work/.github/scripts"
+          echo "Verification evidence $work/evidence"
+          if [[ -n "${GITHUB_ENV:-}" ]]; then echo "VERIFY_DIR=$work" >> "$GITHUB_ENV"; fi
+          export DOCKER_CONFIG="$work/docker-config" DOCKER_HOST=unix:///var/run/docker.sock DOCKER_CONTEXT=""
+          export PYTHONDONTWRITEBYTECODE=1
+          unset DOCKER_AUTH_CONFIG PYTHONPATH
+          sha=14634220006f0157f6e85264a03623906ede0bf4
+          digest=sha256:bf1df5ae0e4a75120561f451fd54dcafe26ca5c5b89e30dc4f3272d84010ac56
+          config=sha256:2f5d1b4cd4fa2ad91e299c959a4fc509d01185b43f6cec41f700abf21d147d06
+          ref="ghcr.io/jason-roesgen/koito@$digest"
+          test "$(git rev-parse refs/tags/v0.5.0)" = a7025ffe944123cedb3dab53804d81b1d0b4dfbd
+          test "$(git rev-parse refs/tags/v0.5.0^{commit})" = "$sha"
+          git show "$sha:LICENSE" > "$work/LICENSE"
+          git show "$sha:.github/scripts/docker_smoke.py" > "$work/.github/scripts/docker_smoke.py"
+          git show "$sha:ops/koito-test-publisher/premiere_smoke.py" > "$work/premiere_smoke.py"
+          cd "$work"
+          echo 'f611932967a0f45cad95a033abdec863dc7f469b7844d6d1b7255613f0582591  .github/scripts/docker_smoke.py' | sha256sum --check
+          echo '63832e0f217aef4406f0b17bfe9cb15ea5e33be52c2abe155a2daf36accada2f  premiere_smoke.py' | sha256sum --check
+          [[ "$(uname -m)" =~ ^(aarch64|arm64)$ ]]
+          platform="$(docker info --format '{{.OSType}}/{{.Architecture}}')"
+          [[ "$platform" =~ ^linux/(aarch64|arm64)$ ]]
+          printf '%s\n' "$(uname -m)" "$platform" "$sha" "$ref" "$config" > evidence/pins.txt
+          docker pull --platform linux/arm64 "$ref" 2>&1 | tee evidence/pull.log
+          docker image inspect "$ref" | python3 -c '
+          import hashlib, json, sys
+          ref, digest, config, sha = sys.argv[1:]
+          image, = json.load(sys.stdin)
+          ids = image["RootFS"]["Layers"]
+          labels = image["Config"]["Labels"]
+          checks = {
+              "digest": ref in (image.get("RepoDigests") or []),
+              "id": image["Id"] in (config, digest),
+              "platform": (image["Os"], image["Architecture"]) == ("linux", "arm64"),
+              "revision": labels["org.opencontainers.image.revision"] == sha,
+              "version": labels["org.opencontainers.image.version"] == "v0.5.0",
+              "ordered_diff_ids": len(ids) == 9 and hashlib.sha256(
+                  ("\n".join(ids)+"\n").encode()).hexdigest() ==
+                  "c0cf388c82dd3eeccdc337a6f32ee621904e2ce548f655719ce346a870807889",
+          }
+          print(json.dumps(dict(checks=checks, image_id=image["Id"], diff_ids=ids)))
+          if not all(checks.values()):
+              raise SystemExit("Pulled image identity mismatch")
+          ' "$ref" "$digest" "$config" "$sha" | tee evidence/identity.json
+          trap 'python3 .github/scripts/docker_smoke.py --work-dir "$work" --cleanup' EXIT
+          python3 .github/scripts/docker_smoke.py --image "$ref" --work-dir "$work" --architecture arm64 \
+            --expected-revision "$sha" --expected-version v0.5.0
+          PYTHONPATH=.github/scripts python3 premiere_smoke.py "$ref" | tee evidence/premiere.log
+          echo 'PASS · digest-pulled ARM64 smoke and Premiere Lock' | tee evidence/verified.txt
+
+      - name: Preserve verification evidence
+        if: always() && env.VERIFY_DIR != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: koito-v0.5.0-verify-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.VERIFY_DIR }}/evidence/
+          if-no-files-found: error
+          retention-days: 90
