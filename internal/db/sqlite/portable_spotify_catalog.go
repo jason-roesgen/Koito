@@ -111,8 +111,19 @@ func (g spotifyCatalogIndex) peer(dst spotifyCatalogIndex, item portable.Catalog
 // Spotify mapping is opaque to portable v4, so it cannot corroborate a URI.
 func spotifyCatalogVetoes(ctx context.Context, tx *sql.Tx) (map[int64]bool, error) {
 	rows, err := tx.QueryContext(ctx, `
+		WITH editions AS (
+			SELECT m.source,t.release_id,m.album_id
+			FROM navidrome_track_metadata m JOIN tracks t ON t.id=m.track_id
+			WHERE nullif(m.album_id,'') IS NOT NULL
+		), mixed AS (
+			SELECT release_id FROM editions GROUP BY source,release_id HAVING count(DISTINCT album_id)>1
+			UNION SELECT e.release_id FROM editions e JOIN (
+				SELECT source,album_id FROM editions GROUP BY source,album_id HAVING count(DISTINCT release_id)>1
+			) USING(source,album_id)
+		)
 		SELECT track FROM spotify_execution_recordings
 		UNION SELECT track_id FROM listens WHERE ingestion='spotify_import' OR source='spotify'
+		UNION SELECT id FROM tracks WHERE release_id IN (SELECT release_id FROM mixed)
 		UNION SELECT m.track_id FROM navidrome_track_metadata m
 		JOIN tracks t ON t.id=m.track_id JOIN releases r ON r.id=t.release_id
 		JOIN artist_tracks c ON c.track_id=t.id JOIN artists a ON a.id=c.artist_id
@@ -121,6 +132,8 @@ func spotifyCatalogVetoes(ctx context.Context, tx *sql.Tx) (map[int64]bool, erro
 		   OR (nullif(m.metadata->>'title','') IS NOT NULL AND m.metadata->>'title' NOT IN
 		           (SELECT alias FROM track_aliases WHERE track_id=t.id AND is_primary))
 		   OR (nullif(m.metadata->>'album','') IS NOT NULL AND m.metadata->>'album' NOT IN
+		           (SELECT alias FROM release_aliases WHERE release_id=r.id AND is_primary))
+		   OR (nullif(b.metadata->>'name','') IS NOT NULL AND b.metadata->>'name' NOT IN
 		           (SELECT alias FROM release_aliases WHERE release_id=r.id AND is_primary))
 		   OR (nullif(m.metadata->>'artist','') IS NOT NULL AND m.metadata->>'artist' NOT IN
 		           (SELECT alias FROM artist_aliases WHERE artist_id=a.id AND is_primary))

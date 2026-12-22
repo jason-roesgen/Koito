@@ -140,6 +140,10 @@ func TestPortableSpotifyConservativeMatching(t *testing.T) {
 		{"competing release", "INSERT INTO releases(id) VALUES(2); INSERT INTO artist_releases VALUES(1,2,1); INSERT INTO release_aliases VALUES(2,'Studio','fixture',1)"},
 		{"contrary artist tag", `INSERT INTO navidrome_metadata_sync VALUES('a',1,'{}'); INSERT INTO navidrome_track_metadata VALUES('a',2,'x',NULL,'matched','{"artists":[{"musicBrainzId":"fbd01fb6-8969-431b-a486-9280f0b72318"}]}',1)`},
 		{"version tag", `INSERT INTO navidrome_metadata_sync VALUES('a',1,'{}'); INSERT INTO navidrome_track_metadata VALUES('a',2,'x',NULL,'matched','{"version":"Edit"}',1)`},
+		{"split external editions", `INSERT INTO navidrome_metadata_sync VALUES('a',1,'{}');
+			INSERT INTO navidrome_album_metadata VALUES ('a','first','{}',1),('a','second','{}',1);
+			INSERT INTO navidrome_track_metadata VALUES('a',1,'x','first','matched','{}',1),
+				('a',2,'y','second','matched','{}',1)`},
 		{"other owner", "SELECT 1"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
