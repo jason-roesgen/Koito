@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import sqlite3
 import sys
 import tarfile
@@ -133,37 +134,90 @@ class Rehearsal(unittest.TestCase):
     def test_guards(self):
         a = (1900, 0, 0, 100, 0, 200, 200, 5)
         b = (1800, 59, 0, 200, 1, 230, 230, 7)
-        self.assertFalse(r.pressure(a, b))
-        for i, bad in [(0, 800), (2, 1), (4, 30), (5, 2200), (6, 2200)]:
+        self.assertFalse(r.sample(a, b)["flags"])
+        for i, bad in [(0, 800), (1, 513), (4, 30), (5, 2200), (6, 2200)]:
             changed = list(b)
             changed[i] = bad
-            self.assertTrue(r.pressure(a, changed))
+            self.assertTrue(r.sample(a, changed)["flags"])
         state = dict(locked=True, timezone="Europe/Berlin", year=2026, unlock_at="2026-12-31T00:00:00+01:00")
         r.check_premiere(state)
         for change in (dict(locked=False), dict(timezone="UTC"), dict(unlock_at="2026-12-31T00:00:00Z")):
             with self.assertRaises(ValueError):
                 r.check_premiere(state | change)
 
-    def test_pressure_evidence(self):
-        def run(*samples):
-            watch = r.Watch(self.work, {})
-            prev = (1900, 0, 0, 0, 0, 0, 0, 0)
-            with patch.object(r.shutil, "disk_usage") as disk, patch.object(Path, "read_text", return_value="50000"):
-                disk.return_value.free = 10*1024*r.MIB
-                for changes in samples:
-                    delta = dict(ram=1900, incoming=0, outgoing=0, wait=0, sda=0, sdb=0)
-                    delta.update(changes)
-                    now = tuple(x+y for x, y in zip(prev, (0, delta["incoming"], delta["outgoing"], 200,
-                                                           delta["wait"], delta["sda"], delta["sdb"], 2)))
-                    now = (delta["ram"], *now[1:])
-                    watch.record(prev, now)
-                    prev = now
-            return watch
+    def replay(self, *samples):
+        watch = r.Watch(self.work, {})
+        prev = (1900, 0, 0, 0, 0, 0, 0, 0)
+        with patch.object(r, "PAGE", 4096), patch.object(r.shutil, "disk_usage") as disk, \
+                patch.object(Path, "read_text") as temp:
+            for changes in samples:
+                disk.return_value.free = changes.get("free", 10*1024*r.MIB)
+                temp.return_value = str(changes.get("temp", 38000))
+                seconds = changes.get("seconds", 2)
+                elapsed = (0, changes.get("incoming", 0), changes.get("outgoing", 0),
+                           changes.get("ticks", 200), changes.get("wait", 0),
+                           changes.get("sda", 0), changes.get("sdb", 0), seconds)
+                now = tuple(x+y for x, y in zip(prev, elapsed))
+                now = (changes.get("ram", 1900), *now[1:])
+                watch.record(prev, now, entry=changes.get("entry", False))
+                if watch.reason:
+                    break
+                prev = now
+        return watch
 
+    def test_owner_intervals(self):
+        rows = [(2.003, 1989, 35, 1.4, 59.31, 14.43),
+                (2.242, 2006, 723, 7.31, 3.92, 1.25),
+                (2.004, 2021, 208, 9.18, 0, 1.4)]
+        samples = [dict(seconds=t, ram=ram, outgoing=pages, sda=ssd*t*10, sdb=hdd*t*10,
+                        ticks=10000, wait=wait*100) for t, ram, pages, ssd, hdd, wait in rows]
+        w = self.replay(*samples)
+        self.assertIsNone(w.reason)
+        self.assertEqual([(x["seconds"], x["available_MiB"], x["out_pages"], x["sda_busy_pct"],
+                           x["sdb_busy_pct"], x["iowait_pct"]) for x in w.history], rows)
+        last = w.history[-1]
+        self.assertEqual(last["window_s"], 6.249)
+        self.assertEqual(last["window_out_MiB_s"], round(966/256/6.249, 4))
+        self.assertEqual(last["corroborating_intervals"], 0)
+        self.assertTrue(all(not row["flags"] and not row["in_pages"] for row in w.history))
+
+    def test_swap_windows(self):
+        run = self.replay
+        self.assertIsNone(run(*[dict(outgoing=1)]*12).reason)
+        self.assertIsNone(run(*[dict(outgoing=512, seconds=4)]*3).reason)
+        self.assertIsNone(run(*[dict(outgoing=600, seconds=1)]*5).reason)
+        self.assertIn("high logical", run(*[dict(outgoing=512)]*3).reason)
+        self.assertIn("high logical", run(*[dict(outgoing=600, seconds=1)]*6).reason)
+        for signal in [dict(incoming=128), dict(ram=1200), dict(sdb=1800), dict(wait=50)]:
+            w = run(dict(outgoing=128), *[dict(outgoing=128, **signal)]*2)
+            self.assertIn("corroborating", w.reason)
+        self.assertIsNone(run(dict(outgoing=850, incoming=250), dict(incoming=250), {}).reason)
+        for flag, reason in [(dict(ram=1000), "ram"), (dict(incoming=513), "swap-in"),
+                             (dict(sda=1750), "sda"), (dict(sdb=1750), "sdb"), (dict(wait=41), "iowait")]:
+            self.assertIn(reason, run(*[flag]*3).reason)
+        self.assertIn("thermal", run(dict(temp=75000)).reason)
+        self.assertIn("SSD reserve", run(dict(free=1)).reason)
+        self.assertIn("entry swap-out", run(dict(entry=True, outgoing=1)).reason)
+
+    def test_swap_devices(self):
+        proc = self.work/"swaps"
+        proc.write_text("Filename Type Size Used Priority\n/dev/sda3 partition 4096 128 -2\n"
+                        "/private/SECRET file 2048 0 5\n/dev/zram0 partition 4096 64 100\n")
+        (self.work/"zram0").mkdir()
+        (self.work/"zram0/backing_dev").write_text("none\n")
+        devices = r.swap_devices(proc, self.work)
+        self.assertEqual([x["device"] for x in devices], ["zram0", "swapfile", "sda3"])
+        self.assertEqual([x["priority"] for x in devices], [100, 5, -2])
+        self.assertFalse(devices[0]["backing_configured"])
+        self.assertNotIn("SECRET", str(devices))
+        proc.write_text("Filename Type Size Used Priority\n")
+        self.assertEqual(r.swap_devices(proc, self.work), [])
+
+    def test_pressure_evidence(self):
+        run = self.replay
         self.assertIsNone(run(dict(incoming=59), dict(outgoing=1), {}, dict(outgoing=1)).reason)
         self.assertIn("swap-out burst", run(dict(outgoing=1024)).reason)
         self.assertIn("critical RAM", run(dict(ram=767)).reason)
-        self.assertIn("swap-out", run(*[dict(outgoing=1)]*3).reason)
         w = run(dict(incoming=513), dict(sdb=1701), dict(wait=41))
         self.assertIn("mixed causes", w.reason)
         self.assertEqual([x["flags"] for x in w.history], [["swap-in"], ["sdb"], ["iowait"]])
@@ -173,6 +227,20 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual(len(w.history), 8)
         self.assertFalse(w.history[-1]["flags"])
         self.assertEqual(w.history[-1]["seconds"], 2)
+
+    def test_service_failure_stops_even_when_quiet(self):
+        watch = r.Watch(self.work, {})
+        with patch.object(r, "counters", side_effect=[(1900, 0, 0, 0, 0, 0, 0, 0),
+                                                     (1900, 0, 0, 200, 1, 0, 0, 2)]), \
+                patch.object(watch.done, "wait", return_value=False), \
+                patch.object(r.shutil, "disk_usage") as disk, patch.object(Path, "read_text", return_value="38000"), \
+                patch.object(r, "current", side_effect=ValueError()) as health:
+            disk.return_value.free = 10*1024*r.MIB
+            watch.run()
+            health.assert_called_once()
+            self.assertIn("service health", watch.reason)
+            with self.assertRaises(RuntimeError):
+                watch.check()
 
     def test_paced_copy_and_stop(self):
         src, dst = self.work/"stream", self.work/"archive"
@@ -260,12 +328,29 @@ class Rehearsal(unittest.TestCase):
         (self.bundle/"sha256.json").unlink()
         self.bundle.chmod(0o700)
         prior = {p.name: r.checksum(p) for p in self.bundle.iterdir()}
-        with patch.object(r, "RETAINED", "."), patch.object(r.inv, "docker", return_value=json.dumps([info])), \
+        newer = self.work/"newer"/"backup"
+        shutil.copytree(self.bundle, newer)
+        newer.parent.chmod(0o700)
+        (newer/"rc1.tar").write_bytes(b"partial")
+        with patch.object(r, "RETAINED", ("newer", ".")), patch.object(r, "swap_devices", return_value=[]), \
+                patch.object(r.inv, "docker", return_value=json.dumps([info])), \
                 patch.object(r, "current"), patch.object(r, "counters", return_value=(1900,0,0,0,0,0,0,1)), \
                 patch.object(r.time, "sleep"), patch.object(r.Watch, "__enter__"), patch.object(r.Watch, "__exit__"), \
                 contextlib.redirect_stdout(io.StringIO()) as log:
             r.diagnose(self.work, self.work.stat().st_dev, {r.inv.RC: {"Image": info["Id"]}})
-        self.assertEqual(log.getvalue().count("PASS ·"), 3)
+            selected = r.retained_checks(self.work, self.work.stat().st_dev, info, lambda: None, diagnose_all=False)
+            self.assertEqual(selected, self.bundle/"rc1.tar")
+        self.assertEqual(log.getvalue().count("PASS ·"), 6)
+        self.assertEqual((newer/"rc1.tar").read_bytes(), b"partial")
+        self.assertIn("UNVERIFIED · RC1 archive", log.getvalue())
+        (newer/"rc1.tar").write_bytes(path.read_bytes())
+        (newer/"sha256.json").write_text(json.dumps({"rc1.tar": "wrong"}))
+        with self.assertRaises(ValueError):
+            r.retained_image(newer, info, lambda: None)
+        with patch.object(r, "RETAINED", ("newer",)), contextlib.redirect_stdout(io.StringIO()):
+            (newer/"sha256.json").chmod(0o600)
+            self.assertIsNone(r.retained_checks(self.work, self.work.stat().st_dev, info,
+                                                lambda: None, diagnose_all=False))
         self.assertNotIn("PRIVATE", log.getvalue())
         self.assertEqual(prior, {p.name: r.checksum(p) for p in self.bundle.iterdir()})
         with tarfile.open(self.bundle/"files.tar", "w"):

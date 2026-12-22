@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import secrets
 import select
 from collections import deque
@@ -22,6 +23,7 @@ import tempfile
 import threading
 import time
 import warnings
+import zlib
 from contextlib import closing
 from zoneinfo import ZoneInfo
 
@@ -39,7 +41,11 @@ NEW_CONFIG = "sha256:44fbd8801bb7162f7d326aacb14d29bce7e73276581ba023ad4947f2ec7
 DB = "koito.db"
 SQLITE = {DB, DB+"-wal", DB+"-shm", DB+"-journal"}
 MIB = 1024**2
-RETAINED = "koito-staging-v050-3iuw88ox"
+RETAINED = ("koito-staging-v050-8lgup8z0", "koito-staging-v050-3iuw88ox")
+PAGE = os.sysconf("SC_PAGE_SIZE")
+SWAP_SECONDS = 6
+FAST_OUT = MIB
+MODERATE = MIB // 4
 RATE = 8*MIB
 LABEL = "org.koito.staging-rehearsal"
 TABLES = ("users", "api_keys", "artists", "artist_aliases", "releases", "artist_releases",
@@ -315,6 +321,35 @@ def counters():
                                                    for d in ("sda", "sdb")), time.monotonic())
 
 
+def swap_devices(proc=Path("/proc/swaps"), block=Path("/sys/block")):
+    # pswpin/pswpout are host-wide logical pages. Device occupancy is a
+    # snapshot, never a per-device write counter. Suppress private paths.
+    devices = []
+    for line in proc.read_text().splitlines()[1:]:
+        path, kind, size, used, priority = line.rsplit(None, 4)
+        name = path.removeprefix("/dev/")
+        item = dict(priority=int(priority), size_KiB=int(size), used_KiB=int(used))
+        if re.fullmatch(r"zram[0-9]+", name):
+            item["device"] = name
+            try:
+                item["backing_configured"] = (block/name/"backing_dev").read_text().strip() != "none"
+            except OSError:
+                item["backing_configured"] = None
+        elif re.fullmatch(r"(?:sd[a-z]|mmcblk[0-9]+p|dm-)[0-9]+", name):
+            item["device"] = name
+        else:
+            item["device"] = "swapfile" if kind == "file" else "other block device"
+        devices.append(item)
+    return sorted(devices, key=lambda x: -x["priority"])
+
+
+def swap_report():
+    try:
+        print("Active swap, descending priority ·", json.dumps(swap_devices()), flush=True)
+    except (OSError, ValueError):
+        print("Active swap topology unavailable. Logical page guards remain enabled.")
+
+
 def sample(prev, now):
     ram, pin, pout, ticks, wait, ssd, hdd, clock = now
     elapsed = max(.01, clock-prev[7])
@@ -322,25 +357,55 @@ def sample(prev, now):
     busy = [(ssd-prev[5])/(elapsed*1000), (hdd-prev[6])/(elapsed*1000)]
     iowait = (wait-prev[4])/max(1, ticks-prev[3])
     flags = [name for name, hit in (
-        ("ram", ram < 1024), ("swap-out", outgoing > 0),
+        ("ram", ram < 1024),
         ("swap-in", incoming > 256*elapsed), ("sda", busy[0] > .85),
         ("sdb", busy[1] > .85), ("iowait", iowait > .20)) if hit]
     return dict(phase=PHASE, seconds=round(elapsed, 3), available_MiB=ram,
                 in_pages=incoming, out_pages=outgoing, in_pages_s=round(incoming/elapsed, 2),
+                out_MiB_s=round(outgoing*PAGE/elapsed/MIB, 4),
                 sda_busy_pct=round(100*busy[0], 2), sdb_busy_pct=round(100*busy[1], 2),
                 iowait_pct=round(100*iowait, 2), flags=flags)
 
 
-def pressure(prev, now):
-    return bool(sample(prev, now)["flags"])
+def sustained_swap(window, row, elapsed):
+    # Shortest recent suffix covering >=6 seconds AND >=3 samples. Use
+    # unrounded elapsed times, and never weight a long interval as a short one.
+    signals = list(row["flags"])
+    if row["available_MiB"] < 1280 and "ram" not in signals:
+        signals.append("limited headroom")
+    if row["in_pages"]*PAGE >= MODERATE*elapsed and "swap-in" not in signals:
+        signals.append("swap-in")
+    window.append((elapsed, row["out_pages"]*PAGE, signals))
+    seconds = volume = active = supported = 0
+    for n, (duration, outgoing, evidence) in enumerate(reversed(window), 1):
+        seconds += duration
+        volume += outgoing
+        active += outgoing >= MODERATE*duration
+        supported += bool(evidence)
+        if n >= 3 and seconds >= SWAP_SECONDS:
+            break
+    row.update(swap_signals=signals, window_s=round(seconds, 3),
+               window_out_MiB_s=round(volume/seconds/MIB, 4),
+               active_intervals=active, corroborating_intervals=supported)
+    if n < 3 or seconds < SWAP_SECONDS or active < 2:
+        return None
+    if volume >= FAST_OUT*seconds:
+        return "sustained high logical swap-out"
+    if volume >= MODERATE*seconds and supported >= 2:
+        return "sustained swap-out with corroborating pressure"
+    return None
 
 
 def limits():
     print("Target interval 2s, actual seconds below. Entry requires both RAM readings >=1280 MiB "
-          "and no pressure flag. Immediate stop: RAM <768 MiB or >=1024 pages out/interval. "
+          "and no pressure flag or swap-out. Immediate stop: RAM <768 MiB or >=1024 pages out/interval. "
           "Three consecutive flagged intervals stop even with different flags: RAM <1024 MiB, "
-          "any page out, >256 pages in/s, either disk >85% busy or CPU iowait >20%. "
-          "Temperature >=75 C or SSD free <4096 MiB stops. Page bytes:", os.sysconf("SC_PAGE_SIZE"))
+          ">256 pages in/s, either disk >85% busy or CPU iowait >20%. "
+          "Temperature >=75 C or SSD free <4096 MiB stops. Page bytes:", PAGE)
+    print("Logical swap-out: >=3 intervals spanning >=6s, >=2 at >=0.25 MiB/s. "
+          "Stop at mean >=1 MiB/s, or >=0.25 MiB/s with >=2 intervals showing "
+          "RAM <1280 MiB, >=0.25 MiB/s swap-in or an independent pressure flag.")
+    swap_report()
 
 
 class Watch:
@@ -351,6 +416,7 @@ class Watch:
         self.reason = None
         self.history = deque(maxlen=8)
         self.streak = 0
+        self.swap_window = deque(maxlen=8)
 
     def check(self):
         if self.reason:
@@ -375,6 +441,12 @@ class Watch:
                 reasons.append("entry RAM")
             if row["flags"]:
                 reasons.append("entry " + ", ".join(row["flags"]))
+            if row["out_pages"] > 0:
+                reasons.append("entry swap-out")
+        else:
+            swap_stop = sustained_swap(self.swap_window, row, max(.01, now[7]-last[7]))
+            if swap_stop:
+                reasons.append(swap_stop)
         if now[0] < 768:
             reasons.append("critical RAM")
         if row["out_pages"] >= 1024:
@@ -408,6 +480,7 @@ class Watch:
             self.reason = "service health, lifecycle or monitor failure"
 
     def __enter__(self):
+        swap_report()
         a = counters()
         time.sleep(2)
         self.record(a, counters(), entry=True)
@@ -721,8 +794,9 @@ def exercise(work, base, root, ids, guard, retained=None):
     print("PASS · independent rollback, original backup and source mount identities", flush=True)
 
 
-def retained_bundle(srv, dev):
-    work = srv/RETAINED
+def retained_bundle(srv, dev, name):
+    require(name in RETAINED)
+    work = srv/name
     bundle = work/"backup"
     for folder in (work, bundle):
         snap.check_private(folder, dev, stat.S_IFDIR | 0o700)
@@ -772,42 +846,85 @@ def retained_inventory(bundle, dev, guard):
     verify_inventory(bundle, receipt, guard)
 
 
+# A missing or malformed artifact need not prevent checking its peer. Never
+# swallow an interruption, a monitor stop or a filesystem I/O failure.
+INVALID_ARTIFACT = (ValueError, KeyError, TypeError, FileNotFoundError, gzip.BadGzipFile,
+                    tarfile.TarError, sqlite3.Error, EOFError, zlib.error, IndexError, AttributeError)
+
+
+def retained_image(bundle, old, guard):
+    path = bundle/"rc1.tar"
+    verify_image_tar(path, old, guard)
+    manifest = bundle/"sha256.json"
+    if manifest.exists():
+        with path.open("rb") as f:
+            require(paced_digest(f, guard) == json.loads(manifest.read_text())["rc1.tar"])
+    return path
+
+
+def retained_checks(srv, dev, old, guard, *, diagnose_all):
+    selected = None
+    for name in RETAINED:
+        step("retained workspace " + name)
+        guard()
+        try:
+            bundle = retained_bundle(srv, dev, name)
+        except INVALID_ARTIFACT:
+            print("UNVERIFIED · workspace missing or unsafe")
+            continue
+        if diagnose_all:
+            path = bundle/"rc1.tar"
+            print("Inventory present:", (bundle/"sha256.json").is_file(),
+                  "verification marker present:", (bundle.parent/"backup-verified.json").is_file(),
+                  "RC1 archive bytes:", path.stat().st_size if path.is_file() else 0)
+            checks = [
+                ("standalone schema 004, integrity and foreign keys", lambda: retained_db(bundle/DB)),
+                ("file archive vs recorded private inventory", lambda: retained_files(bundle, old, guard))]
+            if (bundle/"sha256.json").is_file() or (bundle.parent/"backup-verified.json").is_file():
+                checks.append(("retained checksum inventory", lambda: retained_inventory(bundle, dev, guard)))
+            for label, check in checks:
+                guard()
+                try:
+                    check()
+                except INVALID_ARTIFACT:
+                    print("UNVERIFIED ·", label)
+                else:
+                    print("PASS ·", label)
+        guard()
+        try:
+            candidate_path = retained_image(bundle, old, guard)
+        except INVALID_ARTIFACT:
+            print("UNVERIFIED · RC1 archive")
+        else:
+            print("PASS · RC1 archive reusable after revalidation")
+            if selected is None:
+                selected = candidate_path
+            if not diagnose_all:
+                break
+    guard()
+    return selected
+
+
 def diagnose(srv, dev, base):
     step("current host samples, not historical measurements")
-    last = counters()
     limits()
+    last = counters()
+    window = deque(maxlen=8)
     for _ in range(5):
         time.sleep(2)
         now = counters()
-        print(json.dumps(sample(last, now)))
+        row = sample(last, now)
+        row["swap_stop"] = sustained_swap(window, row, max(.01, now[7]-last[7]))
+        print(json.dumps(row))
         last = now
     watch = Watch(srv, base)
     try:
-        step("retained private workspace")
-        bundle = retained_bundle(srv, dev)
-        path = bundle/"rc1.tar"
-        print("Inventory present:", (bundle/"sha256.json").is_file(),
-              "verification marker present:", (bundle.parent/"backup-verified.json").is_file(),
-              "RC1 archive bytes:", path.stat().st_size if path.is_file() else 0)
         old, = json.loads(inv.docker("image", "inspect", base[inv.RC]["Image"]))
         image(old, False)
         require(old["Id"] == base[inv.RC]["Image"])
         with watch:
-            checks = [
-                ("standalone schema 004, integrity and foreign keys", lambda: retained_db(bundle/DB)),
-                ("file archive vs recorded private inventory", lambda: retained_files(bundle, old, watch.check)),
-                ("RC1 archive reusable after revalidation", lambda: verify_image_tar(path, old, watch.check))]
-            if (bundle/"sha256.json").is_file() or (bundle.parent/"backup-verified.json").is_file():
-                checks.append(("retained checksum inventory", lambda: retained_inventory(bundle, dev, watch.check)))
-            for label, check in checks:
-                step(label)
-                watch.check()
-                try:
-                    check()
-                except (ValueError, KeyError, TypeError, OSError, tarfile.TarError, sqlite3.Error, EOFError):
-                    print("UNVERIFIED ·", label)
-                else:
-                    print("PASS ·", label)
+            selected = retained_checks(srv, dev, old, watch.check, diagnose_all=True)
+        print("Verified RC1 archive candidate:", selected.parent.parent.name if selected else "none")
         print("Read-only assessment only. No backup accepted or rehearsal launched.")
     finally:
         watch.report()
@@ -835,7 +952,6 @@ def remote():
         return diagnose(srv, dev, base)
     require(shutil.which("nsenter") and shutil.which("tar"))
     require(shutil.disk_usage(srv).free > snap.RESERVE+2048*MIB)
-    retained = retained_bundle(srv, dev)/"rc1.tar" if sys.argv[1:] == ["--reuse-image"] else None
     root, ids = source(base)
     work = Path(tempfile.mkdtemp(prefix="koito-staging-v050-", dir=srv))
     snap.check_private(work, dev, stat.S_IFDIR | 0o700)
@@ -847,6 +963,14 @@ def remote():
             require(all(not inv.intersects(p, work) for p in inv.paths(obj)))
         step("shared-host headroom")
         with watch:
+            retained = None
+            if sys.argv[1:] == ["--reuse-image"]:
+                old, = json.loads(inv.docker("image", "inspect", base[inv.RC]["Image"]))
+                image(old, False)
+                require(old["Id"] == base[inv.RC]["Image"])
+                retained = retained_checks(srv, dev, old, watch.check, diagnose_all=False)
+                if retained is None:
+                    sys.exit("STOP · neither retained RC1 image verified. No Docker export attempted.")
             exercise(work, base, root, ids, watch.check, retained)
     finally:
         if watch.reason or sys.exc_info()[0] is not None:
@@ -865,7 +989,6 @@ def remote():
 def launcher(mode=""):
     require(mode in ("", "--diagnose", "--reuse-image"))
     import base64
-    import zlib
     modules = []
     for name, path in (("staging_inspect", inv.__file__), ("snapshot_source", snap.__file__)):
         modules.append(f"m=types.ModuleType('{name}');sys.modules[m.__name__]=m;exec({Path(path).read_text()!r},m.__dict__)")
