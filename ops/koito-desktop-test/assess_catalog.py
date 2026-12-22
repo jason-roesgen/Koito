@@ -40,9 +40,9 @@ def select_fork(root):
 
 
 @contextmanager
-def inputs(home, bundle):
+def inputs(home, bundle, *, previous=None):
     root = private(home/c.WORK)
-    fork = select_fork(root)
+    fork = select_fork(root) if previous is None else private(previous)
     control = private(private(root/"control")/"migrated")
     src = private(private(private(bundle)/"committed")/"data")/"koito.db"
     receipt = d.metadata(fork/"verified.json")
@@ -50,7 +50,7 @@ def inputs(home, bundle):
     index = json.loads(r.read_file(bundle/p.INDEX, 128*1024))
     require(index["format"] == "desktop-recovery-v1" and
             receipt["source"] == binding["source"] == index["source"] == d.SOURCE and
-            receipt["restore_source"] == restore.RESTORE_SOURCE)
+            receipt["restore_source"] in (restore.PREVIOUS_SOURCE, restore.RESTORE_SOURCE))
     files = index["files"]
     require(receipt["stream"] == files[p.STREAM] and receipt["control"] == binding["sha256"])
     paths = {src: files["committed/data/koito.db"], bundle/p.STREAM: receipt["stream"],
@@ -518,17 +518,21 @@ def shadow_pairs(src, prior, db, mapping):
     return {"track": tracks, "artist": artists}
 
 
-def impact_report(src, prior, db, mapping, counts):
+def calendar_scopes():
     from datetime import datetime
     from zoneinfo import ZoneInfo
     zone = ZoneInfo("Europe/Berlin")
     bounds = tuple(int(datetime(y, 1, 1, tzinfo=zone).timestamp()) for y in (2026, 2027))
+    return (("All history", ()), ("Target year · local calendar", bounds))
+
+
+def impact_report(src, prior, db, mapping, counts):
     lines = artist_causes(db, mapping, counts)
     shadow = shadow_pairs(src, prior, db, mapping)
     labels = signatures(db)
     original = signatures(src)
     unknown = {t for t, in db.execute("SELECT id FROM tracks WHERE duration<=0")}
-    for label, args in (("All history", ()), ("Target year · local calendar", bounds)):
+    for label, args in calendar_scopes():
         where = " WHERE listened_at>=? AND listened_at<?" if args else ""
         def population(conn):
             return dict(conn.execute("SELECT track_id,count(*) FROM listens"+where+" GROUP BY track_id", args))

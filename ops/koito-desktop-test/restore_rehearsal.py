@@ -15,7 +15,8 @@ sys.path.insert(0, str(ROOT))
 import reconcile as c
 from reconcile import d, i, p, r, require
 
-RESTORE_SOURCE = "c5f0c0761bff73c251c3498f06211cf71a70f6fc"
+RESTORE_SOURCE = "86dac168a7c0866b403b32d638908cb7011d15ab"
+PREVIOUS_SOURCE = "c5f0c0761bff73c251c3498f06211cf71a70f6fc"
 FAILURES = {
     20: "Catalog details differ for an otherwise matching entity.",
     21: "Multiple exact destination catalog matches.",
@@ -68,9 +69,9 @@ def screen(src, dst):
     return counts, total, ledger, matches
 
 
-def execute(stage, tmp, stream, digest, control, total, replays):
+def execute(stage, tmp, stream, digest, control, total, replays, *, reconcile=False):
     expect = stage/"expected.json"
-    r.store(expect, dict(Digest=digest, Control=control, Total=total, Replays=replays))
+    r.store(expect, dict(Digest=digest, Control=control, Total=total, Replays=replays, Reconcile=reconcile))
     env = dict(c.LOCKED, HOME=str(tmp), TMPDIR=str(tmp), SQLITE_TMPDIR=str(tmp))
     with stream.open("rb") as data:
         result = subprocess.run([ROOT/"restore-snapshot"], cwd=stage, env=env,

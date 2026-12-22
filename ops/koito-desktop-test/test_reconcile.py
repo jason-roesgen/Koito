@@ -103,6 +103,28 @@ def exercise(case, bundle):
         case.assertEqual(db.execute("SELECT count(DISTINCT track_id) FROM listens WHERE source='spotify'").fetchone()[0], 2)
         case.assertTrue(db.execute("SELECT 1 FROM listens WHERE track_id=10 AND source='spotify'").fetchone())
         case.assertFalse(db.execute("SELECT 1 FROM listens WHERE user_id<>17").fetchone())
+    old_inventory = c.p.inventory(fork)
+    for token in (b"NO", b"COMPARE DISPOSABLE"):
+        comparison = run_terminal(case.env, [HERE/"run.sh", "compare-restore"], [
+            (b"bundle directory (hidden, absolute or ~/ path, no quotes): ", bytes(bundle)),
+            (b"Type COMPARE DISPOSABLE", token)])
+        case.assertNotRegex(comparison, r"PRIVATE|spotify:track:|15778368|Traceback|1201")
+        case.assertNotIn(str(case.home), comparison)
+        case.assertEqual(c.p.inventory(fork), old_inventory)
+        case.assertEqual(c.p.inventory(bundle), original_inventory)
+        case.assertEqual(sha, c.i.checksum(original))
+        case.assertEqual(digest, c.i.checksum(control))
+        case.assertFalse(list((root/"scratch").iterdir()))
+        if token == b"NO":
+            case.assertIn("Cancelled before restore", comparison)
+            case.assertEqual(list((root/"rehearsal").iterdir()), [fork])
+        else:
+            case.assertIn("Separate comparison retained", comparison)
+            case.assertIn("Replay additions · None / None", comparison)
+            case.assertIn("artist · combined only", comparison)
+            case.assertIn("Hybrid gap", comparison)
+            new, = (root/"rehearsal").glob("reconciled-*")
+            case.assertEqual(c.d.metadata(new/"verified.json")["previous"], old_inventory["koito.db"])
     # Reproduce the original duration conflict on another synthetic control.
     other = case.home/"duration-case"
     other.mkdir()

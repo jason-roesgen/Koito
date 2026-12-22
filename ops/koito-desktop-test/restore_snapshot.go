@@ -26,6 +26,7 @@ type Sqlite struct{ db *sql.DB }
 type expectation struct {
 	Digest, Control string
 	Total, Replays  int64
+	Reconcile       bool
 }
 
 func unchanged(expected string) bool {
@@ -72,7 +73,7 @@ func run() int {
 			return 1
 		}
 		// Never set JobID. A receipt shortcut would skip a true replay.
-		opts := portable.RestoreOptions{Preview: pass == 0, MaxVersion: portable.Version4}
+		opts := portable.RestoreOptions{Preview: pass == 0, MaxVersion: portable.Version4, ReconcileSpotify: want.Reconcile}
 		opts.Verify = func(sum [32]byte) error {
 			if hex.EncodeToString(sum[:]) != want.Digest {
 				return portable.ErrInvalid

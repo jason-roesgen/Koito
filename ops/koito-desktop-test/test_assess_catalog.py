@@ -11,6 +11,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import assess_catalog as a
+import compare_restore as compare
 from test_review import run_terminal
 
 
@@ -66,6 +67,35 @@ def synthetic(path, origin):
 
 
 class Audit(unittest.TestCase):
+    def test_comparison_uses_events_and_checks_credit_edges(self):
+        with tempfile.TemporaryDirectory() as temp:
+            src, prior, retained = (Path(temp)/name for name in ("source", "prior", "retained"))
+            for path, origin in ((src, "b"), (prior, "a"), (retained, "ab")):
+                synthetic(path, origin)
+                path.chmod(0o600)
+                with closing(sqlite3.connect(path)) as db:
+                    db.execute("ALTER TABLE releases ADD COLUMN various_artists DEFAULT 0")
+                    db.execute("UPDATE tracks SET duration=180 WHERE id=1")
+                    db.commit()
+            with a.p.immutable(src) as source, a.p.immutable(prior) as original, \
+                    a.p.immutable(retained) as old, closing(sqlite3.connect(":memory:", uri=True)) as new:
+                original.backup(new)
+                for schema, path in (("prior", prior), ("incoming", src)):
+                    new.execute(f"ATTACH DATABASE ? AS {schema}", (path.as_uri()+"?mode=ro&immutable=1",))
+                new.execute("INSERT INTO main.listens SELECT * FROM incoming.listens")
+                new.execute("UPDATE main.listens SET track_id=1 WHERE source='spotify'")
+                compare.verify_graph(new, {2:1})
+                report = compare.comparison(source, original, old, new, {2:2}, {2:1})
+                for kind in ("artist", "release", "track"):
+                    self.assertEqual(report.count(kind+" · combined only · >=50% / None"), 2)
+                self.assertEqual(report.count("Hybrid gap · None / None"), 2)
+                self.assertEqual(report.count("Estimated gap · >=50% / None"), 2)
+                self.assertEqual(report.count("Incoming · Original uncertain recording reuse · None / >=50%"), 2)
+                self.assertEqual(report.count("Event allocation mismatch · None / None"), 2)
+                new.execute("UPDATE main.artist_releases SET is_primary=0")
+                with self.assertRaises(a.d.Stop):
+                    compare.verify_graph(new, {2:1})
+
     def test_bands(self):
         for k, point in enumerate(a.THRESHOLDS, 2):
             self.assertEqual(a.band(point, 10000), a.BANDS[k])
@@ -183,7 +213,7 @@ class Audit(unittest.TestCase):
             a.r.store(ledger,dict(format="koito-overlap-review-v1",policy="unfiltered-review-only",
                 stream=stream,control=base,pairs=[dict(incoming=["new",1],destination=["prior",1],
                     scope="scope",reasons=["candidate","offline/export","start/export"])]))
-            a.r.store(fork/"verified.json",dict(source=a.d.SOURCE,restore_source=a.restore.RESTORE_SOURCE,
+            a.r.store(fork/"verified.json",dict(source=a.d.SOURCE,restore_source=a.restore.PREVIOUS_SOURCE,
                 stream=stream,control=base,ledger=a.i.checksum(ledger),combined=a.i.checksum(fork/"koito.db")))
             def state():
                 return {p:(p.read_bytes(),p.stat().st_mtime_ns) for p in home.rglob("*") if p.is_file()}
