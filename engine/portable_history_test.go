@@ -111,7 +111,16 @@ func TestPortableStagedRestore(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Exec("DELETE FROM users WHERE id=?", other.ID)) })
 	cookie, err := store.SaveSession(ctx, other.ID, time.Now().Add(time.Hour), false)
 	require.NoError(t, err)
-	require.NoError(t, store.Exec(`INSERT INTO releases(id) VALUES(9100); INSERT INTO tracks(id,release_id) VALUES(9100,9100);
+	// Reanalysis after the destination length changes needs an independently
+	// identifiable recording. An anonymous projection must fail that check.
+	require.NoError(t, store.Exec(`INSERT INTO artists(id) VALUES(9100);
+		INSERT INTO artist_aliases VALUES(9100,'Staged artist','fixture',1);
+		INSERT INTO releases(id) VALUES(9100);
+		INSERT INTO release_aliases VALUES(9100,'Staged release','fixture',1);
+		INSERT INTO artist_releases VALUES(9100,9100,1);
+		INSERT INTO tracks(id,release_id) VALUES(9100,9100);
+		INSERT INTO track_aliases VALUES(9100,'Staged recording','fixture',1);
+		INSERT INTO artist_tracks VALUES(9100,9100,1);
 		INSERT INTO listens(track_id,user_id,listened_at,listened_at_nanos,measured_ms) VALUES(9100,1,123,456,789)`))
 	var export bytes.Buffer
 	require.NoError(t, store.ExportPortableHistoryVersion(ctx, 1, &export, portable.Version4))
@@ -207,8 +216,11 @@ func TestPortableStagedRestore(t *testing.T) {
 	request("POST", path+"/apply", token, nil, confirmation(job), 409)
 	job = poll("completed")
 	require.Equal(t, portable.Result{Inserted: 1}, job.Result)
-	var nanos, measured int
-	require.NoError(t, store.QueryRow("SELECT listened_at_nanos,measured_ms FROM listens WHERE user_id=?", other.ID).Scan(&nanos, &measured))
+	var nanos, measured, track, length int
+	require.NoError(t, store.QueryRow(`SELECT listened_at_nanos,measured_ms,track_id,t.duration
+		FROM listens l JOIN tracks t ON t.id=l.track_id WHERE l.user_id=?`, other.ID).Scan(&nanos, &measured, &track, &length))
+	require.Equal(t, 9100, track)
+	require.Equal(t, 17, length)
 	require.Equal(t, 456, nanos)
 	require.Equal(t, 789, measured)
 	require.NoError(t, store.Exec("UPDATE listens SET source='navidrome',provenance='user_confirmed' WHERE user_id=?", other.ID))
