@@ -81,7 +81,6 @@ class Rehearsal(unittest.TestCase):
         self.assertTrue(set(files).isdisjoint(r.SQLITE))
         r.pack(self.src, self.bundle/"files.tar", files)
         r.write(self.bundle/"metadata.json", dict(db_owner=r.attrs(self.src/r.DB)))
-        (self.bundle/"rc1.tar").write_bytes(b"fixture")
         receipt = r.seal(self.bundle)
         r.verify(self.bundle, receipt)
         return files, receipt
@@ -102,6 +101,47 @@ class Rehearsal(unittest.TestCase):
         with r.closing(sqlite3.connect(first/r.DB)) as conn:
             self.assertEqual(conn.execute("SELECT event_id FROM listens").fetchall(), [(77,)])
         r.verify(self.bundle, receipt)
+
+    def test_desktop_receipt_backup_upgrade_and_rollback(self):
+        record = dict(repository=r.RC_IMAGE.split("@")[0], manifest=r.RC_IMAGE.split("@")[1],
+                      arm64_manifest="sha256:"+"1"*64, revision=r.RC_REV, config="sha256:"+"2"*64,
+                      diff_ids=["sha256:"+"3"*64], archive_sha256="4"*64)
+        old = dict(Id=record["config"], RootFS=dict(Layers=record["diff_ids"]), RepoDigests=[r.RC_IMAGE],
+                   Architecture="arm64", Os="linux", Size=1, Config=dict(Labels={
+                       "org.opencontainers.image.revision": r.RC_REV,
+                       "org.opencontainers.image.version": "v0.5.0-rc.1"}))
+        base = {r.inv.RC: dict(Image=old["Id"], HostConfig=dict(AutoRemove=False),
+                               NetworkSettings=dict(Networks={}))}
+        work = self.work/"run"
+        work.mkdir()
+        fixed = r.dt.datetime(2026, 1, 1, tzinfo=r.ZoneInfo("Europe/Berlin"))
+        with patch.object(r.inv, "docker", return_value=json.dumps([old])) as docker, \
+                patch.object(r, "source", return_value=(self.src, set())), patch.object(r, "current", return_value=base), \
+                patch.object(r, "candidate"), patch.object(r, "boot", side_effect=boot_fixture) as boot, \
+                patch.object(r.dt, "datetime", wraps=r.dt.datetime) as clock, patch.object(r.shutil, "disk_usage") as disk, \
+                contextlib.redirect_stdout(io.StringIO()):
+            clock.now.return_value = fixed
+            disk.return_value.free = 20*1024*r.MIB
+            for change in (dict(config="sha256:"+"5"*64), dict(diff_ids=["sha256:"+"6"*64])):
+                with self.assertRaises(ValueError):
+                    r.exercise(work, base, self.src, set(), lambda: None, record | change)
+                self.assertEqual(list(work.iterdir()), [])
+                boot.assert_not_called()
+            r.exercise(work, base, self.src, set(), lambda: None, record)
+            self.assertTrue(all(c.args == ("image", "inspect", old["Id"]) for c in docker.call_args_list))
+        self.assertEqual([c.args[1] for c in boot.call_args_list], [True, False])
+        self.assertEqual(boot.call_args.args[3], old["Id"])
+        bundle = work/"backup"
+        self.assertEqual({p.name for p in bundle.iterdir()}, {r.DB, "files.tar", "metadata.json", "sha256.json"})
+        meta = json.loads((bundle/"metadata.json").read_text())
+        self.assertEqual(meta["desktop_archive"], record)
+        self.assertEqual(meta["image"], old)
+        receipt = json.loads((work/"backup-verified.json").read_text())["inventory_sha256"]
+        r.verify(bundle, receipt)
+        meta["desktop_archive"]["archive_sha256"] = "0"*64
+        (bundle/"metadata.json").write_text(json.dumps(meta))
+        with self.assertRaises(ValueError):
+            r.verify(bundle, receipt)
 
     def test_preservation_failures(self):
         files, receipt = self.snapshot()
@@ -132,6 +172,12 @@ class Rehearsal(unittest.TestCase):
         r.verify(self.bundle, receipt)
 
     def test_guards(self):
+        with patch.object(r.shutil, "disk_usage") as disk:
+            disk.return_value.free = r.snap.RESERVE
+            with self.assertRaisesRegex(SystemExit, f"Available {r.snap.RESERVE} bytes"):
+                r.check_space(self.work, r.snap.RESERVE)
+            disk.return_value.free += 1
+            r.check_space(self.work, r.snap.RESERVE)
         a = (1900, 0, 0, 100, 0, 200, 200, 5)
         b = (1800, 59, 0, 200, 1, 230, 230, 7)
         self.assertFalse(r.sample(a, b)["flags"])
@@ -242,26 +288,6 @@ class Rehearsal(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 watch.check()
 
-    def test_paced_copy_and_stop(self):
-        src, dst = self.work/"stream", self.work/"archive"
-        src.write_bytes(b"synthetic"*120000)
-        with src.open("rb") as f, dst.open("wb") as out, patch.object(r.time, "sleep") as pause:
-            r.paced_copy(f, out, lambda: None)
-            self.assertTrue(pause.called)
-        self.assertEqual(r.checksum(src), r.checksum(dst))
-        read, write = os.pipe()
-        with os.fdopen(read, "rb") as stream, dst.open("wb") as out:
-            os.write(write, b"simulated Docker output")
-            os.close(write)
-            r.paced_copy(stream, out, lambda: None)
-        self.assertEqual(dst.read_bytes(), b"simulated Docker output")
-
-        def stop():
-            raise InterruptedError()
-        with src.open("rb") as f, dst.open("wb") as out, self.assertRaises(InterruptedError):
-            r.paced_copy(f, out, stop)
-        self.assertEqual(dst.stat().st_size, 0)
-
     def test_read_only_mode(self):
         self.assertEqual(shlex.split(r.launcher("--diagnose")[-1])[-1], "--diagnose")
         with self.assertRaises(ValueError):
@@ -316,15 +342,11 @@ class Rehearsal(unittest.TestCase):
                     r.verify_image_tar(path, info)
 
     def check_retained(self, info, path):
-        target = self.work/"new.tar"
-        with patch.object(r.subprocess, "Popen") as popen, contextlib.redirect_stdout(io.StringIO()):
-            r.save_image(target, info, lambda: None, path)
-            popen.assert_not_called()
-        self.assertEqual(r.checksum(target), r.checksum(path))
         files, _ = self.snapshot()
         meta = dict(image=info, files=files, container=dict(Name="/koito-rc", Image=info["Id"]))
         (self.bundle/"metadata.json").write_text(json.dumps(meta))
         (self.bundle/"rc1.tar").write_bytes(path.read_bytes())
+        (self.bundle/"rc1.tar").chmod(0o600)
         (self.bundle/"sha256.json").unlink()
         self.bundle.chmod(0o700)
         prior = {p.name: r.checksum(p) for p in self.bundle.iterdir()}
@@ -414,7 +436,7 @@ class Rehearsal(unittest.TestCase):
             self.assertTrue(all(c.args == ("127.0.0.1", 4110) for c in http.call_args_list))
 
     def test_inline_payload_only(self):
-        args = r.launcher()
+        args = r.launcher("--diagnose")
         self.assertEqual(args[-2], "pi4@192.168.178.24")
         script = shlex.split(args[-1].split("exec sudo -- ", 1)[1])[-2]
         encoded = script.split("'")[1]

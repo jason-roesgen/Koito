@@ -9,7 +9,6 @@ from pathlib import Path
 import platform
 import re
 import secrets
-import select
 from collections import deque
 import shlex
 import shutil
@@ -44,8 +43,6 @@ MIB = 1024**2
 DESKTOP = "koito-staging-v050-rc1-desktop"
 RETAINED = ("koito-staging-v050-eqoa5_eg", DESKTOP,
             "koito-staging-v050-8lgup8z0", "koito-staging-v050-3iuw88ox")
-SUDO_PROMPT = "KOITO-ARCHIVE-SUDO\n"
-MAX_ARCHIVE = 2*1024*MIB  # Fits the existing 300 s copy deadline at 8 MiB/s.
 PAGE = os.sysconf("SC_PAGE_SIZE")
 SWAP_SECONDS = 6
 FAST_OUT = MIB
@@ -241,6 +238,7 @@ def verify_image_tar(path, info, guard=lambda: None):
             if f.peek(2)[:2] == b"\x1f\x8b":
                 f = gzip.GzipFile(fileobj=f)
             require("sha256:"+paced_digest(f, guard) == expected)
+        return cfg
 
 
 def seal(bundle, guard=lambda: None):
@@ -249,15 +247,19 @@ def seal(bundle, guard=lambda: None):
         os.chmod(p, 0o600)
         with p.open("rb") as f:
             os.fsync(f.fileno())
-            entries[p.name] = paced_digest(f, guard) if p.name == "rc1.tar" else digest(f)
+            guard()
+            entries[p.name] = digest(f)
     write(bundle/"sha256.json", entries)
     return checksum(bundle/"sha256.json")
 
 
-def verify_inventory(bundle, receipt, guard):
+def verify_inventory(bundle, receipt, guard, *, legacy=False):
     require(checksum(bundle/"sha256.json") == receipt)
     entries = json.loads((bundle/"sha256.json").read_text())
-    require(set(entries) == {DB, "metadata.json", "files.tar", "rc1.tar"})
+    expected = {DB, "metadata.json", "files.tar"}
+    if legacy:
+        expected.add("rc1.tar")
+    require(set(entries) == expected)
     for name, value in entries.items():
         with (bundle/name).open("rb") as f:
             require((paced_digest(f, guard) if name == "rc1.tar" else digest(f)) == value)
@@ -542,52 +544,38 @@ def candidate(guard):
     image(info, True)
 
 
-def paced_copy(src, dst, guard, expected=None):
-    # Bound both the SSH receiver and the local copy into the fresh backup.
-    deadline = time.monotonic()+300
-    written = synced = 0
-    due = time.monotonic()
-    while True:
-        guard()
-        require(time.monotonic() < deadline)
-        if not select.select([src], [], [], .25)[0]:
-            continue
-        chunk = os.read(src.fileno(), 256*1024)
-        if not chunk:
-            break
-        if expected is not None:
-            require(written+len(chunk) <= expected)
-        dst.write(chunk)
-        written += len(chunk)
-        if written-synced >= 8*MIB:
-            dst.flush()
-            os.fdatasync(dst.fileno())
-            synced = written
-            guard()
-        due = max(due, time.monotonic()-.1) + len(chunk)/RATE
-        if due > time.monotonic()+.025:
-            time.sleep(max(0, due-time.monotonic()))
-    if expected is not None:
-        require(written == expected)
-    dst.flush()
-    os.fdatasync(dst.fileno())
-    guard()
+def validate_identity(record):
+    # Only the previous desktop receipt schema is permitted on the command line.
+    require(set(record) == {"repository", "manifest", "arm64_manifest", "config",
+                            "revision", "diff_ids", "archive_sha256"})
+    require((record["repository"], record["manifest"]) == tuple(RC_IMAGE.split("@")))
+    require(record["revision"] == RC_REV and re.fullmatch("[0-9a-f]{64}", record["archive_sha256"]))
+    layers = record["diff_ids"]
+    require(isinstance(layers, list) and layers)
+    require(all(inv.digest(d) != "unknown" for d in [record["arm64_manifest"], record["config"], *layers]))
 
 
-def save_image(target, old, guard, retained):
-    require(retained is not None)
-    step("copying retained image archive to fresh workspace")
-    with retained.open("rb") as src, target.open("xb") as dst:
-        paced_copy(src, dst, guard)
-    step("RC1 archive structure, configuration and layer identities")
-    verify_image_tar(target, old, guard)
-
-
-def backup(work, baseline, root, ids, guard, retained):
-    rc = baseline[inv.RC]
+def match_image(rc, record):
+    validate_identity(record)
     old, = json.loads(inv.docker("image", "inspect", rc["Image"]))
     image(old, False)
-    require(old["Id"] == rc["Image"])
+    require(old["Id"] == rc["Image"] == record["config"])
+    require(old["RootFS"]["Layers"] == record["diff_ids"])
+    return old
+
+
+def check_space(path, required):
+    free = shutil.disk_usage(path).free
+    if free <= required:
+        sys.exit(f"STOP · SSD space at {PHASE}. Available {free} bytes, need more than {required} bytes "
+                 "including reserve. Preserve all artifacts and use a host with sufficient space.")
+
+
+def backup(work, baseline, root, ids, guard, record):
+    rc = baseline[inv.RC]
+    step("desktop RC1 identity against live STAGING and cached image")
+    old = match_image(rc, record)
+    print("PASS · live RC1 config and layers match · desktop SHA-256", record["archive_sha256"], flush=True)
     require(not rc["HostConfig"]["AutoRemove"])
     networks = [json.loads(inv.docker("network", "inspect", n["NetworkID"]))[0]
                 for n in rc["NetworkSettings"]["Networks"].values()]
@@ -595,17 +583,16 @@ def backup(work, baseline, root, ids, guard, retained):
     bundle.mkdir(mode=0o700)
     files = inventory(root)
     need = sum(row[1] for row in files.values()) + sum((root/k).stat().st_size for k in SQLITE if (root/k).exists())
-    require(shutil.disk_usage(work).free > snap.RESERVE + 5*need + 3*old["Size"] + 1024*MIB)
+    check_space(work, snap.RESERVE + 5*need + 3*old["Size"] + 1024*MIB)
     guard()
     step("WAL-aware RC1 online backup")
-    write(bundle/"metadata.json", dict(container=rc, network=networks, image=old,
+    write(bundle/"metadata.json", dict(container=rc, network=networks, image=old, desktop_archive=record,
                                        db_owner=attrs(root/DB), files=files))
     online(root/DB, bundle/DB, guard)
     step("private files and deployment metadata")
     pack(root, bundle/"files.tar", files)
     require(inventory(root) == files and source(current(baseline)) == (root, ids))
     guard()
-    save_image(bundle/"rc1.tar", old, guard, retained)
     step("sealing backup and rechecking digests")
     receipt = seal(bundle, guard)
     verify(bundle, receipt, guard)
@@ -755,16 +742,16 @@ def boot(data, new, name, old_id, guard):
         require(not obj["State"]["OOMKilled"] and obj["State"]["ExitCode"] in (0, 143))
 
 
-def exercise(work, base, root, ids, guard, retained=None):
+def exercise(work, base, root, ids, guard, record):
     name = "koito-v050-" + secrets.token_hex(8)
     old_id = base[inv.RC]["Image"]
-    bundle, receipt, files = backup(work, base, root, ids, guard, retained)
+    bundle, receipt, files = backup(work, base, root, ids, guard, record)
     step("independent extraction and SQLite comparison")
     upgrade = extract(bundle, work/"upgrade", files)
     require(source(current(base)) == (root, ids))
     guard()
     write(work/"backup-verified.json", {"inventory_sha256": receipt})
-    print("PASS · independent RC1 backup verified · inventory SHA-256", receipt, flush=True)
+    print("PASS · STAGING database and configuration verified · inventory SHA-256", receipt, flush=True)
     step("immutable candidate image")
     candidate(guard)
     guard()
@@ -775,13 +762,14 @@ def exercise(work, base, root, ids, guard, retained=None):
     boot(upgrade, True, name, old_id, guard)
     step("migration 020, event identities, catalog, accounts and saved editions")
     check_db(upgrade/DB, 20, bundle/DB)
-    print("PASS · isolated upgrade and preservation", flush=True)
+    print("PASS · migration 020, preservation, anonymous access denied and Premiere Lock", flush=True)
     guard()
     step("fresh RC1 recovery extraction")
     verify(bundle, receipt, guard)
     rollback = extract(bundle, work/"rollback", files)
     require(not (rollback/DB).samefile(upgrade/DB))
     step("RC1 network-disabled rollback and schema 004 recovery")
+    match_image(current(base)[inv.RC], record)
     boot(rollback, False, name, old_id, guard)
     check_db(rollback/DB, 4, bundle/DB)
     guard()
@@ -839,7 +827,7 @@ def retained_inventory(bundle, dev, guard):
         receipt = json.loads(marker.read_text())["inventory_sha256"]
     else:
         receipt = checksum(bundle/"sha256.json")
-    verify_inventory(bundle, receipt, guard)
+    verify_inventory(bundle, receipt, guard, legacy=True)
 
 
 # A missing or malformed artifact need not prevent checking its peer. Never
@@ -929,60 +917,6 @@ def diagnose(srv, dev, base):
             sys.exit("STOP · "+watch.reason)
 
 
-def receive_archive(srv, dev, old, size, expected, stream, guard):
-    require(0 < size <= MAX_ARCHIVE and re.fullmatch("[0-9a-f]{64}", expected))
-    require(shutil.disk_usage(srv).free > snap.RESERVE + size + 2*1024*MIB)
-    require(not os.path.lexists(srv/DESKTOP))
-    scratch = Path(tempfile.mkdtemp(prefix="koito-rc1-receive-", dir=srv))
-    snap.check_private(scratch, dev, stat.S_IFDIR | 0o700)
-    bundle = scratch/"backup"
-    bundle.mkdir(mode=0o700)
-    target = bundle/"rc1.tar"
-    print("KOITO-SEND", flush=True)
-    with target.open("xb") as dst:
-        paced_copy(stream, dst, guard, expected=size)
-    snap.check_private(target, dev, stat.S_IFREG | 0o600)
-    step("private SSD transfer checksum")
-    with target.open("rb") as f:
-        require(paced_digest(f, guard) == expected)
-    verify_image_tar(target, old, guard)
-    guard()
-    write(bundle/"sha256.json", {"rc1.tar": expected})
-    # Never overwrite a previous receipt. Interrupted receives are not eligible.
-    (srv/DESKTOP).mkdir(mode=0o700)
-    bundle.rename(srv/DESKTOP/"backup")
-    scratch.rmdir()
-
-
-def archive_session(srv, dev, base):
-    old, = json.loads(inv.docker("image", "inspect", base[inv.RC]["Image"]))
-    image(old, False)
-    require(old["Id"] == base[inv.RC]["Image"])
-    watch = Watch(srv, base)
-    try:
-        with watch:
-            existing = retained_checks(srv, dev, old, watch.check, diagnose_all=False)
-        if existing is None:
-            require(not os.path.lexists(srv/DESKTOP))
-            # Only immutable public image identity leaves the host. No container config.
-            current(base)
-            print("KOITO-NEED", json.dumps([old["Id"], old["RootFS"]["Layers"]]), flush=True)
-            line = sys.stdin.buffer.readline(128)
-            match = re.fullmatch(rb"KOITO-ARCHIVE ([0-9]{1,10}) ([0-9a-f]{64})\n", line)
-            require(match)
-            current(base)
-            watch = Watch(srv, base)
-            with watch:
-                receive_archive(srv, dev, old, int(match[1]), match[2].decode(), sys.stdin.buffer, watch.check)
-    finally:
-        if watch.reason or sys.exc_info()[0] is not None:
-            watch.report()
-        current(base)
-        if watch.reason:
-            sys.exit("STOP · "+watch.reason)
-    print("KOITO-VERIFIED", "retained" if existing else "desktop", flush=True)
-
-
 def remote():
     os.umask(0o077)
     for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT, signal.SIGALRM):
@@ -990,20 +924,20 @@ def remote():
     signal.alarm(1200)
     require(os.geteuid() == 0 and platform.machine() == "aarch64")
     require(Path("/proc/device-tree/model").read_text().startswith("Raspberry Pi 4 Model B"))
-    binary = sys.argv[1:] == ["--archive-channel"]
-    require(binary or (sys.stdin.isatty() and sys.argv[1:] in (["--diagnose"], ["--reuse-image"])))
+    require(sys.stdin.isatty() and (sys.argv[1:] == ["--diagnose"] or
+            (len(sys.argv) == 3 and sys.argv[1] == "--desktop-image")))
     require(sys.version_info >= (3, 11))
     srv, dev = snap.ssd()
     require(inv.docker("info", "--format", "{{.Architecture}} {{.Driver}}") in
             ("aarch64 overlay2", "arm64 overlay2"))
-    step("original Koito health and lifecycle" if binary else "original Koito health, lifecycle and storage isolation")
+    step("original Koito health, lifecycle and storage isolation")
     base = current()
-    if binary:
-        return archive_session(srv, dev, base)
     if sys.argv[1:] == ["--diagnose"]:
         return diagnose(srv, dev, base)
+    record = json.loads(sys.argv[2])
+    validate_identity(record)
     require(shutil.which("nsenter") and shutil.which("tar"))
-    require(shutil.disk_usage(srv).free > snap.RESERVE+2048*MIB)
+    check_space(srv, snap.RESERVE+2048*MIB)
     root, ids = source(base)
     work = Path(tempfile.mkdtemp(prefix="koito-staging-v050-", dir=srv))
     snap.check_private(work, dev, stat.S_IFDIR | 0o700)
@@ -1015,15 +949,7 @@ def remote():
             require(all(not inv.intersects(p, work) for p in inv.paths(obj)))
         step("shared-host headroom")
         with watch:
-            retained = None
-            if sys.argv[1:] == ["--reuse-image"]:
-                old, = json.loads(inv.docker("image", "inspect", base[inv.RC]["Image"]))
-                image(old, False)
-                require(old["Id"] == base[inv.RC]["Image"])
-                retained = retained_checks(srv, dev, old, watch.check, diagnose_all=False)
-                if retained is None:
-                    sys.exit("STOP · no verified RC1 archive. No Docker export attempted.")
-            exercise(work, base, root, ids, watch.check, retained)
+            exercise(work, base, root, ids, watch.check, record)
     finally:
         if watch.reason or sys.exc_info()[0] is not None:
             watch.report()
@@ -1033,13 +959,17 @@ def remote():
             sys.exit("STOP · existing Koito health or lifecycle could not be verified. Preserve workspace.")
         print("PASS · original Koito health, IDs, mounts and restart state unchanged", flush=True)
         if watch.reason:
-            sys.exit("STOP · " + watch.reason + ". Preserve workspace.")
+            sys.exit(f"STOP · {watch.reason} during {PHASE}. Preserve workspace.")
     signal.alarm(0)
     print("PASS · rehearsal complete. Backup and stopped copies retained. No service switched.")
 
 
-def launcher(mode="--reuse-image"):
-    require(mode in ("--diagnose", "--reuse-image", "--archive-channel"))
+def launcher(mode, record=None):
+    require(mode in ("--diagnose", "--desktop-image"))
+    if mode == "--desktop-image":
+        validate_identity(record)
+    else:
+        require(record is None)
     import base64
     modules = []
     for name, path in (("staging_inspect", inv.__file__), ("snapshot_source", snap.__file__)):
@@ -1049,20 +979,19 @@ def launcher(mode="--reuse-image"):
     inline = "import zlib,base64;exec(zlib.decompress(base64.b64decode("+repr(encoded)+")))"
     cmd = ('test "$(id -un)" = pi4 && test "$(printf %s "$SSH_CONNECTION" | cut -d " " -f 3)" = 192.168.178.24 '
            '|| exit 1; ulimit -c 0; exec sudo -- /usr/bin/python3 -I -S -B -u -c ' + shlex.quote(inline))
-    binary = mode == "--archive-channel"
     cmd += " " + mode
-    if binary:
-        cmd = cmd.replace("exec sudo --", "exec sudo -S -p " + shlex.quote(SUDO_PROMPT) + " --", 1) + " 2>&1"
-    return ["ssh", "-T" if binary else "-t", "-F", "/dev/null", "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
+    if record is not None:
+        cmd += " " + shlex.quote(json.dumps(record, separators=(",", ":")))
+    return ["ssh", "-t", "-F", "/dev/null", "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
             "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "-o", "PubkeyAuthentication=no",
             "-o", "ConnectTimeout=10", inv.TARGET, cmd]
 
 
 if __name__ == "__main__":
     if "__file__" in globals():
-        if sys.argv[1:] not in ([], ["--diagnose"], ["--reuse-image"]) or not sys.stdin.isatty() or not sys.stdout.isatty():
-            sys.exit("Run interactively. Optional: --diagnose (read only) or --reuse-image (full rehearsal).")
-        sys.exit(subprocess.call(launcher(sys.argv[1] if len(sys.argv) > 1 else "--reuse-image")))
+        if sys.argv[1:] != ["--diagnose"] or not sys.stdin.isatty() or not sys.stdout.isatty():
+            sys.exit("Use staging_desktop.py for rehearsal or staging_rehearsal.py --diagnose for read-only checks.")
+        sys.exit(subprocess.call(launcher("--diagnose")))
     try:
         remote()
     except (Exception, KeyboardInterrupt):
