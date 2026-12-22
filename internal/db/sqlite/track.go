@@ -100,6 +100,14 @@ func (s *Sqlite) trackByTrackInfo(ctx context.Context, title string, releaseID i
 	if len(artistIDs) == 0 {
 		return 0, errors.New("trackByTrackInfo: no artist IDs provided")
 	}
+	// Count the same distinct IDs as the credit table. Preserve caller order
+	// for any subsequent insertion, where the first credit is primary.
+	primary, supplied := artistIDs[0], len(artistIDs)
+	if len(artistIDs) > 1 {
+		artistIDs = slices.Clone(artistIDs)
+		slices.Sort(artistIDs)
+		artistIDs = slices.Compact(artistIDs)
+	}
 	placeholders := strings.Repeat("?,", len(artistIDs))
 	placeholders = placeholders[:len(placeholders)-1]
 	query := fmt.Sprintf(`
@@ -118,6 +126,24 @@ func (s *Sqlite) trackByTrackInfo(ctx context.Context, title string, releaseID i
 	args[2+len(artistIDs)] = len(artistIDs)
 
 	var id int32
+	if supplied != len(artistIDs) {
+		// Previously these inputs always missed. Only extend reuse to a
+		// unique full credit match, never a guest superset or arbitrary tie.
+		query = "SELECT count(*),coalesce(min(id),0) FROM (" + query + `
+			AND (SELECT count(*) FROM artist_tracks c WHERE c.track_id=t.id)=?
+			AND sum(at2.is_primary)=1 AND max(CASE WHEN at2.is_primary THEN at2.artist_id END)=?)`
+		var count int
+		if err := s.db.QueryRowContext(ctx, query, append(args, len(artistIDs), primary)...).Scan(&count, &id); err != nil {
+			return 0, err
+		}
+		if count > 1 {
+			return 0, errors.New("trackByTrackInfo: ambiguous repeated credit match")
+		}
+		if count == 0 {
+			return 0, sql.ErrNoRows
+		}
+		return id, nil
+	}
 	return id, s.db.QueryRowContext(ctx, query, args...).Scan(&id)
 }
 
