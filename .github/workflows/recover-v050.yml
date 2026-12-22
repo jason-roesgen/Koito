@@ -1,0 +1,292 @@
+name: Recover v0.5.0 ARM64 publication (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: koito-ghcr-jr-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'jason-roesgen/Koito' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      RELEASE_VERSION: v0.5.0
+      RELEASE_TAG: jr-v0.5.0
+      RELEASE_IMAGE: ghcr.io/jason-roesgen/koito:jr-v0.5.0
+      SOURCE_SHA: 14634220006f0157f6e85264a03623906ede0bf4
+      DOCKER_HOST: unix:///var/run/docker.sock
+      DOCKER_CONTEXT: ""
+    steps:
+      - name: Prepare isolated diagnostics and Docker credentials
+        id: prepare
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          smoke_dir="$RUNNER_TEMP/koito-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$smoke_dir/evidence" "$smoke_dir/docker-config"
+          echo "SMOKE_DIR=$smoke_dir" >> "$GITHUB_ENV"
+          echo "DOCKER_CONFIG=$smoke_dir/docker-config" >> "$GITHUB_ENV"
+
+      - name: Check out the selected source commit
+        id: checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/v0.5.0
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the release tag points to the selected commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse refs/tags/v0.5.0)" = a7025ffe944123cedb3dab53804d81b1d0b4dfbd
+          test "$(git rev-parse HEAD^{tree})" = 0c9bbf4652669a7ebee0b87f244ccbbd1c571316
+          printf '%s\n' "$GITHUB_SHA" > "$SMOKE_DIR/evidence/publisher-commit.txt"
+          tag_commit="$(git rev-parse --verify "refs/tags/${RELEASE_VERSION}^{commit}")"
+          if [[ "$tag_commit" != "$SOURCE_SHA" || "$(git rev-parse HEAD)" != "$SOURCE_SHA" ]]; then
+            echo '::error::The release Git tag must point to the approved release commit.'
+            exit 1
+          fi
+
+      - name: Verify native ARM64 runner and Docker support
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+            printf '%s\n' "$SOURCE_SHA" > "$SMOKE_DIR/evidence/source-commit.txt"
+            uname -a
+            df -h .
+            case "$(uname -m)" in
+              aarch64|arm64) ;;
+              *) echo '::error::Native ARM64 runner required.'; exit 1 ;;
+            esac
+            docker version
+            docker buildx version
+            case "$(docker info --format '{{.OSType}}/{{.Architecture}}')" in
+              linux/aarch64|linux/arm64) ;;
+              *) echo '::error::Native ARM64 Docker daemon required.'; exit 1 ;;
+            esac
+            docker buildx inspect default
+          } 2>&1 | tee "$SMOKE_DIR/evidence/preflight.log"
+
+      - name: Build and load the release image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx build \
+            --builder default \
+            --platform linux/arm64 \
+            --load \
+            --progress=plain \
+            --build-arg "KOITO_VERSION=$RELEASE_VERSION" \
+            --label org.opencontainers.image.source=https://github.com/jason-roesgen/Koito \
+            --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+            --label "org.opencontainers.image.version=$RELEASE_VERSION" \
+            --tag "$RELEASE_IMAGE" . 2>&1 | tee "$SMOKE_DIR/evidence/build.log"
+          image_id="$(docker image inspect --format '{{.Id}}' "$RELEASE_IMAGE")"
+          echo "TESTED_IMAGE_ID=$image_id" >> "$GITHUB_ENV"
+
+      - name: Smoke test the exact release image before publishing
+        run: python3 .github/scripts/docker_smoke.py --image "$TESTED_IMAGE_ID" --work-dir "$SMOKE_DIR" --architecture arm64 --expected-revision "$SOURCE_SHA" --expected-version "$RELEASE_VERSION"
+
+      - name: Clean up only this smoke test
+        if: always() && steps.checkout.outcome == 'success'
+        run: python3 .github/scripts/docker_smoke.py --work-dir "$SMOKE_DIR" --cleanup
+
+      - name: Save tested image and verify pinned ARM64 transport
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect --format '{{.Id}}' "$RELEASE_IMAGE")" = "$TESTED_IMAGE_ID"
+          docker image save -o "$SMOKE_DIR/image.tar" "$TESTED_IMAGE_ID"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            -o "$SMOKE_DIR/regctl" https://github.com/regclient/regclient/releases/download/v0.12.0/regctl-linux-arm64
+          echo "e9fff169d2e659241f04d385306d1c2bf057d2e0de607367c9f7506c9787014d  $SMOKE_DIR/regctl" | sha256sum --check
+          chmod 700 "$SMOKE_DIR/regctl"
+          "$SMOKE_DIR/regctl" version > "$SMOKE_DIR/evidence/transport.txt"
+
+      - name: Authenticate to GHCR after successful smoke testing
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Verify ordered layers and publish once after serial readback
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -S -B - <<'PY' 2>&1 | tee "$SMOKE_DIR/evidence/push.log"
+          import gzip, hashlib, json, os, subprocess, tarfile, time
+          from pathlib import Path
+
+          root = Path(os.environ["SMOKE_DIR"])
+          evidence = root / "evidence"
+          image = os.environ["RELEASE_IMAGE"]
+          repo = "ghcr.io/jason-roesgen/koito"
+          tested = os.environ["TESTED_IMAGE_ID"]
+          revision = os.environ["SOURCE_SHA"]
+          media = "application/vnd.docker.distribution.manifest.v2+json"
+
+          def require(ok, reason):
+              if not ok:
+                  raise SystemExit(reason)
+
+          def sha(data):
+              return "sha256:" + hashlib.sha256(data).hexdigest()
+
+          def descriptor(path, kind):
+              with path.open("rb") as f:
+                  digest = hashlib.file_digest(f, "sha256").hexdigest()
+              return dict(mediaType=kind, size=path.stat().st_size, digest="sha256:" + digest)
+
+          def prepare():
+              # Read regular members only. No tar paths are extracted to the runner.
+              paths = []
+              with tarfile.open(root / "image.tar", "r:") as archive:
+                  def read(name):
+                      item = archive.getmember(name)
+                      require(item.isfile(), "Unexpected docker save member")
+                      return archive.extractfile(item)
+                  entry, = json.load(read("manifest.json"))
+                  raw = read(entry["Config"]).read()
+                  config = json.loads(raw)
+                  labels = config["config"]["Labels"]
+                  require(sha(raw) == tested and config["os"] == "linux" and config["architecture"] == "arm64"
+                          and labels["org.opencontainers.image.revision"] == revision
+                          and labels["org.opencontainers.image.version"] == "v0.5.0", "Tested config mismatch")
+                  config_file = root / "config.json"
+                  config_file.write_bytes(raw)
+                  layers = []
+                  ids = config["rootfs"]["diff_ids"]
+                  require(len(ids) == len(entry["Layers"]) == 9, "Unexpected layer count")
+                  for i, (name, diff) in enumerate(zip(entry["Layers"], ids)):
+                      path = root / f"layer-{i}.gz"
+                      digest = hashlib.sha256()
+                      with read(name) as member, path.open("wb") as out:
+                          reader = gzip.GzipFile(fileobj=member) if member.peek(2)[:2] == b"\x1f\x8b" else member
+                          with gzip.GzipFile(filename="", fileobj=out, mode="wb", mtime=0, compresslevel=6) as gz:
+                              while block := reader.read(1024 * 1024):
+                                  digest.update(block)
+                                  gz.write(block)
+                      require("sha256:" + digest.hexdigest() == diff, f"Layer {i} DiffID mismatch")
+                      layers.append(descriptor(path, "application/vnd.docker.image.rootfs.diff.tar.gzip"))
+                      paths.append(path)
+                      print("Verified", i, diff, layers[-1]["digest"], flush=True)
+              manifest = dict(schemaVersion=2, mediaType=media, layers=layers,
+                              config=descriptor(config_file, "application/vnd.docker.container.image.v1+json"))
+              return manifest, paths + [config_file]
+
+          def reg(*args, body=None, output=subprocess.PIPE):
+              # Keep errors with potential signed registry URLs out of logs.
+              proc = subprocess.run([str(root/"regctl"), *args], stdin=body, stdout=output,
+                                    stderr=subprocess.DEVNULL, timeout=300,
+                                    env={k:v for k,v in os.environ.items() if k != "GHCR_TOKEN"})
+              if proc.returncode:
+                  raise RuntimeError("regctl " + " ".join(args[:2]) + " failed")
+              return proc.stdout
+
+          def absent():
+              subprocess.run(["python3", ".github/scripts/check_release_tag.py"], check=True)
+
+          def publish(manifest, files):
+              require(image == repo + ":jr-v0.5.0" and os.environ["RELEASE_TAG"] == "jr-v0.5.0",
+                      "Unexpected destination")
+              raw = json.dumps(manifest, separators=(",", ":")).encode()
+              candidate = evidence / "candidate-manifest.json"
+              candidate.write_bytes(raw)
+              absent()
+              for item, path in zip([*manifest["layers"], manifest["config"]], files, strict=True):
+                  digest = item["digest"]
+                  print("Uploading", path.name, digest, item["size"], flush=True)
+                  with path.open("rb") as stream:
+                      result = reg("blob", "put", repo, "--digest", digest, body=stream)
+                  require(result.decode().strip() == digest, "Blob commit digest mismatch")
+                  for delay in (0, 2, 5, 10):
+                      time.sleep(delay)
+                      try:
+                          reg("blob", "head", repo, digest)
+                          break
+                      except RuntimeError:
+                          print("Blob visibility check failed", digest, flush=True)
+                  else:
+                      raise SystemExit("Blob not confirmed. No manifest submitted.")
+                  with (root/"readback").open("wb") as out:
+                      reg("blob", "get", repo, digest, "--format", "raw-body", output=out)
+                  require(descriptor(root/"readback", item["mediaType"]) == item, "Blob readback mismatch")
+                  print("Verified remote bytes", digest, flush=True)
+              # This is the only tag write. Stop on any uncertainty, including late collisions.
+              absent()
+              with candidate.open("rb") as f:
+                  reg("manifest", "put", image, "--content-type", media, body=f)
+              ref = repo + "@" + sha(raw)
+              for target in (image, ref):
+                  require(reg("manifest", "get", target, "--format", "raw-body") == raw, "Manifest mismatch")
+              (evidence/"registry-manifest.json").write_bytes(raw)
+              (root/"reference").write_text(ref)
+              print("Registry manifest verified", ref, flush=True)
+
+          if __name__ == "__main__":
+              publish(*prepare())
+          PY
+
+      - name: Verify pulled digest and record release evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref="$(cat "$SMOKE_DIR/reference")"
+          docker pull --platform linux/arm64 "$ref"
+          test "$(docker image inspect --format '{{.Id}}' "$ref")" = "$TESTED_IMAGE_ID"
+          docker image inspect --format '{{json .RepoDigests}}' "$ref" > "$SMOKE_DIR/evidence/repo-digests.json"
+          python3 .github/scripts/docker_smoke.py --image "$ref" --work-dir "$SMOKE_DIR/after" \
+            --architecture arm64 --expected-revision "$SOURCE_SHA" --expected-version "$RELEASE_VERSION"
+          cp -r "$SMOKE_DIR/after/evidence" "$SMOKE_DIR/evidence/after"
+          PYTHONPATH=.github/scripts python3 ops/koito-test-publisher/premiere_smoke.py "$ref" \
+            | tee "$SMOKE_DIR/evidence/premiere-after.log"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["SMOKE_DIR"])
+          evidence = root / "evidence"
+          ref = (root/"reference").read_text()
+          if ref not in json.loads((evidence/"repo-digests.json").read_text()):
+              raise SystemExit("Pulled digest mismatch")
+          record = dict(version="v0.5.0", image=os.environ["RELEASE_IMAGE"],
+                        digest=ref.split("@")[1], deployment_reference=ref, platform="linux/arm64",
+                        source_commit=os.environ["SOURCE_SHA"], publisher_commit=os.environ["GITHUB_SHA"],
+                        tested_image_id=os.environ["TESTED_IMAGE_ID"],
+                        workflow_run="https://github.com/jason-roesgen/Koito/actions/runs/" + os.environ["GITHUB_RUN_ID"])
+          (evidence/"release.json").write_text(json.dumps(record, indent=2))
+          print(ref)
+          PY
+
+      - name: Remove temporary GHCR credentials
+        if: always() && steps.prepare.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$DOCKER_CONFIG/config.json"' EXIT
+          docker logout ghcr.io
+
+      - name: Upload release record and diagnostic evidence
+        if: always() && steps.prepare.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: koito-${{ env.RELEASE_TAG }}-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.SMOKE_DIR }}/evidence/
+          if-no-files-found: warn
+          retention-days: 90
