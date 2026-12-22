@@ -1,6 +1,6 @@
 # Koito JR roadmap
 
-Last updated 22 December 2026 · Phase 6.9 isolated STAGING upgrade passed · RC1 rollback pending
+Last updated 22 December 2026 · Phase 6.9 complete · Phase 6.10 combined-history rehearsal prepared
 
 Koito JR is my self-hosted Koito fork for exploring my listening history, mainly from Navidrome. This roadmap records where the project stands, what I’d like to add, and what each idea depends on. Version numbers are tentative. The scope is private listening analytics.
 
@@ -102,7 +102,9 @@ The separate Wrapped project can use the annual contract independently of the Ko
 - [x] Accept the [physical Pi #2 rehearsal](docs/src/content/docs/guides/listening-sources-release-validation.md#phase-68-focused-pi-2-rehearsal) on owner evidence. Digest and config matched. Plain and tagged HTTP plus corroborated offline v4 restore, replay, re-export, lock, attribution, migration and integrity passed. TEST remained healthy and disposable resources were removed.
 - [x] Record the owner's [Pi #1 STAGING inspection](docs/src/content/docs/guides/listening-sources-release-validation.md#phase-69-staging-preparation). RC1 uses a separate HDD bind shared with the stopped historical container. That container provides no independent recovery copy.
 - [x] Accept the [STAGING backup and isolated upgrade](docs/src/content/docs/guides/listening-sources-release-validation.md#phase-69-rollback-only) on owner evidence. Desktop RC1 identity, WAL-aware backup, extraction, pinned candidate, migration 020, preservation, anonymous denial and Premiere Lock passed. Existing PROD and STAGING remained healthy and unchanged.
-- [ ] Verify only the interrupted cached RC1 rollback from the sealed backup. Require an isolated healthy boot, clean shutdown, schema 004 comparison and unchanged live services before preparing combined-history STAGING validation.
+- [x] Close Phase 6.9 on owner evidence. The 12-second rollback-only run verified the sealed backup, independent schema 004 recovery, cached RC1 isolation and unchanged original services. No service switched.
+- [x] Prepare the [Phase 6.10 combined-history STAGING rehearsal](docs/src/content/docs/guides/listening-sources-release-validation.md#phase-610-combined-history-staging-validation) with the frozen candidate, a fresh PROD snapshot, corroborated offline v4 restore, Hybrid checks and a credential-stripped isolated copy.
+- [ ] Accept the owner-run combined desktop and Pi #1 checks. Preserve later PROD writes and keep the original STAGING control separate.
 - [ ] Separately review a fresh desktop-prepared combined-history copy, overlap disposition, writer continuity and backup-based rollback before cutover. Production concurrency acceptance remains open.
 - [ ] After review and authorized merge, verify the exact tagged commit on native ARM64 before manually publishing the next approved, unused v0.5.0 prerelease. Retain source and digest evidence. The existing `v0.5.0-rc.1` remains immutable.
 - [x] Validate metadata sync and soundtrack against disposable Navidrome on AMD64. Benchmark 9,000 library tracks and 260,000 listens on desktop.

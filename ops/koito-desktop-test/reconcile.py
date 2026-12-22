@@ -125,10 +125,10 @@ def migration_check(original, migrated):
             portable_recording_evidence IS NULL OR length(portable_recording_evidence)<>32 LIMIT 1""").fetchone())
 
 
-def control(root, tmp, original, receipt):
+def control(root, tmp, original, receipt, *, source=d.SOURCE):
     folder = root/"control/migrated"
     db = folder/"koito.db"
-    binding = dict(source=d.SOURCE, baseline=receipt["sha256"])
+    binding = dict(source=source, baseline=receipt["sha256"])
     if not os.path.lexists(folder):
         require(shutil.disk_usage(root).free > RESERVE + 4 * original.stat().st_size)
         stage = tmp/"migration"

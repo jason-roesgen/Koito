@@ -9,6 +9,7 @@ from pathlib import Path
 import platform
 import re
 import secrets
+import select
 from collections import deque
 import shlex
 import shutil
@@ -37,6 +38,7 @@ RC_REV = "b6d536d050b290b31139664a955a7645d5af9ff4"
 NEW_IMAGE = "ghcr.io/jason-roesgen/koito-test@sha256:fbe2ecfc4035f47f2029d7fe55064f8a4ba1d7ff17443737aab0b3e1e355bc3b"
 NEW_REV = "2e0761fe1894f2a99e48ec0629f97bd5e48c2bb9"
 NEW_CONFIG = "sha256:44fbd8801bb7162f7d326aacb14d29bce7e73276581ba023ad4947f2ec7aeb83"
+COMBINED_PASS = "PASS · combined copy verified and stopped. No service switched."
 DB = "koito.db"
 SQLITE = {DB, DB+"-wal", DB+"-shm", DB+"-journal"}
 MIB = 1024**2
@@ -695,7 +697,7 @@ def ready(obj, new):
     return True
 
 
-def boot(data, new, name, old_id, guard):
+def boot(data, new, name, old_id, guard, *, combined=False):
     label = name + ("-upgrade" if new else "-rollback")
     scratch = data.parent/"scratch"
     scratch.mkdir(mode=0o700)
@@ -703,7 +705,11 @@ def boot(data, new, name, old_id, guard):
         os.chown(p, 65532, 65532)
         os.chmod(p, 0o700 if p.is_dir() else 0o600)
     env = [v for k, value in settings(new).items() for v in ("--env", k+"="+value)]
-    check_db(data/DB, 4)
+    if combined:
+        require(new)
+        check_combined(data/DB, guard)
+    else:
+        check_db(data/DB, 4)
     guard()
     cid = inv.docker("create", "--name", label, "--label", LABEL+"="+label, "--network", "none",
                      "--platform=linux/arm64", "--pull=never", "--restart=no", "--user", "65532:65532",
@@ -759,9 +765,7 @@ def exercise(work, base, root, ids, guard, record):
     candidate(guard)
     guard()
     step("isolated candidate startup, resource limits and Premiere status")
-    zone = ZoneInfo("Europe/Berlin")
-    now = dt.datetime.now(zone)
-    require(now + dt.timedelta(minutes=5) < dt.datetime(now.year, 12, 31, tzinfo=zone))
+    locked_window()
     boot(upgrade, True, name, old_id, guard)
     step("migration 020, event identities, catalog, accounts and saved editions")
     check_db(upgrade/DB, 20, bundle/DB)
@@ -945,8 +949,7 @@ def rollback_only(work, dev, base, root, ids, guard):
 
     # af27741 stored only backup-verified.json. A schema 004 file alone cannot
     # establish a successful isolated health probe, shutdown and comparison.
-    proof = dict(inventory_sha256=ROLLBACK_INVENTORY, archive_sha256=ROLLBACK_ARCHIVE,
-                 image=old["Id"], schema=4, isolated_health=True, clean_exit=True, compared=True)
+    proof = rollback_proof(old["Id"])
     prior = work/"rollback-verified.json"
     if os.path.lexists(prior):
         snap.check_private(prior, dev, stat.S_IFREG | 0o600)
@@ -975,6 +978,128 @@ def rollback_only(work, dev, base, root, ids, guard):
     return proof
 
 
+def rollback_proof(image_id):
+    return dict(inventory_sha256=ROLLBACK_INVENTORY, archive_sha256=ROLLBACK_ARCHIVE,
+                image=image_id, schema=4, isolated_health=True, clean_exit=True, compared=True)
+
+
+def hybrid(db, schema="main"):
+    require(schema in ("main", "prior", "incoming"))
+    return {source: (count, covered, ms or 0) for source, count, covered, ms in db.execute(f"""
+        SELECT source,count(*),count(value),sum(value) FROM (
+          SELECT source,coalesce(l.measured_ms,CASE WHEN t.duration>0 THEN t.duration*1000 END) AS value
+          FROM {schema}.listens l JOIN {schema}.tracks t ON l.track_id=t.id
+        ) GROUP BY source""")}
+
+
+def history_digest(db, guard=lambda: None):
+    # Compare identical stored values across desktop and Pi, without rendering
+    # editions. Ignore only the credentials explicitly replaced on the clone.
+    h = hashlib.sha256()
+    tables = (*TABLES, "listens", "wrapped_personal_editions", "portable_instance", "spotify_replay_links")
+    for table in tables:
+        if table == "api_keys":
+            continue
+        guard()
+        columns = "id,role" if table == "users" else "*"
+        order = "owner,account,occurrence" if table == "spotify_replay_links" else "rowid"
+        h.update(table.encode()+b"\n")
+        for n, row in enumerate(db.execute(f"SELECT {columns} FROM {table} ORDER BY {order}")):
+            if n % 1024 == 0:
+                guard()
+            h.update(json.dumps(tuple(row), default=lambda b: {"blob": b.hex()},
+                                separators=(",", ":")).encode("ascii")+b"\n")
+    h.update(json.dumps(hybrid(db), sort_keys=True).encode("ascii"))
+    return h.hexdigest()
+
+
+def check_combined(path, guard, *, final=False):
+    with closing(snap.reader(path, standalone=not final)) as db:
+        if sqlite3.sqlite_version_info < (3, 42, 0):
+            db.execute("PRAGMA trusted_schema=ON")
+        db.set_progress_handler(lambda: guard() or 0, 100000)
+        require(snap.owner(db) == 20)
+        require(db.execute("SELECT username,password FROM users").fetchall() == [("phase610", b"")])
+        for table in ("sessions", "api_keys", "spotify_import_plans", "spotify_executions"):
+            require(not db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone())
+        if final:
+            require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)])
+            require(not db.execute("PRAGMA foreign_key_check").fetchone())
+            return history_digest(db, guard)
+
+
+def locked_window():
+    zone = ZoneInfo("Europe/Berlin")
+    now = dt.datetime.now(zone)
+    require(now + dt.timedelta(minutes=5) < dt.datetime(now.year, 12, 31, tzinfo=zone))
+
+
+def receive_combined(stream, target, size, expected, guard):
+    h = hashlib.sha256()
+    start = due = time.monotonic()
+    synced = 0
+    with target.open("xb") as dst:
+        while size:
+            guard()
+            require(time.monotonic()-start < 850)
+            if not select.select([stream], [], [], .25)[0]:
+                continue
+            data = os.read(stream.fileno(), min(size, 256*1024))
+            require(data)
+            size -= len(data)
+            dst.write(data)
+            h.update(data)
+            if dst.tell()-synced >= 8*MIB:
+                dst.flush()
+                os.fdatasync(dst.fileno())
+                synced = dst.tell()
+            due = max(due, time.monotonic()-.1) + len(data)/RATE
+            if due > time.monotonic()+.025:
+                time.sleep(max(0, due-time.monotonic()))
+        dst.flush()
+        os.fsync(dst.fileno())
+    require(h.hexdigest() == expected)
+    with target.open("rb") as f:
+        require(paced_digest(f, guard) == expected)
+
+
+def combined_copy(work, dev, base, root, ids, guard):
+    step("rollback receipt, cached candidate, isolated mounts and Premiere window")
+    locked_window()
+    prior = work.parent/ROLLBACK_WORK
+    snap.check_private(prior, dev, stat.S_IFDIR | 0o700)
+    path = prior/"rollback-verified.json"
+    snap.check_private(path, dev, stat.S_IFREG | 0o600)
+    require(json.loads(path.read_text()) == rollback_proof(base[inv.RC]["Image"]))
+    require(not inv.docker("ps", "-aq", "--filter", "label="+LABEL))
+    info, = json.loads(inv.docker("image", "inspect", NEW_IMAGE))
+    image(info, True)
+    guard()
+    print("KOITO-READY", flush=True)
+    stream = sys.stdin.buffer
+    line = stream.readline(256)
+    header = re.fullmatch(rb"COMBINED ([1-9][0-9]{0,9}) ([a-f0-9]{64}) ([a-f0-9]{64}) (sha256:[a-f0-9]{64})\n", line)
+    require(header and header[4].decode() == base[inv.PROD]["Image"])
+    size = int(header[1])
+    require(size <= 4*1024*MIB)
+    check_space(work, snap.RESERVE + 3*size)
+    data = work/"data"
+    data.mkdir(mode=0o700)
+    target = data/DB
+    step("private paced transfer and SSD checksum")
+    print("KOITO-SEND", flush=True)
+    receive_combined(stream, target, size, header[2].decode(), guard)
+    snap.check_private(target, dev, stat.S_IFREG | 0o600)
+    require(source(current(base)) == (root, ids))
+    locked_window()
+    step("isolated combined candidate, login gate and locked Premiere")
+    boot(data, True, "koito-v050-"+secrets.token_hex(8), None, guard, combined=True)
+    step("post-boot events, catalog, editions, attribution, Hybrid and SQLite")
+    require(check_combined(target, guard, final=True) == header[3].decode())
+    require(source(current(base)) == (root, ids))
+    guard()
+
+
 def remote():
     os.umask(0o077)
     for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT, signal.SIGALRM):
@@ -983,8 +1108,9 @@ def remote():
     require(os.geteuid() == 0 and platform.machine() == "aarch64")
     require(Path("/proc/device-tree/model").read_text().startswith("Raspberry Pi 4 Model B"))
     rollback = sys.argv[1:] == ["--rollback-only"]
-    require(sys.stdin.isatty() and (rollback or sys.argv[1:] == ["--diagnose"] or
-            (len(sys.argv) == 3 and sys.argv[1] == "--desktop-image")))
+    combined = sys.argv[1:] == ["--combined"]
+    require(combined or (sys.stdin.isatty() and (rollback or sys.argv[1:] == ["--diagnose"] or
+            (len(sys.argv) == 3 and sys.argv[1] == "--desktop-image"))))
     require(sys.version_info >= (3, 11))
     srv, dev = snap.ssd()
     require(inv.docker("info", "--format", "{{.Architecture}} {{.Driver}}") in
@@ -993,13 +1119,14 @@ def remote():
     base = current()
     if sys.argv[1:] == ["--diagnose"]:
         return diagnose(srv, dev, base)
-    if not rollback:
+    if not rollback and not combined:
         record = json.loads(sys.argv[2])
         validate_identity(record)
     require(shutil.which("nsenter") and shutil.which("tar"))
     check_space(srv, snap.RESERVE+2048*MIB)
     root, ids = source(base)
-    work = srv/ROLLBACK_WORK if rollback else Path(tempfile.mkdtemp(prefix="koito-staging-v050-", dir=srv))
+    prefix = "koito-combined-" if combined else "koito-staging-v050-"
+    work = srv/ROLLBACK_WORK if rollback else Path(tempfile.mkdtemp(prefix=prefix, dir=srv))
     snap.check_private(work, dev, stat.S_IFDIR | 0o700)
     print("Private workspace ·", work, flush=True)
     os.environ["TMPDIR"] = os.environ["SQLITE_TMPDIR"] = str(work)
@@ -1009,7 +1136,9 @@ def remote():
             require(all(not inv.intersects(p, work) for p in inv.paths(obj)))
         step("shared-host headroom")
         with watch:
-            if rollback:
+            if combined:
+                combined_copy(work, dev, base, root, ids, watch.check)
+            elif rollback:
                 proof = rollback_only(work, dev, base, root, ids, watch.check)
             else:
                 exercise(work, base, root, ids, watch.check, record)
@@ -1024,6 +1153,9 @@ def remote():
         if watch.reason:
             sys.exit(f"STOP · {watch.reason} during {PHASE}. Preserve workspace.")
     signal.alarm(0)
+    if combined:
+        print(COMBINED_PASS, flush=True)
+        return
     if rollback:
         if proof is not None:
             step("recording verified rollback")
@@ -1034,7 +1166,7 @@ def remote():
 
 
 def launcher(mode, record=None):
-    require(mode in ("--diagnose", "--desktop-image", "--rollback-only"))
+    require(mode in ("--diagnose", "--desktop-image", "--rollback-only", "--combined"))
     if mode == "--desktop-image":
         validate_identity(record)
     else:
@@ -1051,7 +1183,9 @@ def launcher(mode, record=None):
     cmd += " " + mode
     if record is not None:
         cmd += " " + shlex.quote(json.dumps(record, separators=(",", ":")))
-    return ["ssh", "-t", "-F", "/dev/null", "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
+    if mode == "--combined":
+        cmd = cmd.replace("exec sudo --", "exec sudo -S -p " + shlex.quote("KOITO-SUDO\n") + " --", 1) + " 2>&1"
+    return ["ssh", "-T" if mode == "--combined" else "-t", "-F", "/dev/null", "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
             "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "-o", "PubkeyAuthentication=no",
             "-o", "ConnectTimeout=10", inv.TARGET, cmd]
 

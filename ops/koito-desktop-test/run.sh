@@ -6,8 +6,8 @@ cd -- "$(dirname -- "$0")/../.."
 source_id=537492093811271a726e665f29cf93ae951087a5
 restore_id=86dac168a7c0866b403b32d638908cb7011d15ab
 case "${1:-}" in
-  rehearse|prepare|inspect|sanitize|review|ingest|preserve|verify-preservation|reconcile|restore-rehearsal|compare-restore) ;;
-  *) echo "Usage: $0 rehearse|prepare|inspect|sanitize|review|ingest|preserve|verify-preservation|reconcile|restore-rehearsal|compare-restore" >&2; exit 2 ;;
+  rehearse|prepare|inspect|sanitize|review|ingest|preserve|verify-preservation|reconcile|restore-rehearsal|compare-restore|staging) ;;
+  *) echo "Usage: $0 rehearse|prepare|inspect|sanitize|review|ingest|preserve|verify-preservation|reconcile|restore-rehearsal|compare-restore|staging" >&2; exit 2 ;;
 esac
 [[ $# == 1 ]]
 if [[ $1 == review ]]; then
@@ -20,6 +20,12 @@ if [[ ! -w $(go env GOCACHE) ]]; then export GOCACHE="$root/go-cache"; fi
 build_id=$source_id
 restore=false
 if [[ $1 == restore-rehearsal || $1 == compare-restore ]]; then build_id=$restore_id; restore=true; fi
+if [[ $1 == staging ]]; then
+  build_id=2e0761fe1894f2a99e48ec0629f97bd5e48c2bb9
+  [[ $(git --no-replace-objects rev-parse "$build_id^{tree}") == 0c9bbf4652669a7ebee0b87f244ccbbd1c571316 ]]
+  restore=true
+  cp ops/koito-desktop-test/{stage_combined,snapshot_prod}.py ops/koito-test-pi/{staging_inspect,staging_rehearsal}.py "$root/"
+fi
 git --no-replace-objects archive "$build_id" go.mod go.sum cmd db engine imagecache internal queue assets |
   tar -x -C "$root"
 cp ops/koito-desktop-test/{inspect.go,inspect_test.go,rehearse.py,review.py,sanitize_spotify.py,diagnose.py,ingest.py,preserve.py,export_snapshot.go,reconcile.py,reconcile_snapshot.go,snapshot_source.py,restore_snapshot.go,restore_rehearsal.py,assess_catalog.py,compare_restore.py} "$root/"
@@ -38,6 +44,10 @@ if [[ $1 == preserve || $1 == verify-preservation || $1 == reconcile || $restore
         sed -n '/^func saveSpotifyReplayLink(/,/^}/p' internal/db/sqlite/spotify_batch.go >> restore_projection.go
         sed 's/^package sqlite$/package main/' internal/db/sqlite/portable_spotify_catalog.go > spotify_catalog.go
         go build -mod=readonly -buildvcs=false -o restore-snapshot restore_snapshot.go export_projection.go restore_projection.go spotify_catalog.go
+        if [[ $1 == staging ]]; then
+          python3 -I -S -B -u stage_combined.py
+          exit
+        fi
         if [[ $1 == compare-restore ]]; then
           python3 -I -S -B -u compare_restore.py
           exit
