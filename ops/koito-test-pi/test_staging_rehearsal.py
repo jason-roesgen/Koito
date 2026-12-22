@@ -102,7 +102,7 @@ class Rehearsal(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT event_id FROM listens").fetchall(), [(77,)])
         r.verify(self.bundle, receipt)
 
-    def test_desktop_receipt_backup_upgrade_and_rollback(self):
+    def image_fixture(self):
         record = dict(repository=r.RC_IMAGE.split("@")[0], manifest=r.RC_IMAGE.split("@")[1],
                       arm64_manifest="sha256:"+"1"*64, revision=r.RC_REV, config="sha256:"+"2"*64,
                       diff_ids=["sha256:"+"3"*64], archive_sha256="4"*64)
@@ -112,6 +112,12 @@ class Rehearsal(unittest.TestCase):
                        "org.opencontainers.image.version": "v0.5.0-rc.1"}))
         base = {r.inv.RC: dict(Image=old["Id"], HostConfig=dict(AutoRemove=False),
                                NetworkSettings=dict(Networks={}))}
+        base[r.inv.RC].update(Name="/koito-rc", Id="staging", State={"Pid": 23, "StartedAt": "same"},
+                              RestartCount=0, Mounts=[])
+        return record, old, base
+
+    def test_desktop_receipt_backup_upgrade_and_rollback(self):
+        record, old, base = self.image_fixture()
         work = self.work/"run"
         work.mkdir()
         fixed = r.dt.datetime(2026, 1, 1, tzinfo=r.ZoneInfo("Europe/Berlin"))
@@ -142,6 +148,74 @@ class Rehearsal(unittest.TestCase):
         (bundle/"metadata.json").write_text(json.dumps(meta))
         with self.assertRaises(ValueError):
             r.verify(bundle, receipt)
+
+    def test_rollback_only(self):
+        self.addCleanup(os.umask, os.umask(0o077))
+        self.assertEqual(shlex.split(r.launcher("--rollback-only")[-1])[-1], "--rollback-only")
+        record, old, base = self.image_fixture()
+        work = self.work/r.ROLLBACK_WORK
+        work.mkdir(mode=0o700)
+        files, _ = self.snapshot()
+        bundle = work/"backup"
+        self.bundle.rename(bundle)
+        bundle.chmod(0o700)
+        meta = dict(image=old, container=base[r.inv.RC], files=files, desktop_archive=record,
+                    db_owner=r.attrs(self.src/r.DB))
+        (bundle/"metadata.json").write_text(json.dumps(meta))
+        (bundle/"sha256.json").unlink()
+        pin = r.seal(bundle)
+        marker = work/"backup-verified.json"
+        r.write(marker, {"inventory_sha256":pin})
+        marker.chmod(0o600)
+        for previous in ("upgrade", "rollback"):
+            folder = work/previous/"data"
+            folder.mkdir(parents=True)
+            (folder/r.DB).write_bytes(b"untouched")
+        original = {p:r.checksum(p) for p in work.rglob("*") if p.is_file()}
+        def docker(*args):
+            if args == ("image", "inspect", old["Id"]):
+                return json.dumps([old])
+            if args == ("ps", "-aq", "--filter", "label="+r.LABEL):
+                return ""
+            self.fail(args)
+        with patch.object(r.inv, "docker", side_effect=docker), patch.object(r, "current", return_value=base), \
+                patch.object(r, "source", return_value=(self.src, set())), patch.object(r.shutil, "disk_usage") as disk, \
+                patch.object(r, "boot", side_effect=boot_fixture) as boot, patch.object(r, "backup") as backup, \
+                patch.object(r, "candidate") as candidate, patch.object(r, "ROLLBACK_ARCHIVE", record["archive_sha256"]), \
+                patch.object(r, "ROLLBACK_INVENTORY", pin), contextlib.redirect_stdout(io.StringIO()) as log:
+            disk.return_value.free = 20*1024*r.MIB
+            def run():
+                return r.rollback_only(work, work.stat().st_dev, base, self.src, set(), lambda: None)
+            for attr in ("ROLLBACK_INVENTORY", "ROLLBACK_ARCHIVE"):
+                with patch.object(r, attr, "f"*64), self.assertRaises(ValueError):
+                    run()
+            with patch.dict(base[r.inv.RC], RestartCount=1), self.assertRaises(ValueError):
+                run()
+            with patch.object(r.inv, "docker", side_effect=[json.dumps([old]), "leftover"]), self.assertRaises(ValueError):
+                run()
+            boot.assert_not_called()
+            self.assertFalse(list(work.glob("rc1-check-*")))
+            proof = run()
+            self.assertEqual(boot.call_count, 1)
+            data, new, _, image_id, _ = boot.call_args.args
+            self.assertFalse(new)
+            self.assertEqual(image_id, old["Id"])
+            self.assertTrue(data.parent.name.startswith("rc1-check-"))
+            self.assertFalse((data/r.DB).samefile(bundle/r.DB))
+            verified = work/"rollback-verified.json"
+            r.write(verified, proof)
+            verified.chmod(0o600)
+            self.assertIsNone(run())
+            (bundle/"files.tar").write_bytes(b"bad")
+            with self.assertRaises(ValueError):
+                run()
+            self.assertEqual(boot.call_count, 1)
+            candidate.assert_not_called()
+            backup.assert_not_called()
+        for path, digest in original.items():
+            if path != bundle/"files.tar":
+                self.assertEqual(r.checksum(path), digest)
+        self.assertNotIn("PRIVATE", log.getvalue())
 
     def test_preservation_failures(self):
         files, receipt = self.snapshot()
@@ -263,6 +337,9 @@ class Rehearsal(unittest.TestCase):
         run = self.replay
         self.assertIsNone(run(dict(incoming=59), dict(outgoing=1), {}, dict(outgoing=1)).reason)
         self.assertIn("swap-out burst", run(dict(outgoing=1024)).reason)
+        stop = run(dict(ram=2087, outgoing=1053, ticks=10000, wait=2013, temp=41868))
+        self.assertEqual(stop.reason, "swap-out burst")
+        self.assertEqual(stop.history[-1]["flags"], ["iowait"])
         self.assertIn("critical RAM", run(dict(ram=767)).reason)
         w = run(dict(incoming=513), dict(sdb=1701), dict(wait=41))
         self.assertIn("mixed causes", w.reason)
@@ -287,6 +364,34 @@ class Rehearsal(unittest.TestCase):
             self.assertIn("service health", watch.reason)
             with self.assertRaises(RuntimeError):
                 watch.check()
+
+    def test_rollback_route_gates_receipt_on_final_health_and_pressure(self):
+        work = self.work/r.ROLLBACK_WORK
+        work.mkdir(mode=0o700)
+        receipt = work/"rollback-verified.json"
+        with patch.object(r, "current", return_value={}) as current, patch.object(r, "source", return_value=(self.src, set())), \
+                patch.object(r, "exercise") as full, patch.object(r, "rollback_only", return_value={"schema":4}) as only, \
+                patch.object(r, "Watch") as watch, patch.object(r, "check_space"), patch.dict(os.environ), \
+                patch.object(r.signal, "signal"), patch.object(r.signal, "alarm"), patch.object(r.os, "umask"), \
+                patch.object(r.os, "geteuid", return_value=0), patch.object(r.snap, "check_private"), \
+                patch.object(r.platform, "machine", return_value="aarch64"), patch.object(sys.stdin, "isatty", return_value=True), \
+                patch.object(r.inv, "docker", return_value="aarch64 overlay2"), patch.object(sys, "argv", ["-c", "--rollback-only"]), \
+                patch.object(r.snap, "ssd", return_value=(self.work, 1)), patch.object(Path, "read_text", return_value="Raspberry Pi 4 Model B"), \
+                patch.object(r.shutil, "which", return_value=True), contextlib.redirect_stdout(io.StringIO()):
+            watch.return_value.reason = "swap-out burst"
+            with self.assertRaisesRegex(SystemExit, "swap-out burst"):
+                r.remote()
+            self.assertFalse(receipt.exists())
+            watch.return_value.reason = None
+            current.side_effect = [{}, ValueError()]
+            with self.assertRaisesRegex(SystemExit, "health or lifecycle"):
+                r.remote()
+            self.assertFalse(receipt.exists())
+            current.side_effect = None
+            r.remote()
+            self.assertEqual(only.call_args.args[0], work)
+            full.assert_not_called()
+        self.assertEqual(json.loads(receipt.read_text()), {"schema":4})
 
     def test_read_only_mode(self):
         self.assertEqual(shlex.split(r.launcher("--diagnose")[-1])[-1], "--diagnose")

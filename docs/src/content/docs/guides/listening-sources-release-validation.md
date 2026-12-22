@@ -1114,6 +1114,23 @@ Review the following before authorizing changes.
 - Database mount index is zero-based in the respective inspect response. The report gives the target when recognized, type, access, numeric owner/group, modes, aggregate storage and sidecar presence. It compares device/inode pairs with the container view and checks the live process has the database open. A stopped container has no live descriptor proof. Network numbers are temporary aliases within this report. Empty or shared networks, broad mounts and host-specific aliases need manual review. A shared network shows connectivity risk, independent of file sharing.
 - Treat absent or unresolved identities, missing active descriptors, shared database or sidecar inodes, overlapping writable roots, an unexpected writer, unhealthy Koito, drift during inspection or uncertain backup storage as holds. Confirm the full STAGING data tree is exclusive, including nested mounts and external volume drivers. A stopped historical container can still point at STAGING data. Never start it for rollback by assumption. Repeat identity checks immediately before any separately approved action.
 
+### Phase 6.9 rollback only
+
+**Accepted on owner evidence from the physical run of `af27741`.** The desktop RC1 archive matched live STAGING. The WAL-aware STAGING backup, configuration, independent extraction and SQLite comparison passed. The pinned candidate pull and isolated startup succeeded. Migration 020 preserved existing data, the login gate denied anonymous access and Premiere Lock passed. Both original Koito services remained healthy with unchanged IDs, mounts and restart state. Keep the desktop archive and the private Pi backup.
+
+**Open gate.** The run stopped during RC1 rollback. The final interval had 2087 MiB available RAM, 1053 pages out, a rolling logical swap-out rate of 1.0212 MiB/s, 20.13% iowait and 41.868 °C. The page count independently tripped the immediate 1024-page guard. One iowait flag cannot meet the three-interval rule. The rolling rate alone does not establish the other window conditions or identify the swap device. Keep all limits unchanged.
+
+The prior launcher wrote `backup-verified.json` before candidate startup. Its cleanup path removes the disposable RC1 container and it records no durable rollback result. Even an intact schema 004 extraction could predate startup. The supplied output does not establish the full RC1 health, shutdown and database checks. Run only the following from the desktop checkout.
+
+```bash
+python3 -I -S -B ops/koito-test-pi/staging_rehearsal.py --rollback-only
+```
+
+- The command uses one interactive Pi #1 connection. It checks host identity, storage, lifecycle, service health, isolation and resource headroom. It requires the exact retained workspace, private ownership and modes, backup marker, owner-pinned inventory SHA-256, configuration and database checksums, SQLite integrity and foreign keys. It matches the sealed desktop archive checksum and image identity to the cached RC1 and live STAGING configuration and layers. No desktop archive access, pull, fresh online backup or candidate boot occurs.
+- Only a fully matching private `rollback-verified.json` from a successful rollback-only run permits skipping startup. Otherwise, with no receipt, independently extract into a new private subdirectory. Leave the prior upgrade and rollback directories intact. Verify schema 004 before starting the cached image with no network, published ports, automatic restart or image pull. Probe only namespace-local health. RC1 predates Premiere Lock. Never request Wrapped data.
+- Require clean shutdown, schema 004, preserved event identities, catalog, accounts, API keys, saved editions, SQLite checks and unchanged sealed backup. A new success receipt is written only after the guard and final service checks pass. Require successful exit and `PASS · RC1 rollback verified. No service switched.` before preparing combined-history STAGING validation.
+- On a guard stop preserve the workspace and report the exact phase, reason and samples. Use a quieter period for transient pressure. If it persists, use a separately authorized isolated desktop recovery check and keep physical acceptance open.
+
 ### Online backup and isolated RC1 rehearsal
 
 **Guarded stop on the first owner run.** Both live Koito services passed their final checks. The old launcher reached the RC1 image stage after the online snapshot and file checks, but never confirmed independent extraction. No candidate or rollback boot was reached. It retained no pressure samples. The precise trigger and any causal connection to Docker cannot be reconstructed from that message.
@@ -1122,7 +1139,7 @@ The owner’s second stop was caused by the old three-interval swap-out rule. Th
 
 The third run stopped during paced Docker image save at 1.0334 MiB/s logical swap-out over 6.199 seconds with no corroborating flags. Service checks passed. Keep the pressure policy unchanged. Pacing the CLI output cannot limit the Docker daemon’s own export preparation. No further Pi-side RC1 image save is attempted.
 
-**Owner-operated rehearsal** from the desktop checkout. The owner confirmed successful archival and verification of RC1 on the desktop. Keep the private desktop directory containing `rc1.tar` and `identity.json` unchanged.
+**Historical full rehearsal.** Do not rerun this for rollback verification. The owner confirmed successful archival and verification of RC1 on the desktop. Keep the private desktop directory containing `rc1.tar` and `identity.json` unchanged.
 
 ```bash
 python3 -I -S -B ops/koito-test-pi/staging_desktop.py
@@ -1153,7 +1170,7 @@ For read-only inspection alone, `python3 -I -S -B ops/koito-test-pi/staging_rehe
 6. Reverify the sealed checksums and extract again to a different directory. Require schema 004 immediately before starting the matching cached RC1 image. Rollback exercises the independently extracted database against the cached RC1 image. The saved image tar stays on the desktop for its separate configuration and layer integrity checks. No cache eviction or archive reload is attempted. **RC1 has no Premiere Lock implementation.** It runs only with Docker networking disabled, bound to namespace-local loopback and no published port. The owner helper enters that network namespace solely for the health probe. No Wrapped route is opened. Stop the clone and recheck schema 004, original event and catalog evidence, saved editions, SQLite and the archive. Never downgrade a migrated file.
 7. Only the newly labeled containers are removed. No bridge is created. Retain the backup and stopped data copies. Require a final success line and unchanged existing services before accepting. A failed stage or interruption is not acceptance. Preserve its workspace, check for residual rehearsal resources by exact session label and review the reported stage before retrying. Do not restart or recycle a live container as a recovery shortcut.
 
-Local synthetic evidence includes native AMD64 builds of both exact revisions running on separate generated controls with loopback-only networking, the SQL migrations, committed WAL recovery, archive extraction, tamper rejection, missing sidecars, stale-copy rejection and simulated Docker isolation and cleanup. Local Linux namespace probes also passed with a synthetic loopback server. Pi #1 execution, image availability, live resource behavior and backup acceptance are pending owner evidence.
+Local synthetic evidence includes native AMD64 builds of both exact revisions running on separate generated controls with loopback-only networking, the SQL migrations, committed WAL recovery, archive extraction, tamper rejection, missing sidecars, stale-copy rejection and simulated Docker isolation and cleanup. Local Linux namespace probes also passed with a synthetic loopback server. Owner evidence for Pi #1 covers backup and upgrade. Rollback remains pending.
 
 ### Later work requiring separate approval
 

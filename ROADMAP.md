@@ -1,6 +1,6 @@
 # Koito JR roadmap
 
-Last updated 21 December 2026 · Phase 6.3 physical campaign closed · Phase 6.4 desktop rehearsal passed
+Last updated 22 December 2026 · Phase 6.9 isolated STAGING upgrade passed · RC1 rollback pending
 
 Koito JR is my self-hosted Koito fork for exploring my listening history, mainly from Navidrome. This roadmap records where the project stands, what I’d like to add, and what each idea depends on. Version numbers are tentative. The scope is private listening analytics.
 
@@ -101,7 +101,8 @@ The separate Wrapped project can use the annual contract independently of the Ko
 - [x] Accept PR #19 CI and the [corrected private ARM64 TEST publication](docs/src/content/docs/guides/listening-sources-release-validation.md#phase-67-corrected-arm64-test-publication) for frozen application `2e0761f`. The original publisher ZIP reconciles the native build, registry and digest-pulled checks. Preserve the earlier TEST image.
 - [x] Accept the [physical Pi #2 rehearsal](docs/src/content/docs/guides/listening-sources-release-validation.md#phase-68-focused-pi-2-rehearsal) on owner evidence. Digest and config matched. Plain and tagged HTTP plus corroborated offline v4 restore, replay, re-export, lock, attribution, migration and integrity passed. TEST remained healthy and disposable resources were removed.
 - [x] Record the owner's [Pi #1 STAGING inspection](docs/src/content/docs/guides/listening-sources-release-validation.md#phase-69-staging-preparation). RC1 uses a separate HDD bind shared with the stopped historical container. That container provides no independent recovery copy.
-- [ ] Accept the [online RC1 backup and isolated upgrade rehearsal](docs/src/content/docs/guides/listening-sources-release-validation.md#online-backup-and-isolated-rc1-rehearsal) only after owner evidence. Verify migration 020 on a fresh SSD extraction and recover schema 004 with RC1 on another extraction. Leave both existing services running.
+- [x] Accept the [STAGING backup and isolated upgrade](docs/src/content/docs/guides/listening-sources-release-validation.md#phase-69-rollback-only) on owner evidence. Desktop RC1 identity, WAL-aware backup, extraction, pinned candidate, migration 020, preservation, anonymous denial and Premiere Lock passed. Existing PROD and STAGING remained healthy and unchanged.
+- [ ] Verify only the interrupted cached RC1 rollback from the sealed backup. Require an isolated healthy boot, clean shutdown, schema 004 comparison and unchanged live services before preparing combined-history STAGING validation.
 - [ ] Separately review a fresh desktop-prepared combined-history copy, overlap disposition, writer continuity and backup-based rollback before cutover. Production concurrency acceptance remains open.
 - [ ] After review and authorized merge, verify the exact tagged commit on native ARM64 before manually publishing the next approved, unused v0.5.0 prerelease. Retain source and digest evidence. The existing `v0.5.0-rc.1` remains immutable.
 - [x] Validate metadata sync and soundtrack against disposable Navidrome on AMD64. Benchmark 9,000 library tracks and 260,000 listens on desktop.

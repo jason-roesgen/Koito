@@ -1,4 +1,4 @@
-"""Owner-run Pi #1 live RC1 backup and two disposable boots. No shared mounts."""
+"""Owner-run Pi #1 backup, isolated rehearsal and pinned RC1 rollback verification."""
 import datetime as dt
 import getpass
 import gzip
@@ -43,6 +43,9 @@ MIB = 1024**2
 DESKTOP = "koito-staging-v050-rc1-desktop"
 RETAINED = ("koito-staging-v050-eqoa5_eg", DESKTOP,
             "koito-staging-v050-8lgup8z0", "koito-staging-v050-3iuw88ox")
+ROLLBACK_WORK = "koito-staging-v050-n1pm9xeb"
+ROLLBACK_INVENTORY = "e5de331d4737fc30720a8aa8626b0ff056e6deaad8f7f34c88fc4440be3902f6"
+ROLLBACK_ARCHIVE = "c6465fe38195415627bd161f490f93dcccfd7276ea6d6f2e97688ec0d8142353"
 PAGE = os.sysconf("SC_PAGE_SIZE")
 SWAP_SECONDS = 6
 FAST_OUT = MIB
@@ -779,7 +782,7 @@ def exercise(work, base, root, ids, guard, record):
 
 
 def retained_bundle(srv, dev, name):
-    require(name in RETAINED)
+    require(name in RETAINED or name == ROLLBACK_WORK)
     work = srv/name
     bundle = work/"backup"
     for folder in (work, bundle):
@@ -917,6 +920,61 @@ def diagnose(srv, dev, base):
             sys.exit("STOP · "+watch.reason)
 
 
+def rollback_only(work, dev, base, root, ids, guard):
+    step("pinned STAGING backup, schema 004 and private configuration")
+    require(work.name == ROLLBACK_WORK)
+    bundle = retained_bundle(work.parent, dev, work.name)
+    require({p.name for p in bundle.iterdir()} == {DB, "metadata.json", "files.tar", "sha256.json"})
+    marker = work/"backup-verified.json"
+    snap.check_private(marker, dev, stat.S_IFREG | 0o600)
+    require(marker.stat().st_nlink == 1 and
+            json.loads(marker.read_text()) == {"inventory_sha256": ROLLBACK_INVENTORY})
+    verify_inventory(bundle, ROLLBACK_INVENTORY, guard)
+    retained_db(bundle/DB)
+    meta = json.loads((bundle/"metadata.json").read_text())
+    record = meta["desktop_archive"]
+    require(record["archive_sha256"] == ROLLBACK_ARCHIVE)
+    step("live STAGING identity, cached RC1 and isolation")
+    rc = base[inv.RC]
+    require(inv.stamp({inv.RC: meta["container"]}) == inv.stamp({inv.RC: rc}))
+    old = match_image(rc, record)
+    retained_files(bundle, old, guard)
+    require(not inv.docker("ps", "-aq", "--filter", "label="+LABEL))
+    guard()
+    print("PASS · pinned inventory, configuration, SQLite and cached RC1", flush=True)
+
+    # af27741 stored only backup-verified.json. A schema 004 file alone cannot
+    # establish a successful isolated health probe, shutdown and comparison.
+    proof = dict(inventory_sha256=ROLLBACK_INVENTORY, archive_sha256=ROLLBACK_ARCHIVE,
+                 image=old["Id"], schema=4, isolated_health=True, clean_exit=True, compared=True)
+    prior = work/"rollback-verified.json"
+    if os.path.lexists(prior):
+        snap.check_private(prior, dev, stat.S_IFREG | 0o600)
+        require(prior.stat().st_nlink == 1 and json.loads(prior.read_text()) == proof)
+        print("PASS · prior rollback receipt revalidated without another boot", flush=True)
+        return None
+
+    step("fresh independent RC1 extraction")
+    files = meta["files"]
+    need = (bundle/DB).stat().st_size + sum(row[1] for row in files.values())
+    check_space(work, snap.RESERVE + 5*need + 3*old["Size"] + 1024*MIB)
+    parent = Path(tempfile.mkdtemp(prefix="rc1-check-", dir=work))
+    snap.check_private(parent, dev, stat.S_IFDIR | 0o700)
+    data = extract(bundle, parent, files)
+    require((data/DB).stat().st_nlink == 1 and source(current(base)) == (root, ids))
+    guard()
+    step("network-disabled cached RC1 health and shutdown")
+    boot(data, False, "koito-v050-"+secrets.token_hex(8), old["Id"], guard)
+    guard()
+    step("schema 004 recovery, preserved records and sealed backup")
+    check_db(data/DB, 4, bundle/DB)
+    verify_inventory(bundle, ROLLBACK_INVENTORY, guard)
+    retained_db(bundle/DB)
+    require(source(current(base)) == (root, ids))
+    guard()
+    return proof
+
+
 def remote():
     os.umask(0o077)
     for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT, signal.SIGALRM):
@@ -924,7 +982,8 @@ def remote():
     signal.alarm(1200)
     require(os.geteuid() == 0 and platform.machine() == "aarch64")
     require(Path("/proc/device-tree/model").read_text().startswith("Raspberry Pi 4 Model B"))
-    require(sys.stdin.isatty() and (sys.argv[1:] == ["--diagnose"] or
+    rollback = sys.argv[1:] == ["--rollback-only"]
+    require(sys.stdin.isatty() and (rollback or sys.argv[1:] == ["--diagnose"] or
             (len(sys.argv) == 3 and sys.argv[1] == "--desktop-image")))
     require(sys.version_info >= (3, 11))
     srv, dev = snap.ssd()
@@ -934,12 +993,13 @@ def remote():
     base = current()
     if sys.argv[1:] == ["--diagnose"]:
         return diagnose(srv, dev, base)
-    record = json.loads(sys.argv[2])
-    validate_identity(record)
+    if not rollback:
+        record = json.loads(sys.argv[2])
+        validate_identity(record)
     require(shutil.which("nsenter") and shutil.which("tar"))
     check_space(srv, snap.RESERVE+2048*MIB)
     root, ids = source(base)
-    work = Path(tempfile.mkdtemp(prefix="koito-staging-v050-", dir=srv))
+    work = srv/ROLLBACK_WORK if rollback else Path(tempfile.mkdtemp(prefix="koito-staging-v050-", dir=srv))
     snap.check_private(work, dev, stat.S_IFDIR | 0o700)
     print("Private workspace ·", work, flush=True)
     os.environ["TMPDIR"] = os.environ["SQLITE_TMPDIR"] = str(work)
@@ -949,7 +1009,10 @@ def remote():
             require(all(not inv.intersects(p, work) for p in inv.paths(obj)))
         step("shared-host headroom")
         with watch:
-            exercise(work, base, root, ids, watch.check, record)
+            if rollback:
+                proof = rollback_only(work, dev, base, root, ids, watch.check)
+            else:
+                exercise(work, base, root, ids, watch.check, record)
     finally:
         if watch.reason or sys.exc_info()[0] is not None:
             watch.report()
@@ -961,11 +1024,17 @@ def remote():
         if watch.reason:
             sys.exit(f"STOP · {watch.reason} during {PHASE}. Preserve workspace.")
     signal.alarm(0)
+    if rollback:
+        if proof is not None:
+            step("recording verified rollback")
+            write(work/"rollback-verified.json", proof)
+        print("PASS · RC1 rollback verified. No service switched.")
+        return
     print("PASS · rehearsal complete. Backup and stopped copies retained. No service switched.")
 
 
 def launcher(mode, record=None):
-    require(mode in ("--diagnose", "--desktop-image"))
+    require(mode in ("--diagnose", "--desktop-image", "--rollback-only"))
     if mode == "--desktop-image":
         validate_identity(record)
     else:
@@ -989,9 +1058,9 @@ def launcher(mode, record=None):
 
 if __name__ == "__main__":
     if "__file__" in globals():
-        if sys.argv[1:] != ["--diagnose"] or not sys.stdin.isatty() or not sys.stdout.isatty():
-            sys.exit("Use staging_desktop.py for rehearsal or staging_rehearsal.py --diagnose for read-only checks.")
-        sys.exit(subprocess.call(launcher("--diagnose")))
+        if sys.argv[1:] not in (["--diagnose"], ["--rollback-only"]) or not sys.stdin.isatty() or not sys.stdout.isatty():
+            sys.exit("Run interactively with --diagnose or --rollback-only.")
+        sys.exit(subprocess.call(launcher(sys.argv[1])))
     try:
         remote()
     except (Exception, KeyboardInterrupt):
