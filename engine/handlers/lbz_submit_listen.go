@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"time"
@@ -15,10 +14,13 @@ import (
 	"github.com/gabehf/koito/internal/db"
 	"github.com/gabehf/koito/internal/logger"
 	"github.com/gabehf/koito/internal/mbz"
+	"github.com/gabehf/koito/internal/models"
 	"github.com/gabehf/koito/internal/utils"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"golang.org/x/sync/singleflight"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 type LbzListenType string
@@ -76,8 +78,6 @@ const (
 	maxListensPerRequest = 1000
 )
 
-var sfGroup singleflight.Group
-
 type submitListenHandlerStore interface {
 	db.ArtistStore
 	db.AlbumStore
@@ -86,6 +86,7 @@ type submitListenHandlerStore interface {
 }
 
 func LbzSubmitListenHandler(store submitListenHandlerStore, mbzc mbz.MusicBrainzCaller) func(w http.ResponseWriter, r *http.Request) {
+	var catalogGroup singleflight.Group
 	return func(w http.ResponseWriter, r *http.Request) {
 		l := logger.FromContext(r.Context())
 
@@ -215,6 +216,7 @@ func LbzSubmitListenHandler(store submitListenHandlerStore, mbzc mbz.MusicBrainz
 			}
 
 			opts := catalog.SubmitListenOpts{
+				Ingestion:          "listenbrainz",
 				MbzCaller:          mbzc,
 				ArtistNames:        payload.TrackMeta.AdditionalInfo.ArtistNames,
 				Artist:             payload.TrackMeta.ArtistName,
@@ -233,17 +235,20 @@ func LbzSubmitListenHandler(store submitListenHandlerStore, mbzc mbz.MusicBrainz
 				SkipSaveListen:     req.ListenType == ListenTypePlayingNow,
 			}
 
-			_, err, shared := sfGroup.Do(buildCaolescingKey(payload), func() (interface{}, error) {
-				return 0, catalog.SubmitListen(r.Context(), store, opts)
+			if u.ListeningSource == db.SourceNavidrome {
+				opts.Source = db.SourceNavidrome
+				opts.Provenance = "connection"
+			}
+
+			resolved, err, _ := catalogGroup.Do(listenCatalogKey(opts), func() (any, error) {
+				return catalog.ResolveListenTrack(r.Context(), store, opts)
 			})
-			if shared {
-				l.Info().Msg("LbzSubmitListenHandler: Duplicate requests detected; results were coalesced")
+			if err == nil {
+				err = catalog.RecordResolvedListen(r.Context(), store, resolved.(*models.Track), opts)
 			}
 			if err != nil {
 				l.Err(err).Msg("LbzSubmitListenHandler: Failed to submit listen")
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusInternalServerError)
-				w.Write([]byte("{\"status\": \"internal server error\"}"))
+				writeListenPersistenceError(w, err)
 				return
 			}
 		}
@@ -253,6 +258,20 @@ func LbzSubmitListenHandler(store submitListenHandlerStore, mbzc mbz.MusicBrainz
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("{\"status\": \"ok\"}"))
 	}
+}
+
+// Extended result codes keep their primary SQLite code in the low byte.
+func writeListenPersistenceError(w http.ResponseWriter, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	var databaseError *sqlite.Error
+	if errors.As(err, &databaseError) && databaseError.Code()&0xff == sqlite3.SQLITE_BUSY {
+		w.Header().Set("Retry-After", "5")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"status":"temporarily unavailable","error":"database busy, retry the original submission"}`))
+		return
+	}
+	w.WriteHeader(http.StatusInternalServerError)
+	_, _ = w.Write([]byte(`{"status": "internal server error"}`))
 }
 
 func doLbzRelay(requestBytes []byte, l *zerolog.Logger) {
@@ -321,13 +340,11 @@ func doLbzRelay(requestBytes []byte, l *zerolog.Logger) {
 	}
 }
 
-func buildCaolescingKey(p LbzSubmitListenPayload) string {
-	// the key not including the listen_type introduces the very rare possibility of a playing_now
-	// request taking precedence over a single, meaning that a listen will not be logged when it
-	// should, however that would require a playing_now request to fire a few seconds before a 'single'
-	// of the same track, which should never happen outside of misbehaving clients
-	//
-	// this could be fixed by restructuring the database inserts for idempotency, which would
-	// eliminate the need to coalesce responses, however i'm not gonna do that right now
-	return fmt.Sprintf("%s:%s:%s", p.TrackMeta.ArtistName, p.TrackMeta.TrackName, p.TrackMeta.ReleaseName)
+func listenCatalogKey(opts catalog.SubmitListenOpts) string {
+	// Ownership, playback state and time are handled independently after catalog lookup.
+	// Include every catalog input that can distinguish otherwise similarly named releases.
+	key, _ := json.Marshal([]any{opts.Artist, opts.ArtistNames, opts.ArtistMbzIDs,
+		opts.ArtistMbidMappings, opts.TrackTitle, opts.RecordingMbzID, opts.Duration,
+		opts.ReleaseTitle, opts.ReleaseMbzID, opts.ReleaseGroupMbzID})
+	return string(key)
 }

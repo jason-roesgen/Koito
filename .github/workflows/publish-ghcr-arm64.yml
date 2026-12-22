@@ -113,7 +113,7 @@ jobs:
           echo "TESTED_IMAGE_ID=$image_id" >> "$GITHUB_ENV"
 
       - name: Smoke test the exact release image before publishing
-        run: python3 .github/scripts/docker_smoke.py --image "$TESTED_IMAGE_ID" --work-dir "$SMOKE_DIR" --architecture arm64
+        run: python3 .github/scripts/docker_smoke.py --image "$TESTED_IMAGE_ID" --work-dir "$SMOKE_DIR" --architecture arm64 --expected-revision "$GITHUB_SHA" --expected-version "$RELEASE_VERSION"
 
       - name: Clean up only this smoke test
         if: always() && steps.checkout.outcome == 'success'

@@ -70,10 +70,11 @@ func matchTrackByMbzID(ctx context.Context, d db.TrackStore, opts AssociateTrack
 				return nil, fmt.Errorf("matchArtistsByMBIDMappings: %w", err)
 			}
 			l.Debug().Msgf("Updated track '%s' with MusicBrainz ID", track.Title)
-		} else {
-			l.Warn().Msgf("Attempted to update track %s with MusicBrainz ID, but an existing ID was already found", track.Title)
+			track.MbzID = &opts.TrackMbzID
+		} else if *track.MbzID != opts.TrackMbzID {
+			// The fallback kept the existing row. Return its actual identity.
+			l.Warn().Msg("Keeping existing recording identifier after unmatched lookup")
 		}
-		track.MbzID = &opts.TrackMbzID
 		return track, nil
 	}
 }

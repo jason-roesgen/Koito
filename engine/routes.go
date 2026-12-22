@@ -26,7 +26,12 @@ func bindRoutes(
 	db db.DB,
 	mbz mbz.MusicBrainzCaller,
 	version string,
+	portableJobs *handlers.PortableRestoreJobs,
+	portableSlot chan struct{},
 ) {
+	legacyCharts, scopedCharts := handlers.PersonalChartsHandlers(db)
+	premiere := handlers.NewWrappedPremiere(cfg.WrappedPremiere(), db, time.Now)
+	legacyWrapped, scopedWrapped, wrappedSlots := handlers.WrappedHandlers(db, db, premiere)
 	if !(len(cfg.AllowedOrigins()) == 0) && !(cfg.AllowedOrigins()[0] == "") {
 		r.Use(cors.Handler(cors.Options{
 			AllowedOrigins: cfg.AllowedOrigins(),
@@ -46,10 +51,33 @@ func bindRoutes(
 	r.With(chimiddleware.RequestSize(5<<20)).
 		Get("/image/{image_id}/{filename}", handlers.ImageHandler(db))
 
+	r.Route("/apis/spotify-history", func(r chi.Router) {
+		r.Use(http.NewCrossOriginProtection().Handler)
+		r.Use(middleware.Authenticate(db, middleware.AuthModeSessionCookie))
+		r.Get("/accounts", handlers.SpotifyAccountsHandler(db))
+		r.Post("/accounts", handlers.SpotifyAccountsHandler(db))
+		handlers.SpotifyPreviewRoutes(r, db)
+	})
+
+	r.Route("/apis/portable-history/{version}", func(r chi.Router) {
+		r.Use(http.NewCrossOriginProtection().Handler)
+		r.Use(middleware.Authenticate(db, middleware.AuthModeSessionCookie))
+		handlers.PortableHistoryRoutes(r, db, portableSlot)
+	})
+
+	if portableJobs != nil {
+		r.Route("/apis/portable-restore", func(r chi.Router) {
+			r.Use(http.NewCrossOriginProtection().Handler)
+			r.Use(middleware.Authenticate(db, middleware.AuthModeSessionCookie))
+			portableJobs.Routes(r)
+		})
+	}
+
 	r.Route("/apis/web/v1", func(r chi.Router) {
 		r.Use(http.NewCrossOriginProtection().Handler)
 		r.Use(chimiddleware.RequestSize(10 << 20))
 		r.Get("/config", handlers.GetCfgHandler())
+		r.Get("/wrapped/premiere", premiere.Status)
 
 		r.Group(func(r chi.Router) {
 			r.Use(middleware.Authenticate(db, middleware.AuthModeLoginGate))
@@ -80,7 +108,8 @@ func bindRoutes(
 			r.Get("/repeat-sessions", handlers.GetRepeatSessionsHandler(db))
 			r.Get("/daily-loops", handlers.GetDailyLoopsHandler(db))
 			r.Get("/musical-profile", handlers.GetMusicalProfileHandler(db))
-			r.Get("/wrapped", handlers.GetWrappedHandler(db))
+			r.Get("/wrapped", legacyWrapped)
+			r.Get("/charts", legacyCharts)
 			r.Get("/milestones", handlers.GetCertificationsHandler(db, "milestones"))
 			r.Get("/track/{id}/certifications", handlers.GetCertificationsHandler(db, "track"))
 			r.Get("/artist/{id}/certifications", handlers.GetCertificationsHandler(db, "artist"))
@@ -115,9 +144,30 @@ func bindRoutes(
 		r.Group(func(r chi.Router) {
 			r.Use(middleware.Authenticate(db, middleware.AuthModeSessionCookie))
 			handlers.NavidromeMetadataRoutes(r, db)
-			r.Get("/wrapped/soundtrack", handlers.WrappedSoundtrackStatus())
-			r.Get("/wrapped/soundtrack/{id}", handlers.WrappedSoundtrack(db))
-			handlers.WrappedArchiveRoutes(r, db, version)
+			handlers.ListeningSourcesRoutes(r, db)
+			r.Get("/analytics/overview", handlers.AnalyticsOverviewHandler(db))
+			r.Get("/analytics/history", handlers.AnalyticsHistoryHandler(db))
+			r.Get("/analytics/activity", handlers.AnalyticsActivityHandler(db))
+			r.Get("/analytics/entity", handlers.AnalyticsEntityHandler(db))
+			r.Get("/analytics/hall-of-fame", handlers.AnalyticsHallOfFameHandler(db))
+			r.Get("/analytics/hall-of-fame/history", handlers.AnalyticsAchievementHistoryHandler(db))
+			r.Get("/analytics/certifications/{kind}/{id}", handlers.AnalyticsCertificationsHandler(db))
+			r.Get("/analytics/repeat-sessions", handlers.AnalyticsRepeatSessionsHandler(db))
+			r.Get("/analytics/daily-loops", handlers.AnalyticsDailyLoopsHandler(db))
+			r.Get("/analytics/trends", handlers.AnalyticsTrendsHandler(db))
+			r.Get("/analytics/hourly", handlers.AnalyticsHourlyHandler(db))
+			r.Get("/analytics/milestones", handlers.AnalyticsMilestonesHandler(db))
+			r.Get("/analytics/musical-profile", handlers.AnalyticsMusicalProfileHandler(db))
+			r.Get("/analytics/album/{id}/score", handlers.AnalyticsAlbumScoreHandler(db))
+			r.Get("/analytics/charts", scopedCharts)
+			r.Get("/analytics/rankings", handlers.AnalyticsRankingsHandler(db))
+			r.Get("/analytics/wrapped", scopedWrapped)
+			r.Get("/analytics/preference-key", handlers.AnalyticsPreferenceKeyHandler(db))
+			r.Post("/wrapped/premiere/override", premiere.Override)
+			r.Get("/wrapped/soundtrack", premiere.GuardSoundtrack(handlers.WrappedSoundtrackStatus()))
+			r.Get("/wrapped/soundtrack/{id}", premiere.GuardSoundtrack(handlers.WrappedSoundtrack(db)))
+			handlers.WrappedArchiveRoutes(r, db, version, premiere)
+			handlers.WrappedPersonalEditionRoutes(r, db, version, wrappedSlots, premiere)
 
 			r.Delete("/artist/{id}", handlers.DeleteArtistHandler(db))
 			r.Delete("/artist/{id}/aliases", handlers.DeleteArtistAliasHandler(db))

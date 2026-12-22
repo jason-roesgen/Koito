@@ -47,10 +47,11 @@ func SubmitListenWithIDHandler(store db.ListenStore) http.HandlerFunc {
 		}
 
 		if err = store.SaveListen(ctx, db.SaveListenOpts{
-			TrackID: body.TrackID,
-			Time:    time.Unix(body.Unix, 0),
-			UserID:  u.ID,
-			Client:  client,
+			Ingestion: "web",
+			TrackID:   body.TrackID,
+			Time:      time.Unix(body.Unix, 0),
+			UserID:    u.ID,
+			Client:    client,
 		}); err != nil {
 			l.Err(err).Msg("SubmitListenWithIDHandler: Failed to submit listen")
 			utils.WriteError(w, "failed to submit listen", http.StatusInternalServerError)

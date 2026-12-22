@@ -1,18 +1,15 @@
+import { EntityChartHistory } from "~/components/charts/EntityChartHistory";
+import { EntityActivity, EntityRecent, EntityStats, useEntityDetail } from "./EntityListening";
 import CertificationBoard from "~/components/CertificationBoard";
 import { useAppContext } from "~/providers/AppProvider";
 import { useLoaderData, type LoaderFunctionArgs } from "react-router";
 import TopTracks from "~/components/TopTracks";
 import { mergeArtists, type Artist } from "api/api";
-import LastPlayed from "~/components/LastPlayed";
 import MediaLayout from "./MediaLayout";
 import ArtistAlbums from "~/components/ArtistAlbums";
-import ActivityGrid from "~/components/ActivityGrid";
-import { timeListenedString } from "~/utils/utils";
-import InterestGraph from "~/components/InterestGraph";
-import MediaItemNote from "~/components/MediaItemNote";
 
-export async function clientLoader({ params }: LoaderFunctionArgs) {
-  const res = await fetch(`/apis/web/v1/artist/${params.id}`);
+export async function clientLoader({ params, request }: LoaderFunctionArgs) {
+  const res = await fetch(`/apis/web/v1/artist/${params.id}`, { signal: request.signal });
   if (!res.ok) {
     throw new Response("Failed to load artist", { status: 500 });
   }
@@ -23,12 +20,8 @@ export async function clientLoader({ params }: LoaderFunctionArgs) {
 export default function Artist() {
   const { dashboard: { rankBy } } = useAppContext();
   const artist = useLoaderData() as Artist;
-  const period = "all_time";
-
-  let index = artist.aliases.indexOf(artist.name);
-  if (index !== -1) {
-    artist.aliases.splice(index, 1);
-  }
+  const detail = useEntityDetail("artist", artist.id);
+  const personal = detail.active;
 
   return (
     <MediaLayout
@@ -53,37 +46,31 @@ export default function Artist() {
         }
         return r;
       }}
+      listeningStats={personal ? <EntityStats detail={detail} /> : undefined}
       subContent={<></>}
     >
       <div className="flex flex-col gap-14">
+        <EntityChartHistory kind="artists" id={artist.id} />
         <CertificationBoard type="artist" id={artist.id} />
         <div className="flex flex-col gap-10 md:gap-12 mt-8 max-w-[1400px]">
           <div className="flex gap-10 md:gap-20 flex-wrap xl:flex-nowrap items-start">
             <TopTracks
+              scoped={personal ? detail.ranking("tracks", 8) : undefined}
               rankBy={rankBy}
               limit={8}
-              period={period}
+              period="all_time"
               artistId={artist.id}
               showSeeMore
               className="max-w-[750px] lg:max-w-[450px]"
             />
-            <div className="min-w-[350px] flex-1">
-              <LastPlayed
-                limit={11}
-                artistId={artist.id}
-                showNowPlaying
-                showSeeMore
-              />
-            </div>
+            <EntityRecent detail={detail} kind="artist" id={artist.id} />
           </div>
-          <div className="flex flex-wrap gap-10">
-            <InterestGraph type="artist" id={artist.id} />
-            <ActivityGrid configurable artistId={artist.id} />
-          </div>
+          <EntityActivity detail={detail} kind="artist" id={artist.id} />
         </div>
         <ArtistAlbums
           artistId={artist.id}
           name={artist.name}
+          scoped={personal ? detail.ranking("albums", 99) : undefined}
           period="all_time"
         />
       </div>

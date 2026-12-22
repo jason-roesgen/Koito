@@ -62,6 +62,7 @@ func CertificationTarget(plays int64) Certification {
 }
 
 type TrackCertifications struct {
+	Sources *[]string       `json:"sources,omitempty"`
 	TrackID int32           `json:"track_id"`
 	Title   string          `json:"title"`
 	Plays   int64           `json:"plays"`
@@ -119,8 +120,9 @@ func (track *TrackCertifications) AddTimedListen(at time.Time, duration int64) {
 }
 
 type ArtistCertifications struct {
-	Counts map[string]int         `json:"counts"`
-	Tracks []*TrackCertifications `json:"tracks"`
+	Sources *[]string              `json:"sources,omitempty"`
+	Counts  map[string]int         `json:"counts"`
+	Tracks  []*TrackCertifications `json:"tracks"`
 }
 
 type MilestoneDate struct {
@@ -133,6 +135,13 @@ type MilestoneHistory struct {
 	Minutes          int64           `json:"minutes"`
 	PlayMilestones   []MilestoneDate `json:"play_milestones"`
 	MinuteMilestones []MilestoneDate `json:"minute_milestones"`
+}
+
+type ScopedCertificationStore interface {
+	GetScopedMilestoneHistory(context.Context, AnalyticsScope) (*MilestoneHistory, error)
+	GetScopedTrackCertifications(context.Context, AnalyticsScope, int32, string) (*TrackCertifications, error)
+	GetScopedCollectionCertifications(context.Context, AnalyticsScope, AnalyticsEntity, string) (*ArtistCertifications, error)
+	GetScopedAchievementHistory(context.Context, AnalyticsScope, time.Time, time.Time, string, int) (*AchievementHistory, error)
 }
 
 type CertificationStore interface {

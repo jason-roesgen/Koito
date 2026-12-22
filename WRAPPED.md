@@ -1,5 +1,7 @@
 # Koito Wrapped
 
+Last updated 20 December 2026 · Phase 6.2A Wrapped Premiere Lock.
+
 Koito JR v0.5.0 · Target 31 December 2026
 
 I want a musical year-in-review that feels like an experience and shows me what made each year different. Spotify Wrapped inspired the pacing and interaction. Koito uses its own visual identity and the listening history already in the instance. Wrapped has its own route, and Rewind remains available for regular period summaries.
@@ -10,6 +12,24 @@ I want a musical year-in-review that feels like an experience and shows me what 
 - Musical Identity explains annual listening habits and has an exportable listener card. Listening Rhythm compares favorite music across four local times of day and shows annual activity and records. Listening Patterns covers Obsession Periods, distinct days, emerging favorites and songs to revisit.
 - Each chapter has its own composition and palette. Open **Presentation** to hide the application chrome and press Escape or use the exit button to return. Navigate with buttons, chapter dots, arrow keys or a horizontal swipe. Reduced-motion mode skips counter and slide animations.
 - The synthetic demo feeds fictional, dated listening history into the same presentation and labels its JSON as synthetic. Koito’s Rewind, Hall of Fame and Listening Evolution views remain separate.
+
+## Annual premiere lock
+
+Enable the optional lock in Koito’s server environment and restart. Existing installs default to a disabled lock. The three settings are server configuration and need no database migration.
+
+```dotenv
+KOITO_WRAPPED_PREMIERE_LOCK=true
+KOITO_WRAPPED_PREMIERE_TZ=Europe/Berlin
+KOITO_WRAPPED_PREMIERE_AT=12-31T00:00
+```
+
+The timezone is required when the lock is enabled. Use an explicit IANA timezone or `UTC`. The optional schedule repeats each year in `MM-DDTHH:mm` format and defaults to `12-31T00:00`. The 2026 schedule opens as December 30 turns into December 31 in that timezone. A custom time in a forward clock gap advances to the first valid local time. A repeated wall time uses its later occurrence.
+
+The server decides the premiere year and availability using its own clock and the configured premiere timezone. The Wrapped presentation, Studio and Playground show a countdown based on that server time. The status endpoint is `GET /apis/web/v1/wrapped/premiere` and contains only timing and access status. Locked live reports, preview, archive and report endpoints return HTTP 423 without report data. The rule covers legacy and all personal source selections, including combined and all-recorded. Studio hides locked editions from listings. Older reports remain available with locked Time Machine years and their exclusive catalog entries omitted from served reports. The stored snapshots retain their original contents. Wrapped soundtrack endpoints are temporarily unavailable while locked unless the administrator explicitly opens early. A soundtrack request identifies a track and carries no recap year.
+
+The early-open action requires a signed-in administrator and a second confirmation with a spoiler warning. It grants access to the confirming browser session for that year. Restarting clears the grant, and it does not carry into a new premiere year. This protects against accidental spoilers through Wrapped. General analytics and scrobbling remain available. A downloaded or already-open recap, direct filesystem or database access, and normal listening-history views are outside the lock.
+
+The premiere only determines when a recap can be opened or generated. The annual interval and selected reporting timezone still determine what appears in the report. A December 31 edition captures the year through its own generation cutoff. A full-year edition generated after the reporting year ends has a separate identity and snapshot. Use only synthetic Wrapped data in development, TEST, STAGING and acceptance checks. Leave the real 2026 recap ungenerated and unopened until the premiere.
 
 ## Feature catalogue
 
@@ -160,6 +180,8 @@ Eligibility requires at least one play and a complete tracklist from the active 
 
 `GET /apis/web/v1/album/{id}/score` returns the all-time score through the request time under the standard web login gate. An existing unscored album returns JSON `null`. A scored response includes `methodology`, `revision`, `score`, `plays`, `edition_tracks`, `played_tracks`, and the three components as fractions from 0 to 1. Wrapped reuses its annual play counts and reads local metadata in the same SQLite transaction. No new database migration or live Navidrome call is required. Corrections to recorded listens or synchronized edition metadata can change live scores. Future saved recaps should preserve the results, revision and metadata snapshot that produced them.
 
+The permanent album page also supports personal listening sources through the session-only `/apis/web/v1/analytics/album/{id}/score` endpoint. Source selection changes the plays used by the revision 1 formula. The verified edition and its track count remain shared catalog metadata. The endpoint returns the canonical source list and a nullable score. Live Wrapped and saved editions retain their existing scope and calculations.
+
 ## Musical Profile
 
 Open `/musical-profile` for Genres, Moods, Release decades and Tempo. The profile endpoint accepts `range=all`, `range=year&year=2026`, `range=month&month=2026-02` or `range=custom&from=2026-02-01&to=2026-02-28`. Calendar filters use the selected or server-enforced timezone. Custom end dates include that local date. Current periods stop at the report cutoff.
@@ -171,6 +193,8 @@ Open `/musical-profile` for Genres, Moods, Release decades and Tempo. The profil
 | Trends and favorites | Monthly trends show a category’s share of covered listening in that local month. The most recent 120 calendar months are available in the selected period. Months without covered listening show no share. Dayparts reuse the Wrapped boundaries of 05:00, 12:00, 17:00 and 22:00 local time. Category rankings show up to 40 results, plus a qualifying category selected from a daypart. Drill-downs use full plays or estimated durations within the selected category. Artist rankings credit every artist on a collaboration. |
 | Release decade and age | Prefer original release year, then edition release year. Decade groups use that year. Age is the local listen year minus the release year. A play predating the known year still counts toward the decade and is excluded from the age average. Averages are weighted by plays or estimated seconds according to the selected metric. |
 | Tempo and diversity | Tempo uses valid stored BPM values in the ranges under 80, 80–99, 100–119, 120–139, 140–159 and 160+. Average BPM uses known values weighted by the selected metric. Effective genre and mood diversity is the inverse Simpson count from fractional shares. An evenly split two-category history gives an effective count of two. |
+
+The permanent page supports personal listening sources through the session-only `/apis/web/v1/analytics/musical-profile` endpoint. Its local Navidrome metadata snapshot applies to matched recordings played through any source. The global duration preference leaves its play and catalog-estimate weights unchanged. A combined profile weights the union of matching events. The legacy path and the annual calculator keep their instance-wide scope.
 
 The annual JSON remains schema version 1 and adds optional `musical_profile`. Wrapped omits a dimension’s story unless at least five plays have usable metadata and those listens account for at least 20% of the selected metric. Musical World uses the qualifying regions. Interactive chapters select a representative track from each category for the optional soundtrack. PNGs use the selected category and the collection ZIP includes every available metadata chapter with its initial selection. The synthetic demo supplies fictional tags and includes missing and placeholder cases.
 
@@ -211,7 +235,7 @@ Archive format **1** packages the edition manifest and the stored snapshot. It r
 
 Saved results replay without rerunning statistical calculations. New listens, imports, threshold changes and metadata corrections affect live recaps and explicitly regenerated editions. Presentation, narrative formatting, live catalog links, artwork, and soundtrack availability can evolve as the app and library change. Store exported PNGs separately to preserve a specific rendering. The edition stores references, without copying music or artwork.
 
-Archive CRUD uses the browser session and checks the edition owner on every read or mutation. Each edition captures the same instance-wide history permitted by the current live Wrapped contract. Edition ownership does not isolate the underlying listens between accounts. Deleting live history leaves archived reports available until their owner explicitly deletes them. Deleting an account removes its archives through the database foreign key.
+Archive CRUD uses the browser session and checks the edition owner on every read or mutation. Legacy editions capture the instance-wide history permitted by the original live Wrapped contract. Personal editions capture the signed-in listener’s selected source population. Deleting live history leaves archived reports available until their owner explicitly deletes them. Deleting an account removes its archives through the database foreign key.
 
 `GET /apis/web/v1/wrapped/editions` lists the session owner’s manifests. `POST` creates an edition using `name`, `year`, `rank_by` and optional `tz` query. `GET /apis/web/v1/wrapped/editions/{id}` returns the full archive. `PATCH` accepts a new `name`, and `DELETE` removes that edition. Responses are private and not cached. An unknown or unowned edition returns 404.
 
@@ -219,17 +243,155 @@ Additive migration 004 adds `wrapped_editions`. Its down migration drops saved e
 
 The [export contract tests](internal/db/sqlite/export_contract_test.go) cover the original annual v1 fields and units, optional metadata chapters, and archive v1 schema, cutoff, thresholds and methodology revisions. The [disposable upgrade and restore rehearsal](docs/src/content/docs/guides/installation.md#upgrade-from-koito-jr-v040-to-v050) exercised migrations 003 and 004 and saved an edition after upgrade. Native ARM64 candidate packaging and Pi-class workload measurements remain release checks.
 
-Saving an edition runs one request at a time per server and stops after 90 seconds. Live Wrapped generation allows two concurrent requests per server, returns HTTP 429 when both are busy, and stops after 60 seconds. Each owner can save up to 32 editions or 64 MiB compressed, and each uncompressed snapshot is limited to 32 MiB. SQLite can retain freed pages and WAL space after deletion. The ZIP renders one image at a time, keeps a bounded artwork cache, and retains compressed PNGs until download. Production-sized Pi 4 performance remains unverified. Synthetic editions live in memory and reset when the development server restarts.
+Legacy generation-and-save runs one request at a time per server and stops after 90 seconds. Live Wrapped generation allows two concurrent requests per server, returns HTTP 429 when both are busy, and stops after 60 seconds. Each owner can save up to 32 editions or 64 MiB compressed, and each uncompressed snapshot is limited to 32 MiB. SQLite can retain freed pages and WAL space after deletion. The ZIP renders one image at a time, keeps a bounded artwork cache, and retains compressed PNGs until download. Production-sized Pi 4 performance remains unverified. Synthetic editions live in memory and reset when the development server restarts.
 
 ## Listening Sources compatibility
 
-v0.6.0 should offer Navidrome-only, Spotify-only and combined views across the dashboard, rankings, certifications, Listening Evolution, Musical Profile, historical analytics and Wrapped. Studio should save the exact selected source scope and source breakdown alongside the methodology revisions and cutoff. Archive v1 stores the current scope as `legacy_instance_all_recorded` and its raw client-label breakdown, with unlabeled listens still visible. A raw client label is evidence, not a verified source identity. An older snapshot lacking source fields retains the all-recorded meaning it had when saved. Future source-aware editions must never silently relabel or recalculate it as a new combined edition.
+The integrated v0.5.0 milestone includes Navidrome-only, Spotify-only and combined views across source-aware analytics and Wrapped. Studio saves the exact selected source scope and source breakdown alongside the methodology revisions and cutoff. Archive v1 stores the current scope as `legacy_instance_all_recorded` and its raw client-label breakdown, with unlabeled listens still visible. A raw client label is evidence, not a verified source identity. An older snapshot lacking source fields retains the all-recorded meaning it had when saved. Future source-aware editions must never silently relabel or recalculate it as a new combined edition.
+
+Listening Sources Phase 1 adds event identities and nullable playback milliseconds. The original live route and existing saved Wrapped editions retain their instance-wide catalog estimates, thresholds and annual schema v1. Phase 5.1 adds a separate personal live API. Migration 005 preserves edition records and their `legacy_instance_all_recorded` meaning. [Listening Sources architecture](LISTENING_SOURCES.md)
 
 Before importing the complete Spotify history beginning in 2019 into production, validate source separation and safe deduplication on disposable data. Confirm that the existing Navidrome history remains independently accessible and that reimports, legitimate overlaps, ambiguous recording matches and unknown provenance behave as documented.
 
+## Phase 5 source-aware Wrapped readiness
+
+Phase 4.6B completed desktop acceptance. Phase 5 follows four checkpoints for scoped live generation, edition persistence, Studio and presentation, and independent acceptance. Phase 5.1 completes the scoped live API locally. Phase 5.2 adds personal edition persistence and a development preview. Phase 5.3 integrates personal previews and both archive formats with Studio, presentation and exports. Phase 5.4 completed independent desktop acceptance on 20 December 2026.
+
+- The live `/apis/web/v1/wrapped` route builds schema v1 from `GetWrappedYear`. Its transaction scans the annual period for totals, rankings, Profile and Album Score input, then runs earlier-history readers for discovery, careers and certification crossing stories. Studio and exports consume that report. The live route keeps its existing instance-wide contract.
+- The annual window begins at local 1 January and excludes the next local 1 January. Current-year data are bounded by the exact recorded-second cutoff and forced timezone rules. Lifetime reads used by historical stories include earlier events through the same cutoff. They need the same ownership/source predicate as the annual pass.
+- Start with a private session-only report contract. Resolve the account and canonical source union using the existing analytics scope. Apply it to the main event scan and every supporting history, first-recorded, certification, Evolution and snapshot read before catalog aggregation. Verify shared tracks and collaboration attribution with synthetic partitions. Preserve the existing Wrapped story definitions and historical chart rules.
+- Reuse the existing Profile builder and verified-edition score loader with scoped counts, and the existing certification rules with scoped historical timestamps. Add explicit source and metric provenance when supported. Keep catalog-estimated totals and the existing thresholds intact. Report measured and best-available coverage separately from metadata coverage and baseline estimates.
+- Extend saved-edition creation only after live reconciliation. The current archive stores a compressed report, methodology and threshold manifest and metadata in `wrapped_editions`. Reads, renames and deletes already use the archive owner's ID. Future personal editions need an explicit typed source scope and breakdown computed in the same transaction as the report. Old editions remain immutable; `legacy_instance_all_recorded` and raw-client breakdowns preserve their existing meaning. Opening or exporting a saved edition always uses that edition's data and scope.
+- Verify cutoff consistency, all-recorded versus explicit source unions, source reclassification after saving, two-account isolation, schema-v1 consumer compatibility, and archive/export parity on a disposable database before candidate validation. Keep the separate soundtrack cue-point branch independent.
+
+### Phase 5.1 · Personal live generation
+
+`GET /apis/web/v1/analytics/wrapped?year=2024&tz=Europe%2FBerlin&source=navidrome&source=spotify&rank_by=time&duration_mode=hybrid` generates a private annual schema-v1 report. The server derives the owner from the signed-in session. The request explicitly fixes the selected year, ranking, duration mode and source union. Omitting source selects the owner's entire recorded history, including unclassified records. Use `source=unknown` for unclassified events alone. Repeated sources canonicalize to a sorted, deduplicated array. The year defaults to the current local year, play ranking and catalog estimates remain the defaults, and the server's forced timezone takes precedence. Invalid filters, unknown sources, invalid modes, duplicate scalar parameters and caller-supplied owners are rejected.
+
+- `sources` records the canonical source selection. `generation` identifies the personal scope, exact exclusive cutoff, requested duration mode, chapter time basis and methodology revisions. `period` supplies the resolved year, timezone, annual bounds, observed second and completion state.
+- `duration` and `hourly_duration` report estimated, measured, fallback and hybrid evidence for the annual population and each of the 24 local clock hours. Both occurrences of a repeated local hour contribute to its bucket. The existing `musical_identity.hourly_plays` still counts recorded events.
+- Personal top track, album and artist rows carry their own duration breakdowns. Time rankings use the requested exact millisecond total, omit unavailable totals, include known zero and break ties by lower entity ID. Play rank and eligibility stay independent of duration preferences. Each event contributes once to the total, track and current album and once to each credited artist. The older `estimated_seconds` fields still hold catalog estimates, even when a list ranks by measured or hybrid time.
+- The annual totals, Identity activity, bookends, annual chart buckets, Evolution, album/genre/mood/tempo analytics and awards use the same source union. The separate historical pass scopes first recorded encounters, prior-year comparisons, memories, lifetime cards and award crossing lookbacks before applying their established formulas. This includes a full artist credit for collaborations and the existing collision rules and cutoffs for Repeat Sessions and Daily Loops.
+- Existing chapter-specific duration metrics, including time-based historical charts and daypart favorites, release age and metadata weights, repeat estimates, lifetime estimates and timed awards, remain catalog-based. Annual artist cards and featured song stories follow the new top ranking, while their historical statistics retain their original metric. Album Score stays play-only revision 1. General dashboard milestones retain their existing Phase 4 endpoint and targets. Wrapped has no dashboard milestone chapter, so it adds no separate lifetime milestone scan.
+
+Measured milliseconds can exceed the catalog duration. Measured zero is shown as `"0"`; missing evidence produces `null`. Hybrid uses catalog time only for events without measures. Report measured coverage and unavailable-event counts with the totals. Millisecond values are exact decimal strings. Catalog seconds stay integer seconds.
+
+Annual bounds start at the first instant of local January 1 and end at the first instant of the next local January 1. A provisional recap includes its observed recorded second and clips the exclusive cutoff to the end of the year. Recorded chronology governs all reports; Spotify's offline timestamp remains separate evidence. Weekly Wrapped charts clip at the annual boundary, unlike full ISO week standings. The Time Machine year list can include later years through `period.as_of`, as before. Annual results, lifetime on artist cards, first encounters for the recap and award crossings exclude events beyond the recap cutoff. Scoped historical calendar cutoffs use the same civil-day boundary resolver for unusual local midnights.
+
+The legacy live path shares the two-request, 60-second generation limit with the new path. It retains its login gate and original response shape. Legacy saved editions keep their existing limits and v1 snapshot. Both paths and the scoped endpoint are covered by disposable tests. Phase 5.3 uses this same generation contract for personal reports in Studio. The legacy live route remains available.
+
+### Phase 5.2 · Personal edition persistence
+
+Independent acceptance reran the scoped Wrapped and legacy archive suites. They confirmed owner isolation, source unions, original recorded chronology, year boundaries and cutoff, measured zero and missing evidence, exact large values, catalog attribution and reconciliation with Phase 4. Time Machine and chapter-level catalog estimates keep their existing definitions.
+
+Each personal generation creates a fresh UUID, including when settings match a prior edition. This UUID is also the opaque preview reference. During preview, one SQLite read transaction produces the exact annual report, typed per-source duration breakdown, selected annual tracks’ metadata and edition references, calculation revisions, and effective thresholds. The server compresses that snapshot once and stores it with the preview. The saved manifest records year, annual interval, exclusive cutoff, observed second, generation time, save time, resolved timezone, source scope, duration mode and coverage. SQLite binds its owner to the authenticated account. The response omits the user ID.
+
+All routes below are under `/apis/web/v1/wrapped/personal-editions`, require a session, and return private, non-cacheable responses. The enclosing web API uses the existing cross-origin protection.
+
+| Operation | Request and result |
+| --- | --- |
+| Preview | `POST /preview?tz=Europe%2FBerlin` takes JSON `year`, `sources`, `duration_mode` and `rank_by`. It returns the report, reference and expiry. An omitted or empty source list selects personal all-recorded. |
+| Reopen | `GET /preview/{id}` returns the same staged report to its owner during the review window. |
+| Save | `POST /` takes only JSON `reference` and `name`. The first promotion returns 201. A replay after the commit returns 200 with the existing edition and original name. |
+| Inspect | `GET /` lists saved manifests. `GET /{id}` returns the full immutable archive, including the report and evidence. Download the JSON for inspection. |
+| Discard | `DELETE /preview/{id}` removes an unsaved preview. If a concurrent save has already promoted it, discard returns 404 and leaves the saved edition available. |
+| Delete | `DELETE /{id}` explicitly removes a saved edition. A later retry of its Save receives 404. |
+
+Preview and Save are separate operations. Save promotes the existing owner-bound row by writing its name and save timestamp in one quota-checked transaction. Both concurrent requests and retries after a lost response converge on the same saved ID, including after restart. Failed promotions leave the preview available while it is still valid. A missing, expired, discarded or unowned preview receives 404. Historical imports, source reclassification, preferences, catalog changes and methodology revisions affect future generations. The already staged and saved statistical payloads remain byte-for-byte stable. Explicit regeneration means requesting a new preview and saving its new ID.
+
+Previews expire after ten minutes. The staging area holds up to four previews, at most two per owner and 64 MiB compressed in total. Expired previews are pruned at startup and before another preview starts. Until pruning, the same limits bound retained staging data. Saving changes the staged row in place and does not keep a second application-level payload. The shared saved quota remains 32 editions and 64 MiB compressed per owner across both archive types, with a 32 MiB uncompressed limit per snapshot. Preview generation shares the two live-generation slots and 60-second timeout. Promotion has a 15-second request deadline. SQLite can retain freed pages or a WAL after cleanup.
+
+Archive v2 stores personal scopes and the typed source breakdown separately from v1's raw-client breakdown. The annual report schema stays at v1 with the Phase 5.1 optional fields. Migration 020 adds `wrapped_personal_editions`; the existing table and legacy read, rename, save and delete routes retain their UUID-based behavior. The published legacy workflow has no year-based overwrite. Both formats still allow multiple independent editions of the same year. The v2 collection has distinct list, load and deletion paths, so v1 readers only receive v1 manifests. Phase 5.3 adds presentation and comparison support for personal editions. Personal archive import remains outside the supported contract.
+
+The disposable migration rehearsal opened schema 019 with an existing v1 archive, took a consistent SQLite backup, applied migration 020, and verified byte-for-byte v1 replay after saving personal editions. Reopening the schema-019 backup restored the historical archive without applying migration 020. Integrity and foreign-key checks passed. The migration rejects a direct Down while saved personal editions exist. Use the compatible pre-upgrade backup for application rollback, and keep the newer database for recovery of post-upgrade saves. Portable listening history stays v4 and transfers listening data. Recover saved Wrapped editions from a full SQLite backup. Downloaded archive JSON is for inspection; archive import remains a separate feature.
+
+For development, `/wrapped/archive-preview` exercises the v2 endpoints against a signed-in local API. Use a disposable database for testing. It displays the generated scope, duration coverage and cutoff, then supports explicit save, JSON inspection and deletion without applying global selection preferences. The development screen is gated outside development builds. The integrated workflow is now available in the normal Studio route.
+
+### Phase 5.1 · Desktop measurements
+
+This two-iteration benchmark reused the 260,000-event, 9,000-track fixture on a Ryzen 7 5800X with SQLite on tmpfs, a local metadata snapshot and a completed 2021 time-ranked recap. Legacy estimate averaged 1.33 s, personal all-recorded estimate 1.54 s, Spotify measured 0.59 s and combined Navidrome plus Spotify hybrid 1.40 s. The isolated combined Evolution pass averaged 0.46 s and the certification/memory lookback pass 0.41 s. The partial benchmarks omit the surrounding report assembly. Source populations differ, so these timings do not isolate duration-mode overhead.
+
+Peak RSS was 129.6 MiB for the test process including fixture construction and all cases. On this data SQLite enumerated catalog tracks and used the existing track/time index for the annual and ordered historical rows. The annual scan collects totals, track evidence and hourly coverage in one pass. The existing Evolution and historical passes remain scoped. No schema migration, index, persistent cache or library dependency is needed. Native ARM64 and physical Pi 4 performance remain open.
+
+```sh
+go test ./internal/db/sqlite -run '^$' -bench '^BenchmarkAnalyticsOverview$/^wrapped$' -benchtime=2x -v
+```
+
+### Phase 5.2 · Desktop measurements
+
+The existing 260,000-event, 9,000-track fixture on a Ryzen 7 5800X used tmpfs SQLite and local metadata. Two timed combined-source hybrid recaps averaged about 1.35 s from generation through archive promotion, including 0.57 ms for promotion. Listing two saved manifests averaged 0.093 ms and loading/decompressing one archive averaged 3.80 ms. The snapshot occupied 122,803 compressed bytes and 957,673 JSON bytes. Peak process RSS was 119.4 MiB including the synthetic fixture, SQLite caches and all cases. These are direct database timings for a small archive collection, excluding HTTP rendering, storage-device latency and other users. Native ARM64 and physical Raspberry Pi measurements remain pending.
+
+```sh
+go test ./internal/db/sqlite -run '^$' -bench '^BenchmarkAnalyticsOverview$/^wrapped-archive$' -benchtime=2x -v
+```
+
+### Phase 5.3 · Studio and presentation integration
+
+**Updated 20 December 2026.** Open `/wrapped/studio` to choose the reporting year, personal all-recorded history or an individual or combined source, time method and ranking. Estimated is the default. The separate legacy option uses instance-wide history and catalog estimates. The annual interval starts on local January 1 and ends at the next January 1 or the captured cutoff for an incomplete year. Koito’s forced timezone takes precedence. Studio settings are local to recap generation. Changing global preferences or editing Studio settings leaves the reviewed snapshot as generated.
+
+Generation creates a server-staged preview. The private GET path at `/apis/web/v1/wrapped/personal-editions/preview/{id}` returns its report and review expiry for the signed-in owner. The staged UUID lets Studio, the presentation and the playground share the same review through navigation and refresh. The view keeps its original year, rank, sources, duration mode and cutoff while the form changes. A successful explicit regeneration replaces the review with a fresh UUID and discards the prior staged entry. A failed generation keeps the existing preview. Canceled or disconnected requests can leave a staged row until its ten-minute expiry. A staged link is unavailable after expiry, discard or promotion. Studio can check whether the same ID is already saved.
+
+Save sends the preview reference and name. SQLite promotes the authoritative snapshot once. Retrying a successful request returns the same edition, including after a lost response. Studio opens the stable saved ID after confirmation. Personal and legacy manifests appear together, and browsing the list does not load all reports. Personal URLs use `edition=<id>&archive=2`; legacy `edition=<id>` URLs keep their original meaning. Deletion is explicit and uses the appropriate archive collection. Legacy name edits and fresh instance-wide saves use their original endpoints. Personal edition renaming and importing archived JSON are outside this workflow.
+
+| Presentation data | Basis |
+|---|---|
+| Annual totals and time-ranked songs, artists and albums | Chosen duration method and exact millisecond evidence. Whole-minute totals are for display. Annual song and artist cards show selected duration and coverage. |
+| Play rankings and counts | Recorded plays in the snapshot scope, independent of the duration method. |
+| Chart Race, song distributions and historical stories | Existing chart and calendar definitions. Their time series and historical comparisons use catalog estimates. Historical lookbacks use the report’s owner and source selection. Time Machine retains its existing cross-year observation semantics. |
+| Repeat Sessions, Daily Loops and Musical Identity | Existing event, catalog-duration and calendar rules applied to the selected population. |
+| Certifications and milestones | Existing play-count and catalog-estimated time thresholds with earlier history where the award definition requires it. |
+| Musical Profile and Album Score | Existing fractional attribution, metadata coverage and weighting. Album Score retains methodology revision 1. |
+
+Measured mode shows observed evidence, including known zero. Missing evidence is unavailable, and partial measurements show the number of covered plays. Hybrid mode reports measured plays, catalog fallback and unavailable plays separately. Exports read the same report as the chapters. PNG and ZIP exports label personal source and cutoff, and annual JSON retains schema v1. Archive v1 and v2 remain separate. Artwork rendering, available audio and presentation code can change independently of the saved statistics. Playback still resolves current recordings and keeps the existing authorization and playback behavior.
+
+The independent acceptance reran owner, source-union, cutoff, exact-duration and Phase 4 reconciliation tests. Archive tests covered review-to-save equality, separate preview IDs, independent editions, race-safe promotion, repeated saves, failed promotion, expiry, authorization and archive v1 compatibility. The existing migration 020 upgrade and backup-based rollback rehearsal also reran. The added preview read was tested for owner isolation, expiry, identical report content and rejection after promotion. The full Go suite, focused race tests, frontend suites, TypeScript and production build passed. Desktop and mobile Chromium exercised a delayed generation with edited controls, preview refresh, archive navigation, sticky saved results after source and catalog changes, differing time modes, measured zero, missing evidence and empty history. The synthetic personal edition opened all 33 chapters, including playback continuity between adjacent steps. Keyboard navigation, reduced motion and immersive mode passed. A second synthetic Chromium run verified unchanged saved statistics after changing global preferences, retry after an injected HTTP 503, and confirmed deletion by stable edition ID. A portrait PNG passed the format and dimensions check, and the complete ZIP contained 59 readable PNGs. Existing development hydration messages and expected HTTP errors remain visible in dev logs.
+
+**Desktop timings.** On the same Ryzen 7 5800X with the 260,000-event and 9,000-track tmpfs SQLite fixture, the two-iteration benchmark measured 1.56 s for backend staging, 0.83 ms for save, 8.75 ms for staged preview loading, 0.11 ms for listing two saved editions and 3.81 ms for loading a saved edition. Peak benchmark subprocess RSS was 119.2 MiB, including fixture construction and all cases. This excludes browser rendering and network transfer. Chromium’s purposely delayed small-fixture check took about 1.95 s end to end with an injected 1.8 s response delay. The smaller synthetic demo opened a combined-source hybrid preview in 0.82 s including Chromium and the test driver. It downloaded the portrait PNG in 0.22 s and the 59-image ZIP in 4.4 s (67,253,615 bytes). These single-run browser measurements use fictional history and local artwork. Browser performance on a 260,000-event report and on a Pi 4 remains unmeasured.
+
+### Phase 5.4 · Independent desktop acceptance
+
+**Completed 20 December 2026.** Phase 5.1 generation and Phase 5.2 archive tests reran against disposable databases. The fixtures verified owner-derived all-recorded and source unions, measured zero and missing duration, over-catalog playback, collaborations, Berlin’s repeated DST hour, Kathmandu’s civil-year boundary, recorded chronology, and exclusive annual cutoffs. Phase 4 comparisons covered overview, hourly evidence, rankings, the certification timeline, and fractional Musical Profile weighting. The scoped Album Score fixture remained revision 1 with the expected score of 87.5. Dashboard milestone definitions remain on their existing Phase 4 contract. Wrapped has no independent dashboard milestone total. Historical charts retain their catalog time metrics.
+
+The archive checks verified owner-bound preview reads and mutations, replay-safe concurrent promotion, retry after losing the first save response, independent previews and same-configuration editions, expiry, quota and deletion behavior, and saved bytes after history and catalog changes. The migration 020 rehearsal verified that an existing archive v1 payload is unchanged after upgrade, the schema-019 backup still opens separately, and integrity and foreign-key checks pass. Portable v4 protects listening history. A consistent full SQLite backup also preserves saved Wrapped archives.
+
+Phase 5.3 verification used both the synthetic demo and the production bundle against a fresh SQLite database. The demo verified delayed generation with edited controls, legacy and personal archive navigation, all 33 chapters, keyboard and reduced-motion navigation, synthetic soundtrack continuity, transport and mute controls, retry after an injected 503, global preference independence, and explicit deletion. The production bundle independently reconciled 67,840 annual events in a 260,000-event database, including track, album and artist ranks, 33,920 known playback measurements, active metadata chapters and exact duration. The opened presentation and client exports read the bound report. Current artwork and soundtrack availability remain separate from the saved statistics.
+
+Acceptance corrected measured and hybrid rank labels on artist cards and static export captions. Studio now asks for `Prefer: return=minimal` on personal preview creation. The server returns HTTP 201 with an owner-scoped preview `Location` and an empty body. A normal POST still includes the report. Personal presentation and playground request `GET /wrapped/personal-editions/{id}?view=report` under the web API prefix for the saved manifest and exact report. Full archive JSON retains its shape and evidence. This reduces the saved-presentation transfer in the large fixture from approximately 2.38 MB to 206 KB. Legacy v1 and annual JSON v1 remain compatible. No migration was added.
+
+PNG inspection covered the selected-method Totals card, annual artist rankings and collectible, estimated historical charts, Album Score, and certification exports. The selected-duration labels and partial measured coverage were visible. The browser harness also captured the painted Totals text, verified source and cutoff labels, validated the portrait dimensions of every ZIP entry, checked filenames and CRCs, and compared the rendered annual total with the reviewed report.
+
+#### Large report in production Chromium
+
+Linux AMD64, Ryzen 7 5800X, local disposable SQLite, 9,000 tracks and 260,000 recorded events. Each viewport generated and saved an independent edition of the same completed historical year. The stage request time includes backend generation and staging plus loopback overhead. Preview-ready, saved Studio, presentation-ready and chapter timings include browser navigation and polling to detect the rendered view. Times are single samples.
+
+| Observation | Desktop 1440 × 960 | Emulated mobile 390 × 850 |
+|---|---:|---:|
+| Generation and staging HTTP | 1.24 s | 1.42 s |
+| Frozen preview GET | 17.9 ms, 205,137 B | 21.7 ms, 205,137 B |
+| Studio preview visible | 1.31 s | 1.48 s |
+| Save through reopened Studio | 82 ms | 96 ms |
+| Saved edition GET for Studio | 26.8 ms, 2,375,942 B | 28.3 ms, 2,375,943 B |
+| Presentation report GET | 20.3 ms, 206,131 B | 18.2 ms, 206,132 B |
+| Presentation visible | 55 ms | 59 ms |
+| Keyboard chapter change | 22 ms | 22 ms |
+| Archive manifest list | 1.7–8.4 ms | 1.5–8.5 ms |
+| Totals PNG | 90 ms, 924,827 B | 84 ms, 924,827 B |
+| Collection ZIP | 2.61 s, 49,538,167 B | 2.68 s, 49,538,167 B |
+| Chrome DevTools JavaScript heap after export | 8.2 MiB | 8.1 MiB |
+
+Each production ZIP contained 47 distinct valid portrait PNGs. The benchmark backend reached 96.6 MiB peak RSS including fixture loading and metadata sync. The JavaScript heap sample excludes browser and renderer native allocations, decoded images held outside the JavaScript heap, and peak memory during export. Viewport emulation uses desktop CPU and storage. These timings do not establish mobile-device or Pi performance.
+
+```sh
+(cd client && corepack yarn build)
+go build -o /tmp/koito-wrapped-check ./cmd/api
+PYTHONDONTWRITEBYTECODE=1 python3 .github/scripts/test_wrapped_browser.py /tmp/koito-wrapped-check --artifacts /tmp/koito-wrapped-browser-artifacts
+```
+
+The full Go suite, focused race suites, 54 frontend tests, TypeScript, production build and Git whitespace checks passed. Existing Node dependency deprecation and synthetic development hydration warnings remain documented. Actual Navidrome playback remains a Phase 6 test. [Mixed desktop workload and release-validation plan](ANALYTICS_SCOPE.md#phase-54--final-desktop-acceptance)
+
 ## Spotify history and data quality
 
-The [current importer](internal/importer/spotify.go) reads an entire JSON file into memory, keeps `trackdone` rows, and uses whole seconds from `ms_played` as catalog duration input. Koito stores a client label on the listen, but the listen has no measured-duration field. The [ingest key](internal/db/sqlite/listen.go) currently ignores a second row with the same Koito track and Unix second.
+The [compatibility importer](internal/importer/spotify.go) reads an entire JSON file into memory, keeps `trackdone` music rows and stores optional `ms_played` as measured event milliseconds. Older Koito versions could seed catalog durations from whole seconds of playback. The reviewed writer has separate eligibility, identity and recovery rules and remains off by default. [Spotify import contract](SPOTIFY_PREVIEW.md) · [Portable history](PORTABLE_HISTORY.md)
 
 Keep the initial Wrapped work independent of the requested Spotify archive. The source work should profile representative large JSON fixtures, stream input, define which events qualify, preserve original per-listen milliseconds and stable provenance, and add source filters. Plan idempotent imports and a dry-run reconciliation report before any database migration. Match recordings using stable identifiers or reviewed evidence so alternative versions and remixes retain distinct identities. Preserve unmatched entries for review. Where an original archive is unavailable, show catalog-based estimates and incomplete coverage clearly.
 

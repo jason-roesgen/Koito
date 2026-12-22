@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   apiFetch,
   deleteListen,
@@ -9,6 +8,8 @@ import {
 } from "api/api";
 import { Link } from "react-router";
 import CardHeader from "./primitives/CardHeader";
+import { fetchAnalytics, type AnalyticsHistory } from "api/analytics";
+import { useAppContext } from "~/providers/AppProvider";
 import ListensTable from "./ListensTable";
 
 interface Props {
@@ -19,6 +20,8 @@ interface Props {
   hideArtists?: boolean;
   showNowPlaying?: boolean;
   showSeeMore?: boolean;
+  analyticsPeriod?: string;
+  analyticsBounds?: { from: number; to: number };
 }
 
 const getLastListens = (args: {
@@ -35,6 +38,9 @@ const getNowPlaying = () => apiFetch<NowPlaying>("/apis/web/v1/now-playing");
 const sizeClasses = "w-full max-w-[750px] lg:max-w-[1200px]";
 
 export default function LastPlays(props: Props) {
+  const { analytics } = useAppContext();
+  const personal = (props.analyticsPeriod !== undefined || props.analyticsBounds !== undefined) && analytics.current.id !== "legacy";
+  const queryClient = useQueryClient();
   const args = {
     limit: props.limit,
     period: "all_time",
@@ -43,27 +49,38 @@ export default function LastPlays(props: Props) {
     track_id: props.trackId,
     page: 0,
   };
+  const filters = personal && props.analyticsBounds
+    ? new URLSearchParams({ from: String(props.analyticsBounds.from), to: String(props.analyticsBounds.to) })
+    : new URLSearchParams({ period: personal ? (props.analyticsPeriod ?? "all_time") : "all_time" });
+  if (args.artist_id) filters.set("artist_id", String(args.artist_id));
+  if (args.album_id) filters.set("album_id", String(args.album_id));
+  if (args.track_id) filters.set("track_id", String(args.track_id));
+  const historyLink = `/listens?${filters}`;
+  filters.set("limit", String(props.limit));
   const { isPending, isError, data, error } = useQuery({
-    queryKey: ["last-listens", args],
-    queryFn: () => getLastListens(args),
+    queryKey: personal ? ["analytics", "history", analytics.key, analytics.current.id, filters.toString()] : ["last-listens", args],
+    queryFn: ({ signal }) => personal
+      ? fetchAnalytics<AnalyticsHistory>("history", analytics.current,
+        filters, signal)
+      : getLastListens(args),
+    enabled: props.analyticsPeriod === undefined || analytics.ready,
   });
   const { data: npData } = useQuery({
     queryKey: ["now-playing"],
     queryFn: () => getNowPlaying(),
+    enabled: !personal && !!props.showNowPlaying,
   });
 
   const header = "Last played";
 
-  const [items, setItems] = useState<Listen[] | null>(null);
 
   const handleDelete = async (listen: Listen) => {
     if (!data) return;
     try {
       const res = await deleteListen(listen);
       if (res.ok || (res.status >= 200 && res.status < 300)) {
-        setItems((prev) =>
-          (prev ?? data.items).filter((i) => i.time !== listen.time),
-        );
+        await Promise.all(["analytics", "stats", "last-listens", "listens-history", "listen-activity"].map(key =>
+          queryClient.invalidateQueries({ queryKey: [key] })));
       } else {
         console.error("Failed to delete listen:", res.status);
       }
@@ -73,7 +90,7 @@ export default function LastPlays(props: Props) {
   };
 
   const showNP = (): boolean => {
-    if (!props.showNowPlaying || !npData?.currently_playing) return false;
+    if (personal || !props.showNowPlaying || !npData?.currently_playing) return false;
 
     const { albumId, artistId, trackId } = props;
     const track = npData.track;
@@ -87,11 +104,6 @@ export default function LastPlays(props: Props) {
     return false;
   };
 
-  let params = "";
-  params += props.artistId ? `&artist_id=${props.artistId}` : "";
-  params += props.albumId ? `&album_id=${props.albumId}` : "";
-  params += props.trackId ? `&track_id=${props.trackId}` : "";
-
   if (isPending) {
     return <LastPlaysSkeleton limit={props.limit} />;
   } else if (isError) {
@@ -103,14 +115,15 @@ export default function LastPlays(props: Props) {
     );
   }
 
-  const listens = items ?? data.items;
+  const listens = data.items;
+  const link = historyLink;
 
   return (
     <div className={`text-[13px] sm:text-[15px] ${sizeClasses}`}>
-      <CardHeader to={`/listens?period=all_time${params}`}>{header}</CardHeader>
-      {listens.length < 1 && "Nothing to show"}
+      <CardHeader to={link}>{header}</CardHeader>
+
       {listens.length < 1 ? (
-        "Nothing to show"
+        "No listens in this period."
       ) : (
         <ListensTable
           listens={listens}
@@ -123,7 +136,7 @@ export default function LastPlays(props: Props) {
       {props.showSeeMore && data.has_next_page && (
         <div className="flex items-center w-full mt-2">
           <Link
-            to={`/listens?period=all_time${params}`}
+            to={link}
             className="inline-block w-fit mx-auto text-(--color-fg-secondary) hover:text-(--color-fg) hover:cursor-pointer"
           >
             SEE MORE →

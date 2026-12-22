@@ -1,3 +1,5 @@
+import { formatListeningDuration } from "~/utils/formatListeningDuration";
+import { wrappedDurationCoverage, wrappedDurationLabel, wrappedRankingMethod } from "~/utils/wrappedMetric";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { ArrowLeft, ArrowRight, RotateCw, Sparkles } from "lucide-react";
@@ -95,12 +97,15 @@ function ArtistCard({ artist, card, report, flipped }: {
         <span aria-hidden="true">#{card.rank}</span>
       </div>
       <div className="wrapped-artist-card-title">
-        <small>Personal rank #{card.rank} by {report.rank_by === "time" ? "estimated listening time" : "plays"}</small>
+        <small>Personal rank #{card.rank} by {wrappedRankingMethod(report.rank_by, report.generation?.duration_mode)}</small>
         <h3><Link to={`/artist/${artist.id}`}>{artist.name}</Link></h3>
       </div>
       <dl className="wrapped-artist-annual">
         <div><dt>Recorded plays</dt><dd>{artist.plays.toLocaleString()}</dd></div>
-        <div><dt>Estimated listening</dt><dd>{artist.estimated_seconds ? durationLabel(artist.estimated_seconds) : "Unavailable"}</dd></div>
+        {artist.duration ? <div><dt>{wrappedDurationLabel(artist.duration)}</dt>
+          <dd>{formatListeningDuration(artist.duration.selected_ms)}</dd>
+          <dd className="wrapped-caption">{wrappedDurationCoverage(artist.duration)}</dd></div>
+          : <div><dt>Estimated listening</dt><dd>{artist.estimated_seconds ? durationLabel(artist.estimated_seconds) : "Unavailable"}</dd></div>}
       </dl>
     </div>
     <div className="wrapped-artist-face wrapped-artist-back" aria-hidden={!flipped} inert={!flipped}>

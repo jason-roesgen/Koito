@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"math"
 	"time"
 
 	"github.com/gabehf/koito/internal/db"
@@ -98,6 +99,28 @@ func finishProfile(ctx context.Context, tx *sql.Tx, b *profile.Builder, credits 
 }
 
 func (s *Sqlite) GetMusicalProfile(ctx context.Context, opts db.ProfileOptions) (*db.MusicalProfile, error) {
+	filter := "l.listened_at < ?"
+	args := []any{opts.Period.End.Unix()}
+	if !opts.Period.Start.IsZero() {
+		filter += " AND l.listened_at >= ?"
+		args = append(args, opts.Period.Start.Unix())
+	}
+	return s.musicalProfile(ctx, opts, filter, args)
+}
+
+func (s *Sqlite) GetScopedMusicalProfile(ctx context.Context, scope db.AnalyticsScope, opts db.ProfileOptions) (*db.MusicalProfile, error) {
+	start := int64(math.MinInt64)
+	if !opts.Period.Start.IsZero() {
+		start = opts.Period.Start.Unix()
+	}
+	filter, args, err := analyticsEventFilter(scope, start, opts.Period.End.Unix()-1)
+	if err != nil {
+		return nil, err
+	}
+	return s.musicalProfile(ctx, opts, filter, args)
+}
+
+func (s *Sqlite) musicalProfile(ctx context.Context, opts db.ProfileOptions, filter string, args []any) (*db.MusicalProfile, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
@@ -107,14 +130,8 @@ func (s *Sqlite) GetMusicalProfile(ctx context.Context, opts db.ProfileOptions) 
 	if err != nil {
 		return nil, err
 	}
-	query := `SELECT l.track_id,t.duration,l.listened_at FROM listens l JOIN tracks t ON t.id=l.track_id
-		WHERE l.listened_at < ?`
-	args := []any{opts.Period.End.Unix()}
-	if !opts.Period.Start.IsZero() {
-		query += " AND l.listened_at >= ?"
-		args = append(args, opts.Period.Start.Unix())
-	}
-	rows, err := tx.QueryContext(ctx, query, args...)
+	rows, err := tx.QueryContext(ctx, `SELECT l.track_id,t.duration,l.listened_at FROM listens l
+		JOIN tracks t ON t.id=l.track_id WHERE `+filter, args...)
 	if err != nil {
 		return nil, err
 	}

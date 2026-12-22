@@ -94,3 +94,41 @@ The temp files were on tmpfs. The benchmark excludes HTTP, rendering, physical
 disk I/O and concurrent ingestion. Work still grows with the amount of recorded
 history, since each request recalculates all-time counters. Measurements on
 Raspberry Pi hardware remain outstanding.
+
+## Personal source scope · 20 December 2026
+
+The global source selector switches between instance-wide awards, personal
+all-recorded awards and a personal source selection. A combined selection
+counts the union of matching events under one award ladder. The active source
+is shown in the Hall of Fame, including History, and on entity boards. The
+directory's counters cover the selected lifetime scope regardless of list
+filters.
+
+Plays use recorded event counts, with Gold at 200, Platinum at 400, Diamond at
+1,000 and one award per completed 200-play step. Listening time uses current
+catalog estimates, with Gold at 500 minutes, Platinum at 1,000 and a Diamond
+award every 2,500 minutes. Estimated, Measured and Hybrid preferences apply
+to personal listening analytics; certification listening time always uses the
+catalog estimate. A track without valid catalog duration still earns play
+credit.
+
+Albums in personal mode list song awards on the current release. This uses the
+existing song thresholds. Artist totals count the current tier once per
+credited song. Monthly history derives held awards, crossings and progress
+from the selected history through the month cutoff. Current and historical
+award views are computed from recorded events and current catalog
+relationships. Historical imports, corrections and track merges can change
+the calculated view. Saved Wrapped archives preserve their original data and
+scope.
+
+Session-only endpoints under `/apis/web/v1`:
+
+- `/analytics/hall-of-fame` uses the directory filters above.
+- `/analytics/hall-of-fame/history` uses the month, timezone, metric and page filters above.
+- `/analytics/certifications/{track|album|artist}/{id}` accepts `metric=plays|time`.
+
+Each accepts repeated `source` values. The server takes ownership from the
+session and includes canonical `sources` in the private, non-cacheable
+response. Omitting `source` on these endpoints selects the session owner's
+entire history. The existing instance-wide endpoints retain their defaults
+and response shapes.

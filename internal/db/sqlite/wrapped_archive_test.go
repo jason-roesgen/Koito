@@ -10,6 +10,7 @@ import (
 
 	migrations "github.com/gabehf/koito/db/migrations_sqlite"
 	"github.com/gabehf/koito/internal/db"
+	"github.com/google/uuid"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/require"
 )
@@ -43,11 +44,10 @@ func TestWrappedArchiveUpgradePersistenceAndIsolation(t *testing.T) {
 	require.NoError(t, store.Exec(listen, jan.Unix(), "navidrome"))
 	require.NoError(t, store.Exec(listen, march.Unix(), "third-party"))
 	require.NoError(t, store.Exec(listen, march.Unix()+1, "already-recorded-after-cutoff"))
-	require.NoError(t, goose.Up(store.db, "."))
+	require.NoError(t, goose.UpTo(store.db, ".", 4))
 	period := db.NewWrappedPeriod(2024, loc, march)
 	period.MetadataSource = "active"
-	edition, err := store.CreateWrappedEdition(ctx, 1, "Partial edition", "v0.5.0-test", period, "plays")
-	require.NoError(t, err)
+	edition := seedLegacyWrappedEdition(t, store, period)
 	require.EqualValues(t, 2, edition.Totals.Plays)
 	require.Equal(t, db.WrappedLegacySourceScope, edition.SourceScope)
 	require.EqualValues(t, march.Unix()+1, edition.CutoffExclusive.Unix())
@@ -80,8 +80,7 @@ func TestWrappedArchiveUpgradePersistenceAndIsolation(t *testing.T) {
 		UPDATE navidrome_metadata_sync SET observed_at=200;`))
 	livePeriod := db.NewWrappedPeriod(2024, loc, jan.AddDate(2, 0, 0))
 	livePeriod.MetadataSource = "active"
-	regenerated, err := store.CreateWrappedEdition(ctx, 1, "Completed edition", "v0.6.0-test", livePeriod, "plays")
-	require.NoError(t, err)
+	regenerated := seedLegacyWrappedEdition(t, store, livePeriod)
 	require.NotEqual(t, edition.ID, regenerated.ID)
 	require.True(t, regenerated.Complete)
 	require.EqualValues(t, 5, regenerated.Totals.Plays)
@@ -125,7 +124,7 @@ func TestWrappedArchiveUpgradePersistenceAndIsolation(t *testing.T) {
 	require.ErrorIs(t, err, sql.ErrNoRows)
 	items, err := store.ListWrappedEditions(ctx, 1)
 	require.NoError(t, err)
-	require.Equal(t, []db.WrappedEdition{*regenerated}, items)
+	require.Equal(t, []db.WrappedEdition{regenerated}, items)
 	require.NoError(t, goose.DownTo(store.db, ".", 3))
 	count, err := store.Count("SELECT COUNT(*) FROM listens")
 	require.NoError(t, err)
@@ -139,4 +138,25 @@ func eraSourceCounts() []db.WrappedSourceCount {
 		{Client: "navidrome", Plays: 1, EstimatedSeconds: 200},
 		{Client: "third-party", Plays: 1, EstimatedSeconds: 200},
 	}
+}
+
+// Use the original v1 row shape when seeding archives before migration 020.
+func seedLegacyWrappedEdition(t *testing.T, store *Sqlite, period db.WrappedPeriod) db.WrappedEdition {
+	t.Helper()
+	snapshot, err := store.readWrappedSnapshot(t.Context(), period, "plays")
+	require.NoError(t, err)
+	payload, err := compressWrappedSnapshot(snapshot)
+	require.NoError(t, err)
+	edition := db.WrappedEdition{
+		ID: uuid.NewString(), GeneratedAt: time.Now().UTC(), ArchiveVersion: 1, AnnualSchema: snapshot.Report.SchemaVersion,
+		ApplicationVersion: "v0.5.0-test", Year: period.Year, Timezone: period.Timezone, RankBy: "plays",
+		CutoffExclusive: period.CutoffExclusive().UTC(), ObservedThrough: period.AsOf.UTC(), Complete: period.Complete,
+		SourceScope: db.WrappedLegacySourceScope, Totals: snapshot.Report.Totals, StorageBytes: int64(len(payload)),
+	}
+	info, err := json.Marshal(edition)
+	require.NoError(t, err)
+	require.NoError(t, store.Exec(`INSERT INTO wrapped_editions(id,user_id,name,created_at,info,payload)
+		VALUES (?,1,'Legacy fixture',?,?,?)`, edition.ID, edition.GeneratedAt.UnixNano(), string(info), payload))
+	edition.Name = "Legacy fixture"
+	return edition
 }

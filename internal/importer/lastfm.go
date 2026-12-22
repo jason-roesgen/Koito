@@ -105,6 +105,7 @@ func ImportLastFMFile(ctx context.Context, store importStore, mbzc mbz.MusicBrai
 			}
 
 			opts := catalog.SubmitListenOpts{
+				Ingestion:          "lastfm_import",
 				MbzCaller:          mbzc,
 				Artist:             track.Artist.Text,
 				ArtistMbzIDs:       []uuid.UUID{artistMbzID},

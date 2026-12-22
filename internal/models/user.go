@@ -14,10 +14,11 @@ const (
 )
 
 type User struct {
-	ID       int32    `json:"id"`
-	Username string   `json:"username"`
-	Role     UserRole `json:"role"` // 'admin' | 'user'
-	Password []byte   `json:"-"`
+	ID              int32    `json:"id"`
+	Username        string   `json:"username"`
+	Role            UserRole `json:"role"` // 'admin' | 'user'
+	ListeningSource string   `json:"-"`    // Set only when authenticating an ingestion key.
+	Password        []byte   `json:"-"`
 }
 
 type ApiKey struct {

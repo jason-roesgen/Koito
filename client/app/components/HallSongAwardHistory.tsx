@@ -1,7 +1,6 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { apiFetch } from "api/api";
-import { certificationTotal, type Certification, type CertificationMetric, type TrackCertifications } from "api/certifications";
+import { useCertificationBoard } from "~/hooks/useCertificationBoard";
+import { certificationTotal, type Certification, type CertificationMetric } from "api/certifications";
 import { AwardBadge, CertificationDate } from "./CertificationBoard";
 
 export default function HallSongAwardHistory({
@@ -28,11 +27,8 @@ export default function HallSongAwardHistory({
 }
 
 function History({ trackId, metric }: { trackId: number; metric: CertificationMetric }) {
-    const { data, isPending, isError, refetch, isFetching } = useQuery({
-        queryKey: ["certifications", "track", trackId, metric],
-        queryFn: () => apiFetch<TrackCertifications>(`/apis/web/v1/track/${trackId}/certifications`, { metric }),
-        retry: false,
-    });
+    const { query } = useCertificationBoard("track", trackId, metric);
+    const { data, isPending, isError, refetch, isFetching } = query;
 
     if (isPending) return <p className="mt-3 text-sm" role="status">Loading certification history…</p>;
     if (isError) {
@@ -46,6 +42,7 @@ function History({ trackId, metric }: { trackId: number; metric: CertificationMe
         );
     }
 
+    if (!data || !("track_id" in data)) return null;
     const [first] = data.history;
     if (!first || !data.current) return <p className="mt-3 text-sm">No certifications recorded.</p>;
 

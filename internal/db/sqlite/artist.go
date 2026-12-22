@@ -228,8 +228,25 @@ func (s *Sqlite) UpdateArtist(ctx context.Context, opts db.UpdateArtistOpts) err
 }
 
 func (s *Sqlite) DeleteArtist(ctx context.Context, id int32) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM artists WHERE id = ?`, id)
-	return err
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// Explicit artist deletion retains its historical cascade for releases
+	// credited solely to this artist. The orphan trigger only cleans up empty releases.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM releases WHERE id IN (
+		SELECT ar.release_id FROM artist_releases ar WHERE ar.artist_id = ?
+		AND NOT EXISTS (SELECT 1 FROM artist_releases other
+			WHERE other.release_id = ar.release_id AND other.artist_id <> ar.artist_id)
+	)`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM artists WHERE id = ?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Sqlite) DeleteArtistAlias(ctx context.Context, id int32, alias string) error {

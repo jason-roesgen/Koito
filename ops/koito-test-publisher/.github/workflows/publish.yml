@@ -1,0 +1,136 @@
+name: Publish immutable Koito ARM64 TEST candidate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: koito-test-sha-537492093811271a726e665f29cf93ae951087a5
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'jason-roesgen/koito-test-publisher' && github.ref == 'refs/heads/main' && github.actor == 'jason-roesgen' && github.triggering_actor == 'jason-roesgen'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      CANDIDATE: 537492093811271a726e665f29cf93ae951087a5
+      EXPECTED_TREE: a62687e081ac165e8450e8e21ef23e617955d8d3
+      IMAGE: ghcr.io/jason-roesgen/koito-test:sha-537492093811271a726e665f29cf93ae951087a5
+      VERSION: ci-arm64-537492093811
+      DOCKER_HOST: unix:///var/run/docker.sock
+      DOCKER_CONTEXT: ""
+    steps:
+      - name: Check out private publisher
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: publisher
+      - name: Check out approved Koito source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: jason-roesgen/Koito
+          ref: 537492093811271a726e665f29cf93ae951087a5
+          persist-credentials: false
+          path: source
+      - name: Verify native builder, record provenance and build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/koito-test/evidence" "$RUNNER_TEMP/koito-test/docker-config"
+          root="$RUNNER_TEMP/koito-test"
+          echo "KOITO_TEST_WORK=$root" >> "$GITHUB_ENV"
+          echo "DOCKER_CONFIG=$root/docker-config" >> "$GITHUB_ENV"
+          export DOCKER_CONFIG="$root/docker-config"
+          test "$(git -C source rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git -C source rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+          test -z "$(git -C source status --porcelain)"
+          case "$(uname -m):$(docker info --format '{{.OSType}}/{{.Architecture}}')" in
+            aarch64:linux/aarch64|aarch64:linux/arm64|arm64:linux/aarch64|arm64:linux/arm64) ;;
+            *) echo "::error::Native ARM64 runner and Docker daemon are required"; exit 1 ;;
+          esac
+          {
+            git -C source show -s --format='%H %T'
+            git -C publisher rev-parse HEAD
+            uname -a
+            docker version
+            docker buildx version
+            docker buildx inspect default
+          } > "$root/evidence/source-and-builder.txt"
+          docker buildx build --builder default --platform linux/arm64 --load --progress=plain \
+            --build-arg "KOITO_VERSION=$VERSION" \
+            --label org.opencontainers.image.source=https://github.com/jason-roesgen/koito-test-publisher \
+            --label org.opencontainers.image.url=https://github.com/jason-roesgen/Koito \
+            --label "org.opencontainers.image.revision=$CANDIDATE" \
+            --label "org.opencontainers.image.version=$VERSION" --tag "$IMAGE" source \
+            2>&1 | tee "$root/evidence/build.log"
+          image_id="$(docker image inspect --format '{{.Id}}' "$IMAGE")"
+          echo "TESTED_IMAGE_ID=$image_id" >> "$GITHUB_ENV"
+
+      - name: Test release packaging and exact image
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PYTHONDONTWRITEBYTECODE=1
+          python3 -m unittest discover -s publisher -p test_registry.py -v
+          python3 -m unittest discover -s source/.github/scripts -p test_release_packaging.py -v
+          python3 source/.github/scripts/docker_smoke.py --image "$TESTED_IMAGE_ID" \
+            --work-dir "$KOITO_TEST_WORK/before" --architecture arm64 \
+            --expected-revision "$CANDIDATE" --expected-version "$VERSION"
+          PYTHONPATH=source/.github/scripts python3 publisher/premiere_smoke.py "$TESTED_IMAGE_ID" \
+            | tee "$KOITO_TEST_WORK/evidence/premiere-before.log"
+
+      - name: Publish unique TEST tag and verify digest pull
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          test "$IMAGE" = "ghcr.io/jason-roesgen/koito-test:sha-$CANDIDATE"
+          test "$(docker image inspect --format '{{.Id}}' "$IMAGE")" = "$TESTED_IMAGE_ID"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          python3 publisher/registry.py absent
+          docker push "$IMAGE" 2>&1 | tee "$KOITO_TEST_WORK/evidence/push.log"
+          python3 publisher/registry.py verify > "$KOITO_TEST_WORK/evidence/registry.json"
+          python3 - "$KOITO_TEST_WORK/evidence" <<'PYTHON'
+          import json, pathlib, re, sys
+          path = pathlib.Path(sys.argv[1])
+          pushed = re.findall(r"^sha-[0-9a-f]{40}: digest: (sha256:[0-9a-f]{64}) ", (path / "push.log").read_text(), re.M)
+          registry = json.loads((path / "registry.json").read_text())
+          if pushed != [registry["manifest_digest"]]:
+              raise SystemExit("Push digest does not match the verified registry manifest")
+          PYTHON
+          reference="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["arm64_reference"])' "$KOITO_TEST_WORK/evidence/registry.json")"
+          docker pull --platform linux/arm64 "$reference"
+          observed="$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.opencontainers.image.version"}}' "$reference")"
+          test "$observed" = "linux/arm64 $TESTED_IMAGE_ID $CANDIDATE $VERSION"
+          echo "KOITO_TEST_DIGEST_REFERENCE=$reference" >> "$GITHUB_ENV"
+
+      - name: Repeat smoke tests on the immutable ARM64 reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PYTHONDONTWRITEBYTECODE=1
+          python3 source/.github/scripts/docker_smoke.py --image "$KOITO_TEST_DIGEST_REFERENCE" \
+            --work-dir "$KOITO_TEST_WORK/after" --architecture arm64 \
+            --expected-revision "$CANDIDATE" --expected-version "$VERSION"
+          PYTHONPATH=source/.github/scripts python3 publisher/premiere_smoke.py "$KOITO_TEST_DIGEST_REFERENCE" \
+            | tee "$KOITO_TEST_WORK/evidence/premiere-after.log"
+
+      - name: Preserve build and smoke evidence
+        if: always() && env.KOITO_TEST_WORK != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: koito-test-arm64-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.KOITO_TEST_WORK }}/evidence/
+            ${{ env.KOITO_TEST_WORK }}/before/evidence/
+            ${{ env.KOITO_TEST_WORK }}/after/evidence/
+          if-no-files-found: warn
+          retention-days: 7

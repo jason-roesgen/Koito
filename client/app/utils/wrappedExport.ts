@@ -1,3 +1,5 @@
+import { formatListeningDuration } from "./formatListeningDuration";
+import { wrappedDurationCoverage, wrappedDurationLabel, wrappedRankingMethod, wrappedWholeMinutes } from "./wrappedMetric";
 import { measure, profileNumber, profileShare, type ProfileSection } from "api/musicalProfile";
 import { profileChapterSelection, profileWorldKeys, type ProfileChapter } from "../components/wrapped/MusicalWorld";
 import { identityMonth, identityPercent, identityValue, type IdentityPattern } from "../components/wrapped/Identity";
@@ -19,6 +21,12 @@ export type ExportScene = { theme: string; title: string; lead?: string; note?: 
 const number = (value: number) => value.toLocaleString();
 const plays = (value: number) => `${number(value)} plays`;
 const duration = (value: number) => value > 0 ? durationLabel(value) : "Unavailable";
+
+function rankingDuration(item: WrappedRanking, defaultLabel = "Estimated listening"): Line {
+  return item.duration
+    ? { label: wrappedDurationLabel(item.duration), value: `${formatListeningDuration(item.duration.selected_ms)} · ${wrappedDurationCoverage(item.duration)}` }
+    : { label: defaultLabel, value: duration(item.estimated_seconds) };
+}
 
 export function awardTrack(report: WrappedYear, metric: CertificationMetric, tier?: "gold" | "platinum" | "diamond") {
   const best = report.certifications[metric].fastest;
@@ -55,11 +63,11 @@ function artistScene(report: WrappedYear, card: WrappedArtistCard, back: boolean
     { label: "Listening-time awards", value: counts("time") },
   ] : [
     { label: "Recorded plays", value: number(artist.plays) },
-    { label: "Estimated listening time", value: duration(artist.estimated_seconds) },
+    rankingDuration(artist, "Estimated listening time"),
   ];
   return {
     theme: `collectible-${finish}`, name: `artist-${card.rank}-${back ? "reverse" : "front"}`,
-    title: artist.name, lead: back ? `Recorded through ${date(cutoff)}` : `Personal rank #${card.rank} by ${report.rank_by === "time" ? "estimated listening time" : "plays"}`,
+    title: artist.name, lead: back ? `Recorded through ${date(cutoff)}` : `Personal rank #${card.rank} by ${wrappedRankingMethod(report.rank_by, report.generation?.duration_mode)}`,
     artwork: back ? undefined : artist.image, lines,
   };
 }
@@ -113,11 +121,12 @@ export function wrappedScene(report: WrappedYear, chapter: ExportChapter, storie
   const trackCatalog = report.historical_charts.track_catalog;
   const { totals, period, memories } = report;
   const ranking = (items: WrappedRanking[]) => items.map((item, index) => ({
-    label: `#${index + 1}  ${item.name}`, value: report.rank_by === "time" ? duration(item.estimated_seconds) : plays(item.plays), image: item.image,
+    label: `#${index + 1}  ${item.name}`, value: report.rank_by === "time" ? rankingDuration(item).value : plays(item.plays), image: item.image,
   }));
   const counts: Line[] = [
     { label: "Recorded plays", value: number(totals.plays) },
-    { label: "Estimated listening", value: totals.plays_with_known_duration ? listeningMinutesLabel(totals.estimated_seconds) : "Unavailable" },
+    report.duration ? { label: wrappedDurationLabel(report.duration), value: wrappedWholeMinutes(report.duration.selected_ms) }
+      : { label: "Estimated listening", value: totals.plays_with_known_duration ? listeningMinutesLabel(totals.estimated_seconds) : "Unavailable" },
     { label: "Active days", value: number(totals.active_days) }, { label: "Unique songs", value: number(totals.unique_tracks) },
     { label: "Unique artists", value: number(totals.unique_artists) }, { label: "Unique albums", value: number(totals.unique_albums) },
   ];
@@ -140,7 +149,7 @@ export function wrappedScene(report: WrappedYear, chapter: ExportChapter, storie
     return { ...scene, title: track.name, artwork: track.image, lead: `#${rank} · ${story?.headline ?? plays(track.plays)}`,
       monthly: months && [{ label: report.rank_by === "time" ? "Monthly estimated listening" : "Monthly plays",
         values: months.map(month => report.rank_by === "time" ? month.estimated_seconds : month.plays) }],
-      note: story?.evidence, lines: [{ label: "Recorded plays", value: number(track.plays) }, { label: "Estimated listening", value: duration(track.estimated_seconds) }] };
+      note: story?.evidence, lines: [{ label: "Recorded plays", value: number(track.plays) }, rankingDuration(track)] };
   }
   if (chapter.theme === "album-score" && report.album_scores?.top.length) {
     const { top, eligible_albums } = report.album_scores;
@@ -179,7 +188,7 @@ export function wrappedScene(report: WrappedYear, chapter: ExportChapter, storie
     case "intro":
       return { ...scene, artwork: tracks[0]?.image, lead: totals.plays ? "Your recorded listening, in review" : "No recorded plays for this year" };
     case "totals":
-      return { ...scene, lead: `${totals.active_days} active days`, lines: counts };
+      return { ...scene, lead: `${totals.active_days} active days`, note: report.duration && wrappedDurationCoverage(report.duration), lines: counts };
     case "bookends": {
       const moments = [report.bookends.first, report.bookends.last];
       return { ...scene, lines: moments.flatMap((moment, i) => {
@@ -192,7 +201,8 @@ export function wrappedScene(report: WrappedYear, chapter: ExportChapter, storie
     case "track":
     case "artist":
     case "album":
-      return { ...scene, lines: ranking(chapter.theme === "track" ? tracks : chapter.theme === "artist" ? artists : albums) };
+      return { ...scene, lead: `Ranked by ${wrappedRankingMethod(report.rank_by, report.generation?.duration_mode)}`,
+        lines: ranking(chapter.theme === "track" ? tracks : chapter.theme === "artist" ? artists : albums) };
     case "artist-collection": {
       const card = memories.artist_cards.find(row => row.artist_id === selection.artistID) ?? memories.artist_cards.at(-1);
       return card ? artistScene(report, card, Boolean(selection.back)) : scene;
@@ -212,7 +222,7 @@ export function wrappedScene(report: WrappedYear, chapter: ExportChapter, storie
       const frame = charts.periods.find(item => item.start === selection.chartStart) ?? [...charts.periods].reverse().find(item => item.tracks.length || item.artists.length);
       const kind = selection.chartKind ?? "tracks";
       const catalog = kind === "tracks" ? trackCatalog : report.historical_charts.artist_catalog;
-      return { ...scene, lead: frame ? `${frequency === "monthly" ? "Month" : "Week"} of ${frame.start} · ${kind === "tracks" ? "Songs" : "Artists"}${frame.partial ? " · in progress" : ""}` : "No chart", lines: frame?.[kind].map((row, i) => ({
+      return { ...scene, lead: frame ? `${frequency === "monthly" ? "Month" : "Week"} of ${frame.start} · ${kind === "tracks" ? "Songs" : "Artists"}${frame.partial ? " · in progress" : ""} · ${wrappedRankingMethod(report.rank_by)}` : "No chart", lines: frame?.[kind].map((row, i) => ({
         label: `#${i + 1} ${catalog[row.id]?.name ?? "Unknown"}`, value: report.rank_by === "time" ? duration(row.estimated_seconds) : plays(row.plays), image: catalog[row.id]?.image,
       })) ?? [] };
     }
@@ -298,15 +308,16 @@ export function wrappedScene(report: WrappedYear, chapter: ExportChapter, storie
     }
     case "finale":
     case "summary-rankings":
-      return { ...scene, title: `Your ${period.year} highlights`, artwork: tracks[0]?.image, lines: [
+      return { ...scene, title: `Your ${period.year} highlights`, artwork: tracks[0]?.image, note: report.duration && wrappedDurationCoverage(report.duration), lines: [
         { label: "Top song", value: tracks[0]?.name ?? "Unavailable", image: tracks[0]?.image },
         { label: "Top artist", value: artists[0]?.name ?? "Unavailable", image: artists[0]?.image },
         { label: "Top album", value: albums[0]?.name ?? "Unavailable", image: albums[0]?.image },
         ...counts.slice(0, 3),
       ] };
     case "summary-awards":
-      return { ...scene, title: `Your ${period.year} awards`, lead: `${plays(totals.plays)} · ${duration(totals.estimated_seconds)} estimated`,
-        artwork: tracks[0]?.image, lines: [...awardLines("plays"), ...awardLines("time")], monthly: [monthlyAwards("plays"), monthlyAwards("time")] };
+      return { ...scene, title: `Your ${period.year} awards`, lead: `${plays(totals.plays)} · ${report.duration ? `${counts[1].value} (${counts[1].label.toLowerCase()})` : `${duration(totals.estimated_seconds)} estimated`}`,
+        artwork: tracks[0]?.image, note: report.duration && wrappedDurationCoverage(report.duration),
+        lines: [...awardLines("plays"), ...awardLines("time")], monthly: [monthlyAwards("plays"), monthlyAwards("time")] };
     default:
       return scene;
   }
@@ -465,7 +476,7 @@ export function createWrappedArtworkCache(signal: AbortSignal) {
 }
 
 export async function renderWrappedPNG(scene: ExportScene, shape: ExportShape, year: number, signal: AbortSignal, synthetic = false,
-  cachedArtwork?: ExportArtworkLoader): Promise<Blob> {
+  cachedArtwork?: ExportArtworkLoader, provenance?: string): Promise<Blob> {
   const [width, height] = exportSizes[shape];
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -525,6 +536,7 @@ export async function renderWrappedPNG(scene: ExportScene, shape: ExportShape, y
     const artSize = shape === "portrait" ? 525 : shape === "landscape" ? 575 : identityCard ? 335 : 390;
     const textWidth = width - pad * 2 - (largeArt && shape !== "portrait" ? artSize + 48 : 0);
     let y = pad + 65;
+    if (provenance) y = text(provenance, pad, pad + 40, width - pad * 2 - (awardSummary ? 145 : 0), 23, 500, colors.ink, 2) + 26;
     y = text(scene.title, pad, y, textWidth, shape === "square" ? 70 : 83, 850, colors.ink, 3) + 18;
     if (scene.lead) y = text(scene.lead, pad, y, textWidth, 37, 720, colors.accent, identityCard ? 3 : 2) + 14;
     if (scene.note) y = text(scene.note, pad, y, textWidth, 25, 500, colors.ink, 2) + 14;

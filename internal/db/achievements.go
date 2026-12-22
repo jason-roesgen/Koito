@@ -81,6 +81,7 @@ type AchievementSummary struct {
 }
 
 type AchievementHistory struct {
+	Sources *[]string `json:"sources,omitempty"`
 	AchievementSummary
 	Metric       string             `json:"metric"`
 	Month        string             `json:"month"`

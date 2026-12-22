@@ -101,13 +101,13 @@ func TestStatsHandlerEmptyToPopulated(t *testing.T) {
 			t.Fatalf("incorrect stats after %d ingested listens: %+v", count, result)
 		}
 	}
-	if err := store.DeleteListen(ctx, 1, first.Add(2*time.Second)); err != nil {
+	if err := store.DeleteListen(ctx, 1, 1, first.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if result := readStats(t, handler, request); result.ListenCount != 1 || result.MinutesListened != 3 {
 		t.Fatalf("cached stats survived deletion: %+v", result)
 	}
-	if err := store.DeleteListen(ctx, 1, first.Add(time.Second)); err != nil {
+	if err := store.DeleteListen(ctx, 1, 1, first.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if result := readStats(t, handler, request); result != (StatsResponse{}) {
@@ -160,7 +160,7 @@ func TestStatsHandlerSameCountReplacement(t *testing.T) {
 	if before := readStats(t, handler, request); before.ListenCount != 1 || before.MinutesListened != 3 {
 		t.Fatalf("incorrect initial stats: %+v", before)
 	}
-	if err := store.DeleteListen(ctx, tracks[0], at); err != nil {
+	if err := store.DeleteListen(ctx, 1, tracks[0], at); err != nil {
 		t.Fatal(err)
 	}
 	// Deliberately do not request statistics between these mutations.
@@ -187,7 +187,7 @@ func TestStatsHandlerSameCountCatalogChanges(t *testing.T) {
 	if before.ListenCount != 2 || before.TrackCount != 1 || before.AlbumCount != 1 || before.ArtistCount != 1 {
 		t.Fatalf("incorrect initial counts: %+v", before)
 	}
-	if err := store.DeleteListen(ctx, tracks[0], at); err != nil {
+	if err := store.DeleteListen(ctx, 1, tracks[0], at); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SaveListen(ctx, db.SaveListenOpts{TrackID: tracks[1], UserID: 1, Time: at}); err != nil {

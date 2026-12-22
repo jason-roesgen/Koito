@@ -34,11 +34,13 @@ type HallArtist struct {
 }
 
 type HallOfFameOpts struct {
+	Scope                                  *AnalyticsScope
 	View, Query, Tier, Sort, Order, Metric string
 	Page                                   int
 }
 
 type HallOfFame struct {
+	Sources          *[]string      `json:"sources,omitempty"`
 	Counts           map[string]int `json:"counts"`
 	CertifiedSongs   int            `json:"certified_songs"`
 	CertifiedArtists int            `json:"certified_artists"`

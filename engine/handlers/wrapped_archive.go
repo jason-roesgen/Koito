@@ -23,16 +23,10 @@ import (
 
 const wrappedArchiveCreateTimeout = 90 * time.Second
 
-func WrappedArchiveRoutes(router chi.Router, store db.WrappedArchiveStore, version string) {
+func WrappedArchiveRoutes(router chi.Router, store db.WrappedArchiveStore, version string, premiere *WrappedPremiere) {
 	createSlot := make(chan struct{}, 1)
 	router.Route("/wrapped/editions", func(r chi.Router) {
-		r.Use(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Cache-Control", "private, no-store")
-				w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-				next.ServeHTTP(w, r)
-			})
-		})
+		r.Use(wrappedArchiveHeaders)
 		r.Get("/", func(w http.ResponseWriter, r *http.Request) {
 			user := r.Context().Value(middleware.UserContextKey).(*models.User)
 			editions, err := store.ListWrappedEditions(r.Context(), user.ID)
@@ -40,12 +34,13 @@ func WrappedArchiveRoutes(router chi.Router, store db.WrappedArchiveStore, versi
 				writeWrappedArchiveError(w, r, err)
 				return
 			}
-			utils.WriteJSON(w, http.StatusOK, editions)
+			utils.WriteJSON(w, http.StatusOK, premiere.status(r, false).filterEditions(editions))
 		})
 		r.Post("/", func(w http.ResponseWriter, r *http.Request) {
 			user := r.Context().Value(middleware.UserContextKey).(*models.User)
 			loc := parseTZ(r)
-			now := time.Now().In(loc)
+			state := premiere.status(r, false)
+			now := state.ServerTime.In(loc)
 			var body struct {
 				Name   string `json:"name"`
 				Year   int    `json:"year"`
@@ -57,6 +52,9 @@ func WrappedArchiveRoutes(router chi.Router, store db.WrappedArchiveStore, versi
 			name, valid := wrappedEditionName(body.Name)
 			if !valid || body.Year < 1 || body.Year > now.Year() || body.RankBy != "plays" && body.RankBy != "time" {
 				utils.WriteError(w, "invalid name, year or ranking metric", http.StatusBadRequest)
+				return
+			}
+			if state.block(w, body.Year) {
 				return
 			}
 			select {
@@ -83,11 +81,22 @@ func WrappedArchiveRoutes(router chi.Router, store db.WrappedArchiveStore, versi
 		r.Route("/{id}", func(r chi.Router) {
 			r.Get("/", func(w http.ResponseWriter, r *http.Request) {
 				withWrappedEdition(w, r, func(owner int32, id string) error {
-					edition, err := store.GetWrappedEdition(r.Context(), owner, id)
-					if err == nil {
-						utils.WriteJSON(w, http.StatusOK, edition)
+					state := premiere.status(r, false)
+					if state.Locked {
+						year, err := store.WrappedEditionYear(r.Context(), owner, id)
+						if err != nil || state.block(w, year) {
+							return err
+						}
 					}
-					return err
+					edition, err := store.GetWrappedEdition(r.Context(), owner, id)
+					if err != nil {
+						return err
+					}
+					if err := state.maskSnapshot(edition); err != nil {
+						return err
+					}
+					utils.WriteJSON(w, http.StatusOK, edition)
+					return nil
 				})
 			})
 			r.Patch("/", func(w http.ResponseWriter, r *http.Request) {
@@ -120,6 +129,14 @@ func WrappedArchiveRoutes(router chi.Router, store db.WrappedArchiveStore, versi
 				})
 			})
 		})
+	})
+}
+
+func wrappedArchiveHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		next.ServeHTTP(w, r)
 	})
 }
 

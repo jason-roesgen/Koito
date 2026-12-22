@@ -77,6 +77,7 @@ type config struct {
 	lastfmApiKey           string
 	subsonicEnabled        bool
 	wrappedSoundtrack      bool
+	wrappedPremiere        WrappedPremiereConfig
 	skipImport             bool
 	fetchImageDuringImport bool
 	allowedHosts           []string
@@ -91,6 +92,7 @@ type config struct {
 	loginGate              bool
 	forceTZ                *time.Location
 
+	spotifyImportExecution  bool
 	navidromeMetadata       bool
 	navidromeMetadataFolder string
 }
@@ -177,6 +179,7 @@ func loadConfig(getenv func(string) string, version string) (*config, error) {
 	cfg.subsonicEnabled = cfg.subsonicUrl != "" && cfg.subsonicParams != ""
 	cfg.wrappedSoundtrack = cfg.subsonicEnabled && parseBool(getenv("KOITO_WRAPPED_SOUNDTRACK"))
 	cfg.navidromeMetadata = cfg.subsonicEnabled && parseBool(getenv("KOITO_NAVIDROME_METADATA"))
+	cfg.spotifyImportExecution = parseBool(getenv("KOITO_EXPERIMENTAL_SPOTIFY_IMPORT"))
 	cfg.navidromeMetadataFolder = strings.TrimSpace(getenv("KOITO_NAVIDROME_METADATA_FOLDER"))
 	if cfg.subsonicEnabled && (cfg.subsonicUrl == "" || cfg.subsonicParams == "") {
 		return nil, fmt.Errorf("loadConfig: invalid configuration: both %s and %s must be set in order to use subsonic image fetching", SUBSONIC_URL_ENV, SUBSONIC_PARAMS_ENV)
@@ -228,6 +231,11 @@ func loadConfig(getenv func(string) string, version string) (*config, error) {
 		if err != nil {
 			return nil, fmt.Errorf("forced timezone '%s' is not a valid timezone", getenv(FORCE_TZ))
 		}
+	}
+
+	cfg.wrappedPremiere, err = loadWrappedPremiere(getenv)
+	if err != nil {
+		return nil, err
 	}
 
 	switch strings.ToLower(getenv(LOG_LEVEL_ENV)) {

@@ -1,8 +1,9 @@
-import Rewind from "~/components/rewind/Rewind";
+import { useQuery } from "@tanstack/react-query";
+import { durationLabels, fetchAnalytics, type AnalyticsRankings, type AnalyticsTrends } from "api/analytics";
+import Rewind, { type RewindDisplayStats } from "~/components/rewind/Rewind";
 import { type RewindStats } from "api/api";
 import { useEffect, useState } from "react";
-import type { LoaderFunctionArgs } from "react-router";
-import { useLoaderData, useLocation, useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { getRewindParams } from "~/utils/utils";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useAppContext } from "~/providers/AppProvider";
@@ -40,39 +41,77 @@ const parseParams = (
   return { year: month <= currentMonth ? currentYear : currentYear - 1, month };
 };
 
-export async function clientLoader({ request }: LoaderFunctionArgs) {
-  const url = new URL(request.url);
-  const isYtd = url.searchParams.get("period") === "ytd";
-  const now = new Date();
-  const { year, month } = isYtd
-    ? { year: now.getFullYear(), month: undefined }
-    : parseParams(url.searchParams);
-  const params = new URLSearchParams();
-  const rankBy: "plays" | "time" = url.searchParams.get("rank_by") === "time" ? "time" : "plays";
-  params.set("rank_by", rankBy);
-  if (isYtd) {
-    params.set("from", String(Math.floor(new Date(year, 0, 1).getTime() / 1000)));
-    params.set("to", String(Math.floor(now.getTime() / 1000)));
-  } else {
-    params.set("year", String(year));
-    if (month) params.set("month", String(month));
-  }
-  const res = await fetch(`/apis/web/v1/summary?${params}`);
-  if (!res.ok) throw new Response("Failed to load summary", { status: 500 });
-
-  const stats: RewindStats = await res.json();
-  stats.title = isYtd
-    ? `Your ${year} Year to Date`
-    : `Your ${month && month > 0 ? months[month - 1] + " " : ""}${year} Rewind`;
-  return { stats, year, month, isYtd, rankBy, asOf: now.toISOString() };
-}
-
 export default function RewindPage() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { stats, year: loadedYear, month: loadedMonth, isYtd, rankBy, asOf } = useLoaderData<typeof clientLoader>();
-  const { firstActivity } = useAppContext();
+  const { firstActivity, analytics } = useAppContext();
+  const search = new URLSearchParams(location.search);
+  const isYtd = search.get("period") === "ytd";
+  const { year: loadedYear, month: loadedMonth } = isYtd ? { year: new Date().getFullYear(), month: undefined } : parseParams(search);
+  const rankBy = search.get("rank_by") === "time" ? "time" : "plays";
+  const personal = analytics.current.id !== "legacy";
+  const mode = rankBy === "time" ? analytics.duration : "estimated";
+  const key = ["analytics", "rewind", analytics.key, analytics.current.id, isYtd, loadedYear, loadedMonth];
+  const calendar = new URLSearchParams();
+  if (isYtd) calendar.set("period", "ytd");
+  else {
+    calendar.set("year", String(loadedYear));
+    if (loadedMonth) calendar.set("month", String(loadedMonth));
+  }
+  const title = isYtd ? `Your ${loadedYear} Year to Date`
+    : `Your ${loadedMonth && months[loadedMonth - 1] ? months[loadedMonth - 1] + " " : ""}${loadedYear} Rewind`;
 
+  const history = useQuery({
+    queryKey: [...key, "trends"],
+    enabled: analytics.ready && personal,
+    queryFn: ({ signal }) => {
+      const filters = new URLSearchParams(calendar);
+      filters.set("step", loadedMonth ? "day" : "month");
+      return fetchAnalytics<AnalyticsTrends>("trends", analytics.current, filters, signal);
+    },
+  });
+  const trends = history.data;
+  const ranked = useQuery({
+    queryKey: [...key, "ranking", trends?.from, trends?.to, rankBy, mode],
+    enabled: personal && !!trends?.duration.events && !history.isError,
+    queryFn: async ({ signal }) => {
+      const result = await fetchAnalytics<AnalyticsRankings>("rankings", analytics.current, new URLSearchParams({
+        from: String(trends!.from), to: String(trends!.to),
+        limit: "5", rank_by: rankBy, duration_mode: mode,
+      }), signal);
+      if (result.rank_by !== rankBy || result.duration_mode !== mode) throw new Error("The returned ranking did not match the selection.");
+      return result.rankings;
+    },
+  });
+  const legacy = useQuery({
+    queryKey: ["rewind", isYtd, loadedYear, loadedMonth, rankBy],
+    enabled: analytics.ready && !personal,
+    queryFn: async ({ signal }) => {
+      const filters = new URLSearchParams(calendar);
+      filters.set("rank_by", rankBy);
+      if (isYtd) {
+        const now = new Date();
+        filters.delete("period");
+        filters.set("from", String(Math.floor(new Date(now.getFullYear(), 0, 1).getTime() / 1000)));
+        filters.set("to", String(Math.floor(now.getTime() / 1000)));
+      }
+      const response = await fetch(`/apis/web/v1/summary?${filters}`, { signal });
+      if (!response.ok) throw new Error("Could not load Rewind.");
+      const summary: RewindStats = await response.json();
+      return { ...summary, title };
+    },
+  });
+  const reportTitle = isYtd && personal && trends ? `Your ${trends.from_date.slice(0, 4)} Year to Date` : title;
+  const stats: RewindDisplayStats | undefined = !personal ? legacy.data : trends && {
+    title: reportTitle, top_artists: ranked.data?.artists?.items ?? [], top_albums: ranked.data?.albums?.items ?? [],
+    top_tracks: ranked.data?.tracks?.items ?? [], plays: trends.duration.events,
+    minutes_listened: 0, avg_minutes_listened_per_day: 0,
+    avg_plays_per_day: trends.duration.events / trends.calendar_days,
+    unique_tracks: trends.unique.tracks, unique_albums: trends.unique.albums, unique_artists: trends.unique.artists,
+    new_tracks: trends.first_recorded.tracks, new_albums: trends.first_recorded.albums, new_artists: trends.first_recorded.artists,
+  };
+  const loading = !analytics.ready || (personal ? history.isPending || (!!trends?.duration.events && ranked.isPending) : legacy.isPending);
+  const error = personal ? history.error ?? ranked.error : legacy.error;
   const [year, setYear] = useState(loadedYear);
   const [month, setMonth] = useState(loadedMonth);
   const [showYearly, setShowYearly] = useState(
@@ -118,7 +157,7 @@ export default function RewindPage() {
     );
   }
 
-  const pgTitle = `${stats.title} - Koito`;
+  const pgTitle = `${reportTitle} - Koito`;
 
   return (
     <div className="w-full min-h-screen">
@@ -178,8 +217,7 @@ export default function RewindPage() {
               <div className="grid grid-cols-2 gap-2">
                 {Array.from(
                   {
-                    length:
-                      new Date().getFullYear() - firstActivity.getFullYear(),
+                    length: Math.max(0, new Date().getFullYear() - firstActivity.getFullYear() + 1),
                   },
                   (_, index) => firstActivity.getFullYear() + index,
                 ).map((y) => (
@@ -213,7 +251,7 @@ export default function RewindPage() {
               </select>
               {rankBy === "time" && (
                 <p className="text-sm text-(--color-fg-secondary)">
-                  Estimated from track durations per play. Unknown durations count as zero.
+                  {personal ? `${durationLabels[analytics.duration]} listening time · ${analytics.current.label}` : "Estimated from track durations per play. Unknown durations count as zero."}
                 </p>
               )}
             </div>
@@ -265,11 +303,16 @@ export default function RewindPage() {
           </div>
           {isYtd && (
             <p className="text-sm text-(--color-fg-secondary) text-center">
-              January 1 – {new Date(asOf).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" })}
-              {" · Your local timezone · Through the time this summary loaded"}
+              January 1 – {(trends ? new Date(trends.to_date) : new Date()).toLocaleDateString(undefined, {
+                year: "numeric", month: "long", day: "numeric", timeZone: trends ? "UTC" : undefined,
+              })}
+              {trends ? ` · ${trends.timezone} · Through the time this summary loaded` : " · Your local timezone · Through the time this summary loaded"}
             </p>
           )}
-          {stats && <Rewind stats={stats} rankBy={rankBy} includeTime={showTime || rankBy === "time"} />}
+          {personal && <p className="text-sm">{analytics.current.label} · First recorded in this source selection</p>}
+          {error ? <p role="alert">{error.message}</p> : loading ? <p role="status">Loading Rewind…</p>
+            : stats && <Rewind stats={stats} personal={personal ? trends : undefined} mode={personal ? analytics.duration : undefined}
+              rankBy={rankBy} includeTime={showTime || rankBy === "time"} />}
         </div>
       </div>
     </div>

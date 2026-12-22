@@ -66,11 +66,12 @@ Read-only APIs, protected by the existing login gate:
 
 - `GET /apis/web/v1/track/{id}/certifications` (add `?metric=time` for time awards)
 - `GET /apis/web/v1/artist/{id}/certifications` (add `?metric=time` for time awards)
-- `GET /apis/web/v1/milestones`
+- `GET /apis/web/v1/milestones` for instance-wide history
+- `GET /apis/web/v1/analytics/milestones` for the signed-in listener, with optional repeated `source` filters and canonical `sources` in the response
 
 No database migration is needed. Calculations stream the relevant listens; runtime
 grows with history size. The milestone endpoint supplies totals and crossing dates
-in one query. Demo mode uses the same rules and includes examples of all tiers,
+in one query. Personal all-recorded mode uses every stored source for the signed-in listener. Combined modes apply both thresholds to the union of their events. Selecting a different listening-duration mode leaves milestone estimates and thresholds unchanged. Demo mode uses the same rules and includes examples of all tiers,
 including a song below Gold and one at 1,200 plays with Diamond in its history.
 
 Validation:

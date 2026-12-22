@@ -10,6 +10,21 @@ import (
 )
 
 func (s *Sqlite) GetTrackCertifications(ctx context.Context, id int32, metric string) (*db.TrackCertifications, error) {
+	return s.getTrackCertifications(ctx, id, metric, nil)
+}
+
+func (s *Sqlite) GetScopedTrackCertifications(ctx context.Context, scope db.AnalyticsScope, id int32, metric string) (*db.TrackCertifications, error) {
+	return s.getTrackCertifications(ctx, id, metric, &scope)
+}
+
+func certificationEventFilter(scope *db.AnalyticsScope, cutoff int64) (string, []any, error) {
+	if scope != nil {
+		return analyticsEventFilter(*scope, -1<<63, cutoff)
+	}
+	return "l.listened_at <= ?", []any{cutoff}, nil
+}
+
+func (s *Sqlite) getTrackCertifications(ctx context.Context, id int32, metric string, scope *db.AnalyticsScope) (*db.TrackCertifications, error) {
 	var title string
 	var duration int64
 	// A single read transaction keeps the duration and the list of listens in sync.
@@ -25,7 +40,11 @@ func (s *Sqlite) GetTrackCertifications(ctx context.Context, id int32, metric st
 		return nil, err
 	}
 	track := newTrackCertification(id, title, metric)
-	rows, err := tx.QueryContext(ctx, `SELECT listened_at FROM listens WHERE track_id = ? AND listened_at <= ? ORDER BY listened_at`, id, time.Now().Unix())
+	filter, args, err := certificationEventFilter(scope, time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT l.listened_at FROM listens l WHERE l.track_id=? AND `+filter+` ORDER BY l.listened_at`, append([]any{id}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -44,27 +63,47 @@ func (s *Sqlite) GetTrackCertifications(ctx context.Context, id int32, metric st
 }
 
 func (s *Sqlite) GetArtistCertifications(ctx context.Context, id int32, metric string) (*db.ArtistCertifications, error) {
+	return s.getCollectionCertifications(ctx, db.AnalyticsEntity{Kind: "artist", ID: id}, metric, nil)
+}
+
+func (s *Sqlite) GetScopedCollectionCertifications(ctx context.Context, scope db.AnalyticsScope, entity db.AnalyticsEntity, metric string) (*db.ArtistCertifications, error) {
+	return s.getCollectionCertifications(ctx, entity, metric, &scope)
+}
+
+func (s *Sqlite) getCollectionCertifications(ctx context.Context, entity db.AnalyticsEntity, metric string, scope *db.AnalyticsScope) (*db.ArtistCertifications, error) {
+	existsSQL := "SELECT 1 FROM artists WHERE id=?"
+	membership := "SELECT track_id FROM artist_tracks WHERE artist_id=?"
+	if entity.Kind == "album" {
+		existsSQL = "SELECT 1 FROM releases WHERE id=?"
+		membership = "SELECT id FROM tracks WHERE release_id=?"
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
 	var exists int
-	if err := s.db.QueryRowContext(ctx, "SELECT 1 FROM artists WHERE id = ?", id).Scan(&exists); err != nil {
+	if err := tx.QueryRowContext(ctx, existsSQL, entity.ID).Scan(&exists); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, db.ErrNotFound
 		}
 		return nil, err
 	}
+	filter, args, err := certificationEventFilter(scope, time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
 	board := &db.ArtistCertifications{Counts: map[string]int{"gold": 0, "platinum": 0, "diamond": 0}, Tracks: []*db.TrackCertifications{}}
-	// Pick one primary title per credited track before joining listens.
-	rows, err := s.db.QueryContext(ctx, `
+	// Resolve one title per track and keep each membership independent.
+	rows, err := tx.QueryContext(ctx, `
 		WITH credited AS MATERIALIZED (
-			SELECT t.id, t.duration, (
-				SELECT MIN(alias) FROM track_aliases WHERE track_id = t.id AND is_primary = 1
-			) AS title
-			FROM artist_tracks a JOIN tracks t ON t.id = a.track_id
-			WHERE a.artist_id = ?
+			SELECT t.id, t.duration, (SELECT MIN(alias) FROM track_aliases WHERE track_id=t.id AND is_primary=1) AS title
+			FROM tracks t WHERE t.id IN (`+membership+`)
 		)
 		SELECT t.id, t.title, l.listened_at, t.duration
-		FROM credited t JOIN listens l ON l.track_id = t.id
-		WHERE t.title IS NOT NULL AND l.listened_at <= ?
-		ORDER BY t.id, l.listened_at`, id, time.Now().Unix())
+		FROM credited t JOIN listens l ON l.track_id=t.id
+		WHERE t.title IS NOT NULL AND `+filter+`
+		ORDER BY t.id, l.listened_at`, append([]any{entity.ID}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +132,7 @@ func (s *Sqlite) GetArtistCertifications(ctx context.Context, id int32, metric s
 		return nil, err
 	}
 	finish()
-	return board, nil
+	return board, tx.Commit()
 }
 
 func newTrackCertification(id int32, title, metric string) *db.TrackCertifications {
@@ -112,6 +151,18 @@ func addCertificationListen(track *db.TrackCertifications, at time.Time, duratio
 }
 
 func (s *Sqlite) GetMilestoneHistory(ctx context.Context) (*db.MilestoneHistory, error) {
+	return s.milestoneHistory(ctx, "l.listened_at <= ?", []any{time.Now().Unix()})
+}
+
+func (s *Sqlite) GetScopedMilestoneHistory(ctx context.Context, scope db.AnalyticsScope) (*db.MilestoneHistory, error) {
+	filter, args, err := certificationEventFilter(&scope, time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	return s.milestoneHistory(ctx, filter, args)
+}
+
+func (s *Sqlite) milestoneHistory(ctx context.Context, filter string, args []any) (*db.MilestoneHistory, error) {
 	dates := func(targets []int64) []db.MilestoneDate {
 		result := make([]db.MilestoneDate, len(targets))
 		for i, target := range targets {
@@ -125,7 +176,7 @@ func (s *Sqlite) GetMilestoneHistory(ctx context.Context) (*db.MilestoneHistory,
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT l.listened_at, t.duration FROM listens l JOIN tracks t ON t.id = l.track_id
-		WHERE l.listened_at <= ? ORDER BY l.listened_at, l.track_id`, time.Now().Unix())
+		WHERE `+filter+` ORDER BY l.listened_at, l.track_id`, args...)
 	if err != nil {
 		return nil, err
 	}

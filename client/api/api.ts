@@ -41,6 +41,7 @@ async function handleJson<T>(r: Response): Promise<T> {
 export async function apiFetch<T>(
   path: string,
   params?: Record<string, string | number | undefined>,
+  signal?: AbortSignal,
 ): Promise<T> {
   let url = path;
   if (params) {
@@ -51,7 +52,7 @@ export async function apiFetch<T>(
     const qs = searchParams.toString();
     if (qs) url += "?" + qs;
   }
-  const r = await fetch(url);
+  const r = await fetch(url, { signal });
   return handleJson<T>(r);
 }
 
@@ -267,6 +268,9 @@ function getAlbum(id: number): Promise<Album> {
 }
 
 function deleteListen(listen: Listen): Promise<Response> {
+  if (listen.event_id) {
+    return fetch(`/apis/web/v1/listens?event_id=${encodeURIComponent(listen.event_id)}`, { method: "DELETE" });
+  }
   const ms = new Date(listen.time).getTime();
   const unix = Math.floor(ms / 1000);
   return fetch(
@@ -369,6 +373,8 @@ type Alias = {
   is_primary: boolean;
 };
 type Listen = {
+  source?: string;
+  event_id?: string;
   time: string;
   track: SimpleTrack;
 };

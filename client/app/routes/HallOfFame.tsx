@@ -1,5 +1,9 @@
 import { certificationTotal, type CertificationMetric, type HallOfFame as HallData } from "api/certifications";
-import { Form, Link, useLoaderData, useSearchParams, type LoaderFunctionArgs } from "react-router";
+import { Form, Link, useSearchParams } from "react-router";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { fetchAnalytics, type AnalyticsSource } from "api/analytics";
+import { useAppContext } from "~/providers/AppProvider";
 import { AwardBadge, CertificationDate } from "~/components/CertificationBoard";
 import CertificationMetricSwitch from "~/components/CertificationMetricSwitch";
 import HallSongAwardHistory from "~/components/HallSongAwardHistory";
@@ -7,31 +11,58 @@ import Image from "~/components/primitives/Image";
 import { AchievementMonthView } from "~/components/AchievementMonthView";
 import type { AchievementHistory } from "api/achievements";
 
-export async function clientLoader({ request }: LoaderFunctionArgs) {
-    const params = new URL(request.url).searchParams;
-    if (params.get("view") === "history") {
-        const history = new URLSearchParams({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" });
-        for (const key of ["metric", "month", "page"]) {
-            const value = params.get(key);
-            if (value) history.set(key, value);
-        }
-        const res = await fetch(`/apis/web/v1/hall-of-fame/history?${history}`, { signal: request.signal });
-        if (!res.ok) throw new Response("Failed to load certification history", { status: res.status });
-        return { history: (await res.json()) as AchievementHistory };
-    }
-    const res = await fetch(`/apis/web/v1/hall-of-fame?${params}`, {
-        signal: request.signal,
-    });
-    if (!res.ok) throw new Response("Failed to load Hall of Fame", { status: res.status });
-    return { directory: (await res.json()) as HallData };
-}
-
 export default function HallOfFame() {
-    const data = useLoaderData<typeof clientLoader>();
-    return data.history ? <AchievementMonthView data={data.history} /> : <HallDirectory data={data.directory} />;
+    const { analytics } = useAppContext();
+    const [params, setParams] = useSearchParams();
+    const scopeKey = `${analytics.key ?? ""}:${analytics.current.id}`;
+    const [previousScope, setPreviousScope] = useState<string>();
+    const changing = previousScope !== undefined && previousScope !== scopeKey;
+    const personal = analytics.current.id !== "legacy";
+    const history = params.get("view") === "history";
+
+    useEffect(() => {
+        if (!analytics.ready) return;
+        if (changing && params.get("page") !== "1" && params.has("page")) {
+            const next = new URLSearchParams(params);
+            next.set("page", "1");
+            setParams(next, { replace: true });
+        }
+        setPreviousScope(scopeKey);
+    }, [analytics.ready, changing, params, scopeKey, setParams]);
+
+    const filters = new URLSearchParams();
+    const allowed = history ? ["month", "metric", "page"] : ["view", "q", "tier", "sort", "order", "metric", "page"];
+    for (const key of allowed) {
+        const value = params.get(key);
+        if (value) filters.set(key, value);
+    }
+    if (history) filters.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+
+    const query = useQuery<{ history: AchievementHistory } | { directory: HallData }>({
+        queryKey: ["analytics", "hall-of-fame", scopeKey, history, filters.toString()],
+        enabled: analytics.ready && !changing,
+        queryFn: async ({ signal }) => {
+            const path = history ? "hall-of-fame/history" : "hall-of-fame";
+            if (personal) return history
+                ? { history: await fetchAnalytics<AchievementHistory & { sources: AnalyticsSource[] }>(path, analytics.current, filters, signal) }
+                : { directory: await fetchAnalytics<HallData & { sources: AnalyticsSource[] }>(path, analytics.current, filters, signal) };
+            const res = await fetch(`/apis/web/v1/${path}?${filters}`, { signal });
+            if (!res.ok) throw new Error("Could not load Hall of Fame.");
+            return history ? { history: await res.json() } : { directory: await res.json() };
+        },
+    });
+    if (changing || !analytics.ready || query.isPending || query.isError) return (
+        <main className="w-11/12 max-w-[1100px] mx-auto py-8 sm:py-12">
+            <h1 className="text-3xl sm:text-4xl font-bold">Hall of Fame</h1>
+            {query.isError ? <p role="alert">{query.error.message}</p> : <p role="status">Loading certifications…</p>}
+        </main>
+    );
+    return "history" in query.data
+        ? <AchievementMonthView data={query.data.history} scopeLabel={analytics.current.label} />
+        : <HallDirectory key={scopeKey} data={query.data.directory} scopeLabel={analytics.current.label} />;
 }
 
-function HallDirectory({ data }: { data: HallData }) {
+function HallDirectory({ data, scopeLabel }: { data: HallData; scopeLabel: string }) {
     const [params, setParams] = useSearchParams();
     const view = params.get("view") === "songs" ? "songs" : "artists";
     const tier = params.get("tier") || "";
@@ -49,7 +80,7 @@ function HallDirectory({ data }: { data: HallData }) {
         <main className="w-11/12 max-w-[1100px] mx-auto py-8 sm:py-12 min-w-0">
             <h1 className="text-3xl sm:text-4xl font-bold">Hall of Fame</h1>
             <p className="mt-3 text-(--color-fg-secondary)">
-                Your personal listening awards, across all recorded history.
+                {scopeLabel} · Lifetime certification history
             </p>
             <div className="mt-6"><CertificationMetricSwitch value={metric} onChange={value => update({ metric: value })} /></div>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 my-6" aria-label="All-time certification totals">
@@ -68,7 +99,7 @@ function HallDirectory({ data }: { data: HallData }) {
             </div>
             <p className="text-sm text-(--color-fg-secondary)">
                 Each song counts once under its current certificate. Collaborations count for every credited artist.
-                Counters show all-time totals for the selected metric.
+                Counters use the selected source and award metric. Listening-time awards use catalog estimates.
             </p>
             <nav aria-label="Hall of Fame sections" className="card flex flex-wrap gap-3 my-4 w-fit p-2">
                 {(["artists", "songs"] as const).map(tab => (

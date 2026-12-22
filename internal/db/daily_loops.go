@@ -20,6 +20,7 @@ type DailyLoop struct {
 
 type DailyLoopOpts struct {
 	Timezone           *time.Location
+	Scope              *AnalyticsScope
 	Query, Sort, Order string
 	From, To           string // Inclusive local calendar dates, in YYYY-MM-DD format.
 	Page               int

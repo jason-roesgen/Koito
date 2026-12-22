@@ -10,6 +10,7 @@ import ExportModal from "./ExportModal";
 import About from "./About";
 import DashboardSettings from "./DashboardSettings";
 import NavidromeMetadata from "./NavidromeMetadata";
+import ListeningSources from "./ListeningSources";
 
 interface Props {
   open: boolean;
@@ -18,6 +19,7 @@ interface Props {
 
 export default function SettingsModal({ open, setOpen }: Props) {
   const { user, updateAvailable } = useAppContext();
+  const demo = import.meta.env.DEV && import.meta.env.VITE_KOITO_DEMO === "true";
 
   const triggerClasses =
     "px-1 sm:px-4 py-2 w-full hover-bg-secondary " +
@@ -43,16 +45,9 @@ export default function SettingsModal({ open, setOpen }: Props) {
           <TabsTrigger className={triggerClasses} value="Account">
             Account
           </TabsTrigger>
-          {user && (
-            <>
-              <TabsTrigger className={triggerClasses} value="API Keys">
-                API Keys
-              </TabsTrigger>
-              <TabsTrigger className={triggerClasses} value="Export">
-                Export
-              </TabsTrigger>
-            </>
-          )}
+          {user && <TabsTrigger className={triggerClasses} value="API Keys">API Keys</TabsTrigger>}
+          {(user || demo) && <TabsTrigger className={triggerClasses} value="Export">Export</TabsTrigger>}
+          {(user || demo) && <TabsTrigger className={triggerClasses} value="Listening Sources">Listening Sources</TabsTrigger>}
           {user?.role === "admin" && <TabsTrigger className={triggerClasses} value="Metadata">Metadata</TabsTrigger>}
           <TabsTrigger
             className={`${triggerClasses} inline-flex items-center gap-2`}
@@ -78,8 +73,11 @@ export default function SettingsModal({ open, setOpen }: Props) {
           <ApiKeysModal />
         </TabsContent>
         <TabsContent value="Export" className={contentClasses}>
-          <ExportModal />
+          {(user || demo) && <ExportModal key={user?.id ?? "demo"} username={user?.username ?? "Demo listener"} userID={user?.id ?? 1} demo={demo} />}
         </TabsContent>
+        {(user || demo) && <TabsContent value="Listening Sources" className={contentClasses}>
+          <ListeningSources key={user?.id ?? "demo"} owner={user?.id} demo={demo} />
+        </TabsContent>}
         {user?.role === "admin" && <TabsContent value="Metadata" className={contentClasses}><NavidromeMetadata /></TabsContent>}
         <TabsContent value="About" className={contentClasses}>
           <About />

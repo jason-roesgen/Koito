@@ -13,6 +13,7 @@ import "./themes.css";
 import "./app.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "./providers/ThemeProvider";
+import AnalyticsScopeSelector from "./components/AnalyticsScopeSelector";
 import Sidebar from "./components/sidebar/Sidebar";
 import Footer from "./components/Footer";
 import { AppProvider } from "./providers/AppProvider";
@@ -97,6 +98,7 @@ export default function App() {
                     Synthetic demo · Fictional listening history · Read-only
                   </div>
                 )}
+                <AnalyticsScopeSelector />
                 <Outlet />
                 <Footer />
               </div>

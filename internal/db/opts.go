@@ -77,10 +77,18 @@ type SaveApiKeyOpts struct {
 }
 
 type SaveListenOpts struct {
-	TrackID int32
-	Time    time.Time
-	UserID  int32
-	Client  string
+	ListenedAtNanos *int32 // nil preserves the precision of legacy submissions
+	// Trusted ingress metadata. Set ReplayNamespace from the original ingestion context, never the current classification.
+	Source          string
+	Provenance      string
+	Ingestion       string
+	ReplayNamespace string
+	ExternalKey     string
+	MeasuredMS      *int64
+	TrackID         int32
+	Time            time.Time
+	UserID          int32
+	Client          string
 }
 
 type UpdateTrackOpts struct {
@@ -157,6 +165,7 @@ type TimeListenedOpts struct {
 }
 
 type GetExportPageOpts struct {
+	EventID    int64
 	UserID     int32
 	ListenedAt time.Time
 	TrackID    int32

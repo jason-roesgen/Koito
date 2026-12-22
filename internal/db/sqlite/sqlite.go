@@ -42,7 +42,16 @@ func New() (*Sqlite, error) {
 		return nil, fmt.Errorf("sqlite.New: goose: %w", err)
 	}
 
-	return &Sqlite{db: db}, nil
+	store := &Sqlite{db: db}
+	if err := store.pruneSpotifyPlans(context.Background(), time.Now().Unix()); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("sqlite.New: expire Spotify import plans: %w", err)
+	}
+	if err := store.pruneWrappedPreviews(context.Background()); err != nil {
+		store.Close(context.Background())
+		return nil, fmt.Errorf("sqlite.New: expire Wrapped previews: %w", err)
+	}
+	return store, nil
 }
 
 // NewInMemory opens an isolated in-memory SQLite database and runs migrations.
@@ -189,14 +198,22 @@ func (s *Sqlite) artistsWithAliasesForTrack(ctx context.Context, trackID int32) 
 		}
 		a.MbzID = parseNullableUUID(mbzID)
 		a.Image = parseNullableUUID(image)
-		aliases, err := s.getAliasesForEntity(ctx, "artist_aliases", "artist_id", a.ID)
+		artists = append(artists, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	for i := range artists {
+		aliases, err := s.getAliasesForEntity(ctx, "artist_aliases", "artist_id", artists[i].ID)
 		if err != nil {
 			return nil, err
 		}
-		a.Aliases = aliases
-		artists = append(artists, a)
+		artists[i].Aliases = aliases
 	}
-	return artists, rows.Err()
+	return artists, nil
 }
 
 // getAliasesForEntity fetches all aliases for an entity from the given alias table.
@@ -261,7 +278,7 @@ func cleanOrphanedEntries(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	// delete artist_releases where the artist has no tracks in that release;
-	// the trigger trg_delete_orphan_releases then removes fully-empty releases
+	// the orphan trigger then removes releases without credits or listening history
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM artist_releases
 		WHERE NOT EXISTS (

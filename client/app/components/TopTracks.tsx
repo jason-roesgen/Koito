@@ -1,3 +1,4 @@
+import type { AnalyticsRankingItem, RankingCardQuery } from "api/analytics";
 import { fetchRankingPeriod, rankingLinkParams } from "~/utils/chartCalendar";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -11,6 +12,7 @@ import TopItemList, { TopItemListSkeleton } from "./TopItemList";
 import CardHeader from "./primitives/CardHeader";
 
 interface Props {
+  scoped?: RankingCardQuery;
   rankBy?: "plays" | "time";
   limit: number;
   period: string;
@@ -31,6 +33,7 @@ const getTopTracks = (args: {
     apiFetch<PaginatedResponse<Ranked<Track>>>("/apis/web/v1/top/tracks", { ...args, ...timeframe }));
 
 const TopTracks = (props: Props) => {
+  const { scoped } = props;
   const args = {
     limit: props.limit,
     period: props.period,
@@ -39,11 +42,13 @@ const TopTracks = (props: Props) => {
     page: 0,
     rank_by: props.rankBy ?? "plays",
   };
-  const { isPending, isError, data, error } = useQuery({
+  const legacy = useQuery({
+    enabled: !scoped,
     queryKey: ["top/tracks", args],
     queryFn: () => getTopTracks(args),
   });
 
+  const { isPending, isError, data, error } = scoped ?? legacy;
   const header = "Top tracks";
 
   if (isPending) {
@@ -59,13 +64,13 @@ const TopTracks = (props: Props) => {
     return (
       <div className={props.className}>
         <CardHeader isOffset>{header}</CardHeader>
-        <p className="error">Error: {error.message}</p>
+        <p role="alert" className="error">Error: {error?.message}</p>
       </div>
     );
   }
-  if (!data.items) return;
+  if (!data?.items) return;
 
-  const params = rankingLinkParams({ ...args, ...data.timeframe });
+  const params = rankingLinkParams({ ...args, ...legacy.data?.timeframe });
   const chartLink = `/chart/top/tracks?${params}`;
   params.set("limit", "100");
   const slug = `/chart/top/tracks?${params}`;
@@ -75,11 +80,11 @@ const TopTracks = (props: Props) => {
       <div className={props.className}>
         <CardHeader
           isOffset
-          to={chartLink}
+          to={scoped ? scoped.chartHref : chartLink}
         >
           {header}
         </CardHeader>
-        <p className="ml-6 mt-6">Nothing to show</p>
+        <p className="ml-6 mt-6">No listens match this source and period.</p>
       </div>
     );
   }
@@ -88,18 +93,18 @@ const TopTracks = (props: Props) => {
     <div className={props.className}>
       <CardHeader
         isOffset
-        to={chartLink}
+        to={scoped ? scoped.chartHref : chartLink}
       >
         {header}
       </CardHeader>
       <div className="mt-7">
-        <TopItemList
+        <TopItemList<Ranked<Track | AnalyticsRankingItem>>
           rankBy={props.rankBy}
           ranked
           type="track"
           data={data}
           separators
-          slug={slug}
+          slug={scoped ? scoped.chartHref : slug}
           showSeeMore={props.showSeeMore}
         />
       </div>

@@ -1,3 +1,4 @@
+import type { RankingCardQuery } from "api/analytics";
 import { fetchRankingPeriod, rankingLinkParams } from "~/utils/chartCalendar";
 import { rankingLabel } from "~/utils/ranking";
 import {
@@ -13,6 +14,7 @@ import { Link } from "react-router";
 import { TopCardSkeleton } from "./skeletons/TopCardSkeleton";
 
 interface Props {
+  scoped?: RankingCardQuery;
   rankBy?: "plays" | "time";
   period: string;
 }
@@ -21,16 +23,18 @@ const getTopArtists = (args: { limit: number; period: string; page: number }) =>
   fetchRankingPeriod(args.period, timeframe =>
     apiFetch<PaginatedResponse<Ranked<Artist>>>("/apis/web/v1/top/artists", { ...args, ...timeframe }));
 
-export default function TopArtistsCard({ period, rankBy = "plays" }: Props) {
+export default function TopArtistsCard({ period, rankBy = "plays", scoped }: Props) {
   const numItems = 5;
 
   const args = { limit: numItems, period, page: 0, rank_by: rankBy };
-  const { isPending, isError, data, error } = useQuery({
+  const legacy = useQuery({
+    enabled: !scoped,
     queryKey: ["top/artists", args],
     queryFn: () => getTopArtists(args),
   });
 
-  const chartLink = `/chart/top/artists?${rankingLinkParams({ ...args, ...data?.timeframe })}`;
+  const { isPending, isError, data, error } = scoped ?? legacy;
+  const chartLink = `/chart/top/artists?${rankingLinkParams({ ...args, ...legacy.data?.timeframe })}`;
 
   const header = "Top artists";
 
@@ -39,28 +43,28 @@ export default function TopArtistsCard({ period, rankBy = "plays" }: Props) {
   } else if (isError) {
     return (
       <div className="w-[300px]">
-        <CardHeader to={chartLink} isOffset>
+        <CardHeader to={scoped ? scoped.chartHref : chartLink} isOffset>
           {header}
         </CardHeader>
-        <p className="error">Error: {error.message}</p>
+        <p role="alert" className="error">Error: {error?.message}</p>
       </div>
     );
   }
 
-  if (!data.items[0]) {
+  if (!data?.items[0]) {
     return (
       <div className="w-[348px]">
-        <CardHeader to={chartLink} isOffset>
+        <CardHeader to={scoped ? scoped.chartHref : chartLink} isOffset>
           {header}
         </CardHeader>
-        <p className="ml-6 mt-6">Nothing to show</p>
+        <p className="ml-6 mt-6">No listens match this source and period.</p>
       </div>
     );
   }
 
   return (
     <div>
-      <CardHeader to={chartLink} isOffset>
+      <CardHeader to={scoped ? scoped.chartHref : chartLink} isOffset>
         {header}
       </CardHeader>
       <div className="max-w-[350px] card">

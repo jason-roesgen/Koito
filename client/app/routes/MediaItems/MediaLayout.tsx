@@ -38,6 +38,7 @@ interface Props {
   mergeCleanerFunc: MergeSearchCleanerFunc;
   children: React.ReactNode;
   subContent: React.ReactNode;
+  listeningStats?: React.ReactNode;
 }
 
 export default function MediaLayout(props: Props) {
@@ -111,20 +112,21 @@ export default function MediaLayout(props: Props) {
               >
                 {props.title}
                 <span className="text-xl font-medium text-(--color-fg-secondary) pl-2">
-                  {props.rank !== 0 && `#${props.rank.toLocaleString()} by plays`}
+                  {!props.listeningStats && props.rank !== 0 && `#${props.rank.toLocaleString()} by plays`}
                 </span>
               </h5>
             </div>
             <div className="flex flex-col gap-1.5 items-start">
               {props.subContent}
-              {(props.listenCount > 0 || props.timeListened > 0) && (
+              {props.listeningStats}
+              {!props.listeningStats && (props.listenCount > 0 || props.timeListened > 0) && (
                 <p title="All-time totals. Listening time is estimated from known track durations.">
                   {rankBy === "time"
                     ? `${Math.floor(props.timeListened / 60).toLocaleString()} minutes (${props.listenCount.toLocaleString()} plays)`
                     : `${props.listenCount.toLocaleString()} plays (${Math.floor(props.timeListened / 60).toLocaleString()} minutes)`}
                 </p>
               )}
-              {props.firstListen > 0 && (
+              {!props.listeningStats && props.firstListen > 0 && (
                 <p title={new Date(props.firstListen * 1000).toLocaleString()}>
                   Listening since{" "}
                   {new Date(props.firstListen * 1000).toLocaleDateString()}

@@ -100,6 +100,14 @@ func (s *Sqlite) trackByTrackInfo(ctx context.Context, title string, releaseID i
 	if len(artistIDs) == 0 {
 		return 0, errors.New("trackByTrackInfo: no artist IDs provided")
 	}
+	// Count the same distinct IDs as the credit table. Preserve caller order
+	// for any subsequent insertion, where the first credit is primary.
+	primary, supplied := artistIDs[0], len(artistIDs)
+	if len(artistIDs) > 1 {
+		artistIDs = slices.Clone(artistIDs)
+		slices.Sort(artistIDs)
+		artistIDs = slices.Compact(artistIDs)
+	}
 	placeholders := strings.Repeat("?,", len(artistIDs))
 	placeholders = placeholders[:len(placeholders)-1]
 	query := fmt.Sprintf(`
@@ -118,6 +126,24 @@ func (s *Sqlite) trackByTrackInfo(ctx context.Context, title string, releaseID i
 	args[2+len(artistIDs)] = len(artistIDs)
 
 	var id int32
+	if supplied != len(artistIDs) {
+		// Previously these inputs always missed. Only extend reuse to a
+		// unique full credit match, never a guest superset or arbitrary tie.
+		query = "SELECT count(*),coalesce(min(id),0) FROM (" + query + `
+			AND (SELECT count(*) FROM artist_tracks c WHERE c.track_id=t.id)=?
+			AND sum(at2.is_primary)=1 AND max(CASE WHEN at2.is_primary THEN at2.artist_id END)=?)`
+		var count int
+		if err := s.db.QueryRowContext(ctx, query, append(args, len(artistIDs), primary)...).Scan(&count, &id); err != nil {
+			return 0, err
+		}
+		if count > 1 {
+			return 0, errors.New("trackByTrackInfo: ambiguous repeated credit match")
+		}
+		if count == 0 {
+			return 0, sql.ErrNoRows
+		}
+		return id, nil
+	}
 	return id, s.db.QueryRowContext(ctx, query, args...).Scan(&id)
 }
 
@@ -561,14 +587,20 @@ func (s *Sqlite) MergeTracks(ctx context.Context, fromId, toId int32) error {
 	}
 	defer tx.Rollback()
 
-	// check if tracks are in different releases
 	var fromRelease, toRelease int32
-	tx.QueryRowContext(ctx, `SELECT release_id FROM tracks WHERE id = ?`, fromId).Scan(&fromRelease)
-	tx.QueryRowContext(ctx, `SELECT release_id FROM tracks WHERE id = ?`, toId).Scan(&toRelease)
+	if err := tx.QueryRowContext(ctx, `SELECT release_id FROM tracks WHERE id = ?`, fromId).Scan(&fromRelease); err != nil {
+		return fmt.Errorf("MergeTracks: source: %w", err)
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT release_id FROM tracks WHERE id = ?`, toId).Scan(&toRelease); err != nil {
+		return fmt.Errorf("MergeTracks: destination: %w", err)
+	}
+	if fromId == toId {
+		return nil
+	}
 
-	// redirect all listens (ignore conflicts — same timestamp already exists for toId)
+	// Move each event intact, including independent listens recorded in the same second.
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE OR IGNORE listens SET track_id = ? WHERE track_id = ?`, toId, fromId); err != nil {
+		`UPDATE listens SET track_id = ? WHERE track_id = ?`, toId, fromId); err != nil {
 		return fmt.Errorf("MergeTracks: redirect listens: %w", err)
 	}
 

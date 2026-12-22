@@ -70,6 +70,7 @@ function chartHighlights(rowsByPeriod: WrappedChartEntry[][], frames: WrappedCha
 export function wrappedDemoCharts(
   rows: Listen[], tracks: Track[], artists: Artist[], year: number, asOf: Date,
   dates: Intl.DateTimeFormat, rankBy: WrappedYear["rank_by"], duration: (track: Track) => number,
+  featured?: { tracks: WrappedRanking[]; artists: WrappedRanking[] },
 ) {
   const january = new Date(0);
   january.setUTCFullYear(year, 0, 1);
@@ -118,7 +119,7 @@ export function wrappedDemoCharts(
   const top = (counts: Counts, catalog: typeof trackCatalog) => ranking(counts, rankBy).slice(0, 5).map(row => ({
     ...row, ...(catalog.get(row.id) ?? { name: "Unknown", image: "" }),
   }));
-  const topTracks = top(trackTotals, trackCatalog), topArtists = top(artistTotals, artistCatalog);
+  const topTracks = featured?.tracks ?? top(trackTotals, trackCatalog), topArtists = featured?.artists ?? top(artistTotals, artistCatalog);
   const trackIDs = new Set(topTracks.map(track => track.id)), artistIDs = new Set(topArtists.map(artist => artist.id));
 
   function buildSeries(buckets: Bucket[]): WrappedChartSeries {

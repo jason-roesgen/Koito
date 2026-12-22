@@ -1,4 +1,5 @@
 import { useAppContext } from "~/providers/AppProvider";
+import type { RankingCardQuery } from "api/analytics";
 import { rankingLabel } from "~/utils/ranking";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -22,19 +23,23 @@ interface Props {
   artistId: number;
   name: string;
   period: string;
+  scoped?: RankingCardQuery;
 }
 
-export default function ArtistAlbums({ artistId, name }: Props) {
+export default function ArtistAlbums({ artistId, name, scoped }: Props) {
   const { dashboard: { rankBy } } = useAppContext();
-  const { isPending, isError, data, error } = useQuery({
+  const legacy = useQuery({
+    enabled: !scoped,
     queryKey: ["artist-albums", artistId, rankBy],
     queryFn: () => getArtistAlbums(artistId, rankBy),
   });
 
+  const { isPending, isError, data, error } = scoped ?? legacy;
+  const heading = scoped ? "Albums with credited tracks" : `Albums featuring ${name}`;
   if (isPending) {
     return (
       <div>
-        <CardHeader>Albums From This Artist</CardHeader>
+        <CardHeader>{heading}</CardHeader>
         <p>Loading...</p>
       </div>
     );
@@ -42,19 +47,19 @@ export default function ArtistAlbums({ artistId, name }: Props) {
   if (isError) {
     return (
       <div>
-        <CardHeader>Albums From This Artist</CardHeader>
-        <p className="error">Error:{error.message}</p>
+        <CardHeader>{heading}</CardHeader>
+        <p className="error">Error:{error?.message}</p>
       </div>
     );
   }
 
   return (
     <div>
-      <CardHeader>Albums featuring {name}</CardHeader>
+      <CardHeader>{heading}</CardHeader>
       <div className="flex flex-wrap gap-8 mt-8">
-        {data.items.length < 1 && "Nothing to show"}
-        {data.items.map((item) => (
-          <div className="w-[330px]" key={item.item.id}>
+        {!data?.items.length && "Nothing to show"}
+        {data?.items.map((item) => (
+          <div className="w-[330px] max-w-full" key={item.item.id}>
             <MediaItem
               image={item.item.image}
               size="lg"

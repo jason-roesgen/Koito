@@ -67,6 +67,29 @@ To reproduce, build the v0.4.0 `cmd/api` binary from `f0fddb5` and the candidate
 PYTHONDONTWRITEBYTECODE=1 python3 .github/scripts/test_wrapped_upgrade.py /path/to/koito-v0.4.0 /path/to/koito-candidate
 ```
 
+### Upgrade to a build with Listening Sources
+
+For the migration-020 release candidate, use the [Listening Sources release-validation guide](/guides/listening-sources-release-validation/) for the isolated upgrade, binary checks and backup rehearsal.
+
+Keep the previous image digest, Compose configuration and a verified backup of the stopped service's complete data directory. Allow room for a replacement listens table, indexes and the SQLite journal. Migrations 005–012 preserve listens, owners, track references, timestamps and client labels. Migration 008 adds listening-source preferences to API keys and leaves existing keys unconfigured. Migration 009 adds portable identity fields for v2 transfers. Migration 010 persists collision-resistant identities and replay evidence. Migration 011 preserves optional fractional timestamps for portable v3 exports. Migration 012 adds owner-scoped Spotify Preview account settings. Rehearse startup, login, scrobbling and SQLite integrity on a disposable copy before upgrading a live instance.
+
+Use backup-based rollback only.
+
+1. Stop the upgraded service and retain its complete data directory, SQLite sidecars and post-upgrade events.
+2. Restore the verified pre-upgrade backup into a separate compatible directory or volume.
+3. Configure the previous image digest and inspect the effective Compose configuration to verify its data mount points at the restored copy. Keep the upgraded directory out of that configuration.
+4. Start the previous image and verify login, scrobbling, event counts, and SQLite integrity and foreign keys. Retain the upgraded copy for later reconciliation.
+
+Do not point an older image at a database upgraded to schema 005 or later. In a disposable test, v0.4.0 started, inserted duplicate events and deleted multiple events via a single legacy delete. A successful health check cannot detect that incompatibility. An older image already shipped cannot be guarded by new startup code.
+
+Use a consistent SQLite backup for lossless recovery. Portable history JSON v1 omits immutable event identity, classification provenance, replay namespace and measured milliseconds. Updated v1 tooling reports those losses and refuses known ambiguous restores. Portable history v3 preserves the signed-in listener’s event data, including any fractional timestamp precision. The v3 reader accepts compatible v2 files. Older v2 endpoints cannot export recorded fractional precision. Use the full SQLite backup for accounts, settings, artwork and archives.
+
+### Manage listening sources
+
+Sign in and open **Settings → Listening Sources**. Choose **All unclassified** or select specific client groups, choose the destination, and review the preview before confirming. To correct a group, select it with its current source and choose another source or Unknown. A stale preview requires a fresh review.
+
+To attribute future Navidrome scrobbles, find the API key you gave Navidrome under **ListenBrainz connections**, select **Navidrome**, and save. A key can be returned to **Unconfigured**. Existing history can be assigned through the preview separately. Spotify remains a historical classification. The global dashboard and rankings continue to use all recorded history.
+
 ## Build from source
 
 If you don't want to use docker, you can also build the application from source.

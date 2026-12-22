@@ -3,9 +3,12 @@ package db
 
 import (
 	"context"
+	"io"
 	"time"
 
 	"github.com/gabehf/koito/internal/models"
+	"github.com/gabehf/koito/internal/portable"
+	"github.com/gabehf/koito/internal/spotifyhistory"
 	"github.com/google/uuid"
 )
 
@@ -72,7 +75,9 @@ type ListenStore interface {
 	GetListenActivity(ctx context.Context, opts ListenActivityOpts) ([]ListenActivityItem, error)
 	GetInterest(ctx context.Context, opts GetInterestOpts) ([]InterestBucket, error)
 	SaveListen(ctx context.Context, opts SaveListenOpts) error
-	DeleteListen(ctx context.Context, trackId int32, listenedAt time.Time) error
+	InsertListen(ctx context.Context, opts SaveListenOpts) (inserted bool, err error)
+	DeleteListenByID(ctx context.Context, owner int32, eventID int64) error
+	DeleteListen(ctx context.Context, owner, trackId int32, listenedAt time.Time) error
 	CountListens(ctx context.Context, timeframe Timeframe) (int64, error)
 	CountListensToItem(ctx context.Context, opts TimeListenedOpts) (int64, error)
 	CountTimeListened(ctx context.Context, timeframe Timeframe) (int64, error)
@@ -110,9 +115,55 @@ type ExportStore interface {
 	GetExportPage(ctx context.Context, opts GetExportPageOpts) ([]*ExportItem, error)
 }
 
+type PortableRestoreSession interface {
+	RestorePortableHistory(context.Context, int32, io.Reader, portable.RestoreOptions) (portable.Result, error)
+	Close() error
+}
+
+type PortableHistoryStore interface {
+	OpenPortableRestore(context.Context) (PortableRestoreSession, error)
+	PortableRestoreReceipt(context.Context, int32, string) (portable.Result, bool, error)
+	ExportPortableHistoryVersion(context.Context, int32, io.Writer, int) error
+	RestorePortableHistory(context.Context, int32, io.Reader, portable.RestoreOptions) (portable.Result, error)
+}
+
+type SpotifyExecutionStore interface {
+	GetSpotifyExecution(context.Context, int32, string) (spotifyhistory.Execution, error)
+	ClaimSpotifyExecution(context.Context, int32, string, int64) (string, error)
+	RunSpotifyExecution(context.Context, string, string)
+	CancelSpotifyExecution(context.Context, int32, string, int64) error
+	RetireSpotifyExecution(context.Context, int32, string, int64) error
+}
+
+type SpotifyHistoryPreviewStore interface {
+	SpotifyExecutionStore
+	CreateSpotifyAccount(context.Context, int32, string) (spotifyhistory.Account, error)
+	ListSpotifyAccounts(context.Context, int32) ([]spotifyhistory.Account, error)
+	PreviewSpotifyHistory(context.Context, int32, string, spotifyhistory.Policy, spotifyhistory.Files, func(spotifyhistory.Progress) error) (spotifyhistory.Report, error)
+	PreviewSpotifyObservations(context.Context, int32, string, spotifyhistory.Policy, spotifyhistory.Observations, spotifyhistory.PreviewLimits, func(spotifyhistory.Progress) error) (spotifyhistory.Report, error)
+	HasSpotifyAccount(context.Context, int32, string) (bool, error)
+	PrepareSpotifyPlan(context.Context, int32, string, spotifyhistory.Policy, []spotifyhistory.FileReceipt, spotifyhistory.Observations, func(spotifyhistory.Progress) error) (spotifyhistory.Plan, error)
+	ListSpotifyPlans(context.Context, int32) ([]string, error)
+	GetSpotifyPlan(context.Context, int32, string) (spotifyhistory.Plan, error)
+	ListSpotifyPlanGroups(context.Context, int32, string, int64) (spotifyhistory.PlanPage, error)
+	ListSpotifyPlanFiles(context.Context, int32, string) ([]spotifyhistory.FileReceipt, error)
+	DecideSpotifyPlanGroup(context.Context, int32, string, int64, spotifyhistory.Decision) (spotifyhistory.Plan, error)
+	ChallengeSpotifyPlan(context.Context, int32, string, int64) (spotifyhistory.Confirmation, error)
+	ConfirmSpotifyPlan(context.Context, int32, string, spotifyhistory.Confirmation) (spotifyhistory.Plan, error)
+	DeleteSpotifyPlan(context.Context, int32, string) error
+	AbandonSpotifyPlan(context.Context, int32, string, int64) error
+}
+
 type DB interface {
+	PersonalChartStore
+	AnalyticsStore
+	SpotifyHistoryPreviewStore
+	PortableHistoryStore
+	ListeningSourcesStore
 	WrappedStore
+	ScopedWrappedStore
 	WrappedArchiveStore
+	WrappedPersonalArchiveStore
 	AlbumScoreStore
 	AchievementHistoryStore
 	WrappedSoundtrackStore
@@ -122,6 +173,7 @@ type DB interface {
 	RepeatSessionStore
 	DailyLoopStore
 	CertificationStore
+	ScopedCertificationStore
 	HourlyListeningStore
 	ArtistStore
 	AlbumStore

@@ -18,15 +18,21 @@ func (s *Sqlite) GetHallOfFame(ctx context.Context, opts db.HallOfFameOpts) (*db
 	defer tx.Rollback()
 
 	now := time.Now().Unix()
+	filter, args, err := certificationEventFilter(opts.Scope, now)
+	if err != nil {
+		return nil, err
+	}
 	isTime := opts.Metric == db.CertificationTime
-	eligibility := `SELECT track_id, COUNT(*) AS plays FROM listens WHERE listened_at <= ?
-		GROUP BY track_id HAVING COUNT(*) >= ?`
+	eligibility := `SELECT l.track_id, COUNT(*) AS plays FROM listens l WHERE ` + filter + `
+		GROUP BY l.track_id HAVING COUNT(*) >= ?`
 	minimum := db.CertificationPlayStep
 	if isTime {
-		eligibility = `SELECT l.track_id, COUNT(*) AS plays FROM listens l
-			JOIN tracks t ON t.id = l.track_id
-			WHERE l.listened_at <= ? AND t.duration > 0
-			GROUP BY l.track_id HAVING COUNT(*) * t.duration >= ?`
+		eligibility = `WITH counted AS MATERIALIZED (
+			SELECT l.track_id, COUNT(*) AS plays FROM listens l
+			WHERE ` + filter + ` GROUP BY l.track_id
+		)
+		SELECT c.track_id, c.plays FROM counted c JOIN tracks t ON t.id=c.track_id
+		WHERE t.duration > 0 AND c.plays * t.duration >= ?`
 		minimum = db.ListeningTimeGoldSeconds
 	}
 	rows, err := tx.QueryContext(ctx, `WITH eligible AS (`+eligibility+`)`+`
@@ -35,7 +41,7 @@ func (s *Sqlite) GetHallOfFame(ctx context.Context, opts db.HallOfFameOpts) (*db
 		JOIN releases r ON r.id = t.release_id
 		LEFT JOIN artist_tracks credit ON credit.track_id = t.id
 		LEFT JOIN artists_with_name a ON a.id = credit.artist_id
-		ORDER BY t.id, a.id, a.name, t.title`, now, minimum)
+		ORDER BY t.id, a.id, a.name, t.title`, append(args, minimum)...)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +99,7 @@ func (s *Sqlite) GetHallOfFame(ctx context.Context, opts db.HallOfFameOpts) (*db
 			order = "ASC"
 		}
 		crossing, err := tx.PrepareContext(ctx, `
-			SELECT listened_at FROM listens WHERE track_id = ? AND listened_at <= ?
+			SELECT l.listened_at FROM listens l WHERE l.track_id = ? AND `+filter+`
 			ORDER BY listened_at `+order+` LIMIT 1 OFFSET ?`)
 		if err != nil {
 			return nil, err
@@ -108,7 +114,7 @@ func (s *Sqlite) GetHallOfFame(ctx context.Context, opts db.HallOfFameOpts) (*db
 				// Its zero-based position is (seconds - 1) / duration.
 				offset = (song.Current.Seconds - 1) / durations[i]
 			}
-			if err := crossing.QueryRowContext(ctx, song.TrackID, now, offset).Scan(&unix); err != nil {
+			if err := crossing.QueryRowContext(ctx, append(append([]any{song.TrackID}, args...), offset)...).Scan(&unix); err != nil {
 				return nil, err
 			}
 			at := time.Unix(unix, 0).UTC()

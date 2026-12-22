@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"math"
 	"slices"
 
 	"github.com/gabehf/koito/internal/db"
@@ -137,6 +138,18 @@ func albumScoreMembers(document string) map[string]bool {
 }
 
 func (s *Sqlite) GetAlbumScore(ctx context.Context, albumID int32, source string, asOf int64) (*db.AlbumScore, error) {
+	return s.albumScore(ctx, albumID, source, "l.listened_at <= ?", []any{asOf})
+}
+
+func (s *Sqlite) GetScopedAlbumScore(ctx context.Context, scope db.AnalyticsScope, albumID int32, source string, asOf int64) (*db.AlbumScore, error) {
+	filter, args, err := analyticsEventFilter(scope, math.MinInt64, asOf)
+	if err != nil {
+		return nil, err
+	}
+	return s.albumScore(ctx, albumID, source, filter, args)
+}
+
+func (s *Sqlite) albumScore(ctx context.Context, albumID int32, source, filter string, args []any) (*db.AlbumScore, error) {
 	var score *db.AlbumScore
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -151,7 +164,7 @@ func (s *Sqlite) GetAlbumScore(ctx context.Context, albumID int32, source string
 		return nil, sql.ErrNoRows
 	}
 	if source != "" {
-		tracks, total, err := albumScoreCounts(ctx, tx, albumID, asOf)
+		tracks, total, err := albumScoreCounts(ctx, tx, albumID, filter, args)
 		if err != nil {
 			return nil, err
 		}
@@ -166,11 +179,11 @@ func (s *Sqlite) GetAlbumScore(ctx context.Context, albumID int32, source string
 	return score, tx.Commit()
 }
 
-func albumScoreCounts(ctx context.Context, tx *sql.Tx, albumID int32, asOf int64) (map[int32]wrappedCounts, int64, error) {
+func albumScoreCounts(ctx context.Context, tx *sql.Tx, albumID int32, filter string, args []any) (map[int32]wrappedCounts, int64, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT t.id, COUNT(*) FROM tracks t JOIN listens l ON l.track_id = t.id
-		WHERE t.release_id = ? AND l.listened_at <= ?
-		GROUP BY t.id`, albumID, asOf)
+		WHERE t.release_id = ? AND `+filter+`
+		GROUP BY t.id`, append([]any{albumID}, args...)...)
 	if err != nil {
 		return nil, 0, err
 	}

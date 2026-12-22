@@ -67,7 +67,7 @@ export default function ListensTable({
         )}
         {listens.map((item) => (
           <tr
-            key={`last_listen_${item.time}`}
+            key={item.event_id ?? `${item.track.id}-${item.time}`}
             className="group border-b border-(--color-bg-tertiary) relative last:border-b-0"
           >
             <td className={imgColSizeClasses}>
@@ -93,6 +93,11 @@ export default function ListensTable({
                 >
                   {item.track.title}
                 </Link>
+                {item.source && (
+                  <span className="ml-2 text-xs text-(--color-fg-secondary)">
+                    {item.source === "unknown" ? "Unclassified" : item.source === "navidrome" ? "Navidrome" : "Spotify"}
+                  </span>
+                )}
               </div>
             </td>
             <td
@@ -104,7 +109,7 @@ export default function ListensTable({
             <td className="hidden sm:table">
               <button
                 onClick={() => onDelete(item)}
-                className="absolute top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity text-(--color-fg-tertiary) hover:text-(--color-error)"
+                className="absolute top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity text-(--color-fg-tertiary) hover:text-(--color-error)"
                 aria-label="Delete"
                 hidden={!user}
               >

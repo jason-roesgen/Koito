@@ -11,6 +11,8 @@ interface ChartLayoutProps<T> {
   endpoint: string;
   // Custom controls use route-loader data; existing charts keep their fetcher behavior.
   controls?: React.ReactNode;
+  managed?: boolean;
+  serverCalendar?: boolean;
   render: (opts: {
     data: PaginatedResponse<T>;
     page: number;
@@ -24,6 +26,8 @@ export default function ChartLayout<T>({
   initialData,
   endpoint,
   controls,
+  managed = false,
+  serverCalendar = false,
   render,
 }: ChartLayoutProps<T>) {
   const pgTitle = `${title} - Koito`;
@@ -35,10 +39,10 @@ export default function ChartLayout<T>({
   const { firstActivity } = useAppContext();
 
   const currentParams = new URLSearchParams(location.search);
-  const currentPage = controls !== undefined ? initialData.current_page
+  const currentPage = managed || controls !== undefined ? initialData.current_page
     : parseInt(currentParams.get("page") || "1", 10);
 
-  const data: PaginatedResponse<T> = controls === undefined && fetcher.data?.[endpoint]
+  const data: PaginatedResponse<T> = !managed && controls === undefined && fetcher.data?.[endpoint]
     ? fetcher.data[endpoint]
     : initialData;
 
@@ -80,6 +84,8 @@ export default function ChartLayout<T>({
     updateParams({
       period: p,
       page: "1",
+      from: null,
+      to: null,
       year: null,
       month: null,
       week: null,
@@ -90,6 +96,8 @@ export default function ChartLayout<T>({
       updateParams({
         period: period,
         page: "1",
+      from: null,
+      to: null,
         year: null,
         month: null,
         week: null,
@@ -99,6 +107,8 @@ export default function ChartLayout<T>({
     updateParams({
       period: null,
       page: "1",
+      from: null,
+      to: null,
       year: val,
     });
   };
@@ -106,14 +116,19 @@ export default function ChartLayout<T>({
     updateParams({
       period: null,
       page: "1",
+      from: null,
+      to: null,
       year: year ?? new Date().getFullYear().toString(),
       month: val,
+      week: null,
     });
   };
   const handleSetWeek = (val: string) => {
     updateParams({
       period: null,
       page: "1",
+      from: null,
+      to: null,
       year: year ?? new Date().getFullYear().toString(),
       month: null,
       week: val,
@@ -121,14 +136,14 @@ export default function ChartLayout<T>({
   };
 
   useEffect(() => {
-    if (controls === undefined) fetcher.load(`/${endpoint}?${currentParams.toString()}`);
+    if (!managed && controls === undefined) fetcher.load(`/${endpoint}?${currentParams.toString()}`);
   }, [location.search]);
 
   const setPage = (nextPage: number) => {
     const nextParams = new URLSearchParams(location.search);
     nextParams.set("page", String(nextPage));
     const url = `/${endpoint}?${nextParams.toString()}`;
-    if (controls === undefined) fetcher.load(url);
+    if (!managed && controls === undefined) fetcher.load(url);
     navigate(url, { replace: false });
   };
 
@@ -270,7 +285,7 @@ export default function ChartLayout<T>({
             </select>
           </div>
         </div>
-        <p className="mt-2 text-sm text-color-fg-secondary">{getDateRange()}</p>
+        <p className="mt-2 text-sm text-color-fg-secondary">{serverCalendar ? "Dates follow the configured listening timezone." : getDateRange()}</p>
         </>}
         <div className="mt-10 sm:mt-20 flex mx-auto justify-between">
           {render({

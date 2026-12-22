@@ -1,18 +1,15 @@
+import { EntityChartHistory } from "~/components/charts/EntityChartHistory";
+import { EntityActivity, EntityRecent, EntityStats, useEntityDetail } from "./EntityListening";
 import { useAppContext } from "~/providers/AppProvider";
 import { Link, useLoaderData, type LoaderFunctionArgs } from "react-router";
 import TopTracks from "~/components/TopTracks";
 import { mergeAlbums, type Album } from "api/api";
-import LastPlayed from "~/components/LastPlayed";
 import MediaLayout from "./MediaLayout";
-import ActivityGrid from "~/components/ActivityGrid";
-import { timeListenedString } from "~/utils/utils";
-import InterestGraph from "~/components/InterestGraph";
-import MediaItemNote from "~/components/MediaItemNote";
-import ArtistAlbums from "~/components/ArtistAlbums";
+import CertificationBoard from "~/components/CertificationBoard";
 import { AlbumScoreCard } from "~/components/AlbumScore";
 
-export async function clientLoader({ params }: LoaderFunctionArgs) {
-  const res = await fetch(`/apis/web/v1/album/${params.id}`);
+export async function clientLoader({ params, request }: LoaderFunctionArgs) {
+  const res = await fetch(`/apis/web/v1/album/${params.id}`, { signal: request.signal });
   if (!res.ok) {
     throw new Response("Failed to load album", { status: 500 });
   }
@@ -23,9 +20,8 @@ export async function clientLoader({ params }: LoaderFunctionArgs) {
 export default function Album() {
   const { dashboard: { rankBy } } = useAppContext();
   const album = useLoaderData() as Album;
-  const period = "all_time";
-
-  console.log(album);
+  const detail = useEntityDetail("album", album.id);
+  const personal = detail.active;
 
   return (
     <MediaLayout
@@ -50,6 +46,7 @@ export default function Album() {
         }
         return r;
       }}
+      listeningStats={personal ? <EntityStats detail={detail} /> : undefined}
       subContent={
         <>
           {album.artists.length > 0 && !album.is_various_artists && (
@@ -72,29 +69,22 @@ export default function Album() {
       }
     >
       <div className="flex flex-col gap-10 md:gap-12 mt-8 max-w-[1400px]">
+        {personal && detail.analytics.ready && <CertificationBoard type="album" id={album.id} />}
+        <EntityChartHistory kind="albums" id={album.id} />
         <AlbumScoreCard key={album.id} albumID={album.id} />
         <div className="flex gap-10 md:gap-20 flex-wrap xl:flex-nowrap items-start">
           <TopTracks
-              rankBy={rankBy}
+            scoped={personal ? detail.ranking("tracks", 8) : undefined}
+            rankBy={rankBy}
             limit={8}
-            period={period}
+            period="all_time"
             albumId={album.id}
             showSeeMore
             className="max-w-[750px] lg:max-w-[450px]"
           />
-          <div className="min-w-[350px] flex-1">
-            <LastPlayed
-              limit={11}
-              albumId={album.id}
-              showNowPlaying
-              showSeeMore
-            />
-          </div>
+          <EntityRecent detail={detail} kind="album" id={album.id} />
         </div>
-        <div className="flex flex-wrap gap-10">
-          <InterestGraph type="album" id={album.id} />
-          <ActivityGrid configurable albumId={album.id} />
-        </div>
+        <EntityActivity detail={detail} kind="album" id={album.id} />
       </div>
     </MediaLayout>
   );

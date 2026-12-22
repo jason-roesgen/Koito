@@ -375,3 +375,15 @@
 @media (prefers-reduced-motion: reduce) {
   .wrapped-slide, .wrapped-art, .wrapped-ranking-list li { animation: none; }
 }
+
+.wrapped-premiere {
+  display: grid;
+  justify-items: start;
+  align-content: center;
+  gap: 0.8rem;
+}
+.wrapped-premiere-countdown {
+  font-size: clamp(1.55rem, 7vw, 3.2rem);
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}

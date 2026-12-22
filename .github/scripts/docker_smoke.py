@@ -71,7 +71,43 @@ def cleanup(work):
     (work / "test.env").unlink(missing_ok=True)
 
 
-def smoke(image, architecture, work):
+def listening_sources_smoke(check, request, year):
+    portable = "/apis/portable-history/v4/"
+    check("portable export requires a session", request("guest portable v4", portable)[0] == 401)
+    status, _, portable_body = request("portable v4", portable, session=True)
+    check("portable v4 includes fixture", status == 200 and
+          json.loads(portable_body.splitlines()[0]) == {"format": "koito-listening-history", "version": "4"}
+          and b"Disposable Smoke Track" in portable_body)
+    status, _, body = request("default Spotify execution", "/apis/spotify-history/plans/disposable/execution/start",
+                              {"revision": 1}, {"X-Koito-Spotify-Preview": "1"}, session=True)
+    check("Spotify execution is off by default", status == 403 and
+          json.loads(body).get("error") == "Spotify execution is disabled")
+
+    path = "/apis/web/v1/wrapped/personal-editions"
+    status, headers, body = request("stage personal Wrapped", path + "/preview?tz=UTC",
+                                    {"year": year, "sources": ["unknown"], "duration_mode": "measured"},
+                                    {"Prefer": "return=minimal"}, session=True)
+    location = headers.get("Location", "")
+    check("stage without duplicate report", status == 201 and not body and
+          bool(re.fullmatch(re.escape(path) + "/preview/[0-9a-f-]{36}", location)))
+    status, _, body = request("reopen reviewed Wrapped", location, session=True)
+    check("reopen reviewed snapshot", status == 200)
+    preview = json.loads(body)
+    report = preview["report"]
+    check("personal scope retains missing evidence", report["sources"] == ["unknown"] and
+          report["totals"]["plays"] == 1 and report["duration"]["selected_ms"] is None and
+          report["duration"]["measured_events"] == 0)
+    save = {"reference": preview["reference"], "name": "Disposable smoke edition"}
+    first, _, saved = request("save reviewed Wrapped", path, save, session=True)
+    second, _, replay = request("retry reviewed save", path, save, session=True)
+    check("reviewed save is idempotent", first == 201 and second == 200 and saved == replay)
+    saved_path = path + "/" + preview["reference"]
+    status, _, body = request("read personal Wrapped", saved_path + "?view=report", session=True)
+    check("saved presentation uses frozen report", status == 200 and json.loads(body)["report"] == report
+          and json.loads(body)["edition"]["archive_version"] == 2)
+
+
+def smoke(image, architecture, work, expected_revision=None, expected_version=None):
     evidence = work / "evidence"
     evidence.mkdir(parents=True, exist_ok=True)
     state_file = work / "resources.json"
@@ -138,7 +174,14 @@ def smoke(image, architecture, work):
     try:
         metadata = inspect("image", image)
         check("image architecture", metadata is not None and metadata["Os"] == "linux" and metadata["Architecture"] == architecture)
-        (evidence / "image.json").write_text(json.dumps({k: metadata[k] for k in ("Id", "Os", "Architecture", "Size")}, indent=2))
+        labels = metadata["Config"].get("Labels") or {}
+        identity = {k: metadata[k] for k in ("Id", "Os", "Architecture", "Size")}
+        for key, expected in (("revision", expected_revision), ("version", expected_version)):
+            value = labels.get("org.opencontainers.image." + key)
+            identity[key] = value
+            if expected is not None:
+                check(f"image {key}", value == expected, value)
+        (evidence / "image.json").write_text(json.dumps(identity, indent=2))
         check("fresh resource names", inspect("container", state["container"]) is None and inspect("volume", state["volume"]) is None)
         docker("volume", "create", "--label", f"{LABEL}={token}", state["volume"])
         env = {
@@ -208,6 +251,7 @@ def smoke(image, architecture, work):
         check("first-listen ingestion", request("ingestion", "/apis/listenbrainz/1/submit-listens", listen, {"Authorization": "Token " + api_key})[0] == 200)
         stats("populated statistics", {k: 3 if k == "minutes_listened" else 1 for k in FIELDS})
         check("ingestion requires authentication", request("anonymous ingestion", "/apis/listenbrainz/1/submit-listens", listen)[0] == 401)
+        listening_sources_smoke(check, request, yesterday.year)
         docker("exec", state["container"], "test", "-s", "/etc/koito/koito.db")
         for _ in range(3):
             time.sleep(3)
@@ -230,6 +274,7 @@ def smoke(image, architecture, work):
                 (evidence / "startup.log").write_text(text)
                 check("Docker log retrieval", logs.returncode == 0, {"exit_code": logs.returncode})
                 errors = []
+                runtime_version = None
                 for line in text.splitlines():
                     if re.search(r"panic:|error while loading shared libraries|undefined symbol:|GLIBC_.*not found", line):
                         errors.append(line)
@@ -237,9 +282,14 @@ def smoke(image, architecture, work):
                         entry = json.loads(line.split(" ", 1)[1])
                     except (ValueError, IndexError):
                         continue
+                    message = entry.get("message", "")
+                    if message.startswith("Koito "):
+                        runtime_version = message.removeprefix("Koito ")
                     if entry.get("level") in ("error", "fatal", "panic") and entry.get("message") != "authentication failed":
                         errors.append(entry)
                 check("no critical log errors", not errors, errors)
+                if expected_version is not None:
+                    check("binary runtime version", runtime_version == expected_version, runtime_version)
         except Exception as error:
             failure = failure or error
             report["diagnostic_error"] = redact(str(error))
@@ -261,11 +311,13 @@ if __name__ == "__main__":
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--image")
     parser.add_argument("--architecture", choices=("amd64", "arm64"), default="arm64")
+    parser.add_argument("--expected-revision")
+    parser.add_argument("--expected-version")
     parser.add_argument("--cleanup", action="store_true")
     args = parser.parse_args()
     if args.cleanup:
         cleanup(args.work_dir)
     elif args.image:
-        smoke(args.image, args.architecture, args.work_dir)
+        smoke(args.image, args.architecture, args.work_dir, args.expected_revision, args.expected_version)
     else:
         parser.error("--image is required unless --cleanup is selected")

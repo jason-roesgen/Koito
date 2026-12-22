@@ -3,6 +3,8 @@ title: Koito JR release candidate testing
 description: Reproduce the disposable Navidrome, Wrapped, and Raspberry Pi checks for Koito JR v0.5.0.
 ---
 
+The [Listening Sources release-validation guide](/guides/listening-sources-release-validation/) covers the later migration-020 candidate and isolated Pi TEST. The evidence and versioned example below describe the v0.5.0 release candidate.
+
 ## Desktop integration results
 
 Native Linux AMD64 builds of Koito JR at `b5b4138` and Navidrome **0.64.2 (`10114574`)** ran on loopback with separate temporary directories. Navidrome scanned 251 generated FLAC files. The harness used paginated `search3` and authenticated `getAlbum` and `getSong`. The vendor binary was verified against the checksum published for that release. [Navidrome v0.64.2](https://github.com/navidrome/navidrome/releases/tag/v0.64.2) · [Navidrome API](https://navidrome.org/docs/developers/subsonic-api/)
@@ -52,7 +54,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 .github/scripts/benchmark_wrapped.py \
 
 With Docker access, the integration script can use local image references in place of binaries. `--browser` remains optional. The script selects the local Unix socket, resolves the images to local IDs and uses a fresh temporary directory for each service’s data and the generated library. It gives its test containers unique names, binds both servers to loopback on separate free ports and removes its containers when finished. [Integration script](https://github.com/jason-roesgen/Koito/blob/main/.github/scripts/test_navidrome_integration.py)
 
-## Release candidate sequence
+## v0.5.0 RC1 release candidate sequence
 
 1. Open the PR against the fork's `main` and require the native ARM64 build and smoke workflow and the rest of candidate CI to pass. After review and merge, identify the exact merged source and create the RC Git tag at that `main` commit.
 2. Dispatch the manual ARM64 publishing workflow on that commit with the version `v0.5.0-rc.1`. The workflow builds and smoke-tests the exact candidate again before pushing. Confirm the source commit and immutable `jr-v0.5.0-rc.1` image digest in the release evidence.
