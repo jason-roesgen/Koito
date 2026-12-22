@@ -1034,17 +1034,58 @@ The original matcher excludes tagged rows for untagged inputs. The opt-in matche
 4. Use Hybrid explicitly for personal combined comparisons and scoped Wrapped. It falls back to catalog length when measurement is absent. Complete coverage does not guarantee exact playback time. Catalog-based time certifications and milestone minutes can undercount unknown lengths or credit a full length for partial playback. Preserve existing defaults and formulas.
 5. For cutover, first rehearse the upgrade and rollback on a private copy. Arrange a controlled writer pause with verified upstream buffering or a tested catch-up path. Take a final WAL-consistent backup with configuration and prior image digest, verify integrity and foreign keys, and reconcile every post-snapshot scrobble against it. Migrate a fresh copy, rescreen changes, verify the approved restore, zero-addition replay, source aggregates and re-export before switching. Invalidate stale previews on any intervening write. Keep writers paused until checks pass. Roll back with the prior binary, matching configuration and pre-upgrade backup, then reconcile queued submissions once. If writes resumed, preserve and reconcile those new events before any rollback. Without reliable catch-up, defer cutover.
 
+## Phase 6.6 reviewed candidate CI
+
+The owner accepted the four checks for PR #19 on the frozen candidate below. The tested synthetic merge was `af5372caa925467c3772df0051fa8b69843fa35a` with the same tree. See [Go and frontend tests](https://github.com/jason-roesgen/Koito/actions/runs/51040084986), [build and security checks](https://github.com/jason-roesgen/Koito/actions/runs/51040085332) and [ARM64 smoke](https://github.com/jason-roesgen/Koito/actions/runs/51040085008).
+
+## Phase 6.7 corrected ARM64 TEST publication
+
+**Accepted from the original owner-supplied evidence** for [private publisher run 51043664325, attempt 1](https://github.com/jason-roesgen/koito-test-publisher/actions/runs/51043664325). Preserve the ZIP and both immutable TEST images. This acceptance applies only to the corrected TEST artifact.
+
+| Check | Evidence |
+| --- | --- |
+| ZIP | `koito-test-arm64-evidence-51043664325-1.zip`, SHA-256 `6ac272ffb1e39ed277aab75ea5459a4aad573a97d693f9447e4f00624713794c`. CRC passed for all 21 distinct entries. |
+| Source | `jason-roesgen/Koito` commit `2e0761fe1894f2a99e48ec0629f97bd5e48c2bb9`, tree `0c9bbf4652669a7ebee0b87f244ccbbd1c571316` verified against local Git. |
+| Publisher | `jason-roesgen/koito-test-publisher` commit `e93ae14d4f6d3b11262887ede60fa59e1fe1482b`. Nine publisher and eight packaging checks passed. |
+| Build | Native `aarch64`, Docker client and server `linux/arm64`, revision and runtime version `ci-arm64-2e0761fe1894` verified before push and after pull. |
+| Registry and ARM64 platform | Push, authenticated registry readback and subsequent pull agree on `ghcr.io/jason-roesgen/koito-test@sha256:fbe2ecfc4035f47f2029d7fe55064f8a4ba1d7ff17443737aab0b3e1e355bc3b`. |
+| OCI configuration | `sha256:44fbd8801bb7162f7d326aacb14d29bce7e73276581ba023ad4947f2ec7aeb83` agrees across build, registry and both image identity reports. |
+
+Each pass recorded **35/35 smoke** and **29/29 Premiere checks**, successful cleanup and zero container restarts. Coverage includes migration 020, SQLite quick check, authenticated portable v4 export, Spotify execution disabled by default, production bundle exclusions, Berlin December 31 midnight from first boot, controlled lock and unlock, spoiler-free responses and preserved saved editions. Restore remains a separate gate.
+
+The private artifact API returned 404 to this session. The ZIP hash is a local preservation fingerprint. Registry evidence comes from the authenticated publisher logs. There was no independent live registry pull or GitHub artifact checksum comparison during this review.
+
+## Phase 6.8 focused Pi 2 rehearsal
+
+**Pending owner authorization and execution.** From the desktop checkout with its local validation scripts, existing Go module cache and native build dependencies, run once in an interactive terminal after approval.
+
+```bash
+bash ops/koito-test-pi/restore/validate.sh --pi2
+```
+
+The launcher builds synthetic controls and a static ARM64 helper offline from the frozen source, verifies the tree and checksums the transfer. It uses the existing pinned SSH host key, interactive sudo and Docker on Pi #2. Only a cache miss needs a GitHub username and a classic token with package read access (`read:packages`) at the hidden terminal prompt. Temporary Docker authentication lives in RAM and is removed after the pull. Never send credentials in chat. The approved digest must match Docker's repository digest. Hash the serialized configuration independently because Docker may report either the manifest or configuration as image ID.
+
+Require a healthy unchanged baseline container before and after the run. Use a unique bridge, loopback-only random ports, two CPUs, 1 GiB memory, no container swap or restart, and new private data and scratch paths. Use no baseline mounts, saved credentials, recovery data or personal inputs. Require 12 GiB free, at least 512 MiB available RAM, temperature below 75 °C and clear throttling indicators at guard checks. Leave the existing TEST deployment and cached images in place. Remove only this run's disposable resources.
+
+| Independent synthetic control | Expected behavior |
+| --- | --- |
+| Authenticated staged HTTP, plain destination | Exact catalog matches reuse recordings and retain known destination lengths when incoming lengths are unknown. |
+| Authenticated staged HTTP, tagged destination | Ordinary matching keeps the untagged incoming projections separate. |
+| Offline, fresh copy of the same tagged control | The separate helper explicitly selects `ReconcileSpotify` for preview, apply and replay while the server is stopped. Corroborated recordings reuse tagged identities. Open the result with the digest-pinned image to verify re-export. |
+
+Each case must preserve original catalog rows, account, Navidrome and unclassified events, distinct repeats and alternate versions. Require preview without committed additions, exact application, zero additions on replay, v4 re-export with the expected identity mapping, source, measured playback, timestamp precision and offline evidence, SQLite integrity, foreign keys and migration 020. Keep integrations and Spotify execution off, verify HTTP 403 for execution and HTTP 423 for locked Wrapped. Stop if the configured premiere has already unlocked. The HTTP API cannot select the offline policy.
+
+Local evidence covers all three cases on native AMD64 (`--local`), a cross-built static Linux ARM64 helper and synthetic Docker identity and isolation tests. Record physical acceptance only after the owner reports all three passes, unchanged baseline and cleanup. No additional workload benchmark is planned.
+
 ### Shortest route to STAGING
 
-1. With approval, check the live head and base of PR #19, reconcile any divergence, and fast-forward the fork feature branch without force. Verify the reviewed head and tested merge tree. Run the existing non-publishing Go, frontend, vulnerability and native ARM64 Docker smoke workflows. The ARM64 smoke job does not run the Go regression suite. Also verify the focused catalog, migration, replay and staged HTTP tests on native ARM64. Use a disposable checkout with synthetic fixtures and isolated networking.
+1. Complete the focused rehearsal above. The ARM64 smoke job does not run the Go regression suite. Verify the following tests separately on native ARM64 in a disposable checkout with synthetic fixtures and isolated networking.
 
    ```bash
    go test ./internal/catalog ./internal/db/sqlite ./internal/portable ./engine -count=1 \
      -run 'Test(SubmitListen|CatalogResolved|CatalogConflicting|Portable|CatalogDuration|RejectDuplicatePortable|ScopedWrapped|PersonalChart|AnalyticsRankings|SpotifyExecution|SpotifyOfflineMigration|ReplayIdentityUpgrade)'
    ```
 
-2. After separate approval, repin the existing private TEST publisher's checkout, candidate, tree, concurrency group, image tag and version to the reviewed SHA. Its current template still targets `5374920`. Validate native architecture, source revision, image digest and pre/post-publication evidence. Keep the existing immutable images and release tags intact.
-3. On the new digest exercise a focused authenticated synthetic v4 preview, apply, replay and combined re-export. Verify migration 020, known-length retention, original event evidence, integrity, Premiere Lock from startup, disabled external services and default-off Spotify execution. Check the offline opt-in path separately if transferring combined history. No additional large benchmark is indicated.
-4. With separate approval, verify a fresh database and configuration backup of `koito-rc` immediately before isolated STAGING upgrade. Retain the prior image and rehearse rollback. Keep PROD untouched until separate acceptance, including shared-host headroom, scrobble continuity and the cutover controls above. A TEST digest is not a tagged release.
+2. With separate approval, verify a fresh database and configuration backup of `koito-rc` immediately before isolated STAGING upgrade. Retain the prior image and rehearse rollback. Keep PROD untouched until separate acceptance, including shared-host headroom, scrobble continuity and the cutover controls above. A TEST digest is not a tagged release.
 
 The existing synthetic negative control in `ops/koito-desktop-test/rehearse.py` demonstrated that independently keyed exact, nearby and offline candidates can coexist. The preservation regression compares an offline export byte-for-byte with the authenticated native API on generated data and verifies a WAL-backed snapshot and corruption rejection. The retained-fork tests in `test_assess_catalog.py` check band boundaries, identity and timing categories, private terminal output, unchanged synthetic files and rejection of altered or uncheckpointed inputs.
